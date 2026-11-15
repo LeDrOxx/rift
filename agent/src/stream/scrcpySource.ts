@@ -39,6 +39,8 @@ export class ScrcpySource extends StreamSource {
   private port = 0;
   private stopped = false;
   private config?: Buffer; // SPS/PPS, prepended to the next keyframe
+  /** scrcpy NPEs (killing its control thread) on RESET_VIDEO before capture has started. */
+  private capturing = false;
 
   constructor(readonly serial: string) {
     super();
@@ -50,6 +52,7 @@ export class ScrcpySource extends StreamSource {
 
   async start(quality: Quality): Promise<void> {
     this.stopped = false;
+    this.capturing = false;
     const p = PRESETS[quality];
     const scid = Math.floor(Math.random() * 0x7fffffff).toString(16).padStart(8, '0');
     this.port = 27200 + Math.floor(Math.random() * 500);
@@ -118,6 +121,7 @@ export class ScrcpySource extends StreamSource {
           this.config = pkt;
           continue;
         }
+        this.capturing = true;
         this.emit('frame', isKey && this.config ? Buffer.concat([this.config, pkt]) : pkt, isKey);
       }
     });
@@ -127,6 +131,8 @@ export class ScrcpySource extends StreamSource {
 
   /** RESET_VIDEO restarts the encoder, which begins with config + keyframe. */
   requestKeyframe(): void {
+    // Before the first frame the encoder is about to emit config + keyframe anyway.
+    if (!this.capturing) return;
     this.control?.write(Buffer.from([MSG_RESET_VIDEO]));
   }
 
