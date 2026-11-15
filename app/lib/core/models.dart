@@ -139,3 +139,44 @@ class RunningApp {
 
   bool get active => state == 'starting' || state == 'running' || state == 'reloading';
 }
+
+class UsageWindow {
+  UsageWindow({required this.key, required this.label, required this.usedPercent, this.resetsAt, this.severity});
+  final String key;
+  final String label;
+  final int usedPercent;
+  final int? resetsAt;
+  final String? severity;
+
+  int get leftPercent => (100 - usedPercent).clamp(0, 100);
+
+  factory UsageWindow.fromJson(Map<String, dynamic> j) => UsageWindow(
+        key: j['key'] as String,
+        label: j['label'] as String,
+        usedPercent: (j['usedPercent'] as num).round(),
+        resetsAt: (j['resetsAt'] as num?)?.toInt(),
+        severity: j['severity'] as String?,
+      );
+}
+
+class UsageSnapshot {
+  UsageSnapshot({required this.available, required this.windows, this.subscription, this.extraUsageEnabled, required this.fetchedAt, this.error});
+  final bool available;
+  final List<UsageWindow> windows;
+  final String? subscription;
+  final bool? extraUsageEnabled;
+  final int fetchedAt;
+  final String? error;
+
+  /// The window closest to its limit — the one that will stop you first.
+  UsageWindow? get tightest => windows.isEmpty ? null : (List.of(windows)..sort((a, b) => b.usedPercent.compareTo(a.usedPercent))).first;
+
+  factory UsageSnapshot.fromJson(Map<String, dynamic> j) => UsageSnapshot(
+        available: j['available'] == true,
+        windows: ((j['windows'] as List?) ?? []).map((w) => UsageWindow.fromJson(Map<String, dynamic>.from(w as Map))).toList(),
+        subscription: j['subscription'] as String?,
+        extraUsageEnabled: j['extraUsageEnabled'] as bool?,
+        fetchedAt: (j['fetchedAt'] as num?)?.toInt() ?? 0,
+        error: j['error'] as String?,
+      );
+}

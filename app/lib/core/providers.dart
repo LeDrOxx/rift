@@ -85,3 +85,33 @@ class SettingsNotifier extends Notifier<Map<String, dynamic>> {
 }
 
 final settingsProvider = NotifierProvider<SettingsNotifier, Map<String, dynamic>>(SettingsNotifier.new);
+
+/// Plan usage windows (5-hour, weekly…): fetched on connect, pushed by the agent after each turn,
+/// and refreshed every 2 minutes while connected.
+class UsageNotifier extends Notifier<UsageSnapshot?> {
+  @override
+  UsageSnapshot? build() {
+    final c = ref.watch(clientProvider);
+    final conn = ref.watch(connStateProvider);
+    if (c == null || conn != ConnState.connected) return stateOrNull;
+    final sub = c.events.where((e) => e.type == 'usage.updated').listen((e) => state = UsageSnapshot.fromJson(e.map));
+    final timer = Timer.periodic(const Duration(minutes: 2), (_) => refresh());
+    ref.onDispose(() {
+      sub.cancel();
+      timer.cancel();
+    });
+    Future.microtask(refresh);
+    return stateOrNull;
+  }
+
+  Future<void> refresh({bool force = false}) async {
+    final c = ref.read(clientProvider);
+    if (c == null || !c.connected) return;
+    try {
+      final r = await c.call('usage.get', {'force': force});
+      state = UsageSnapshot.fromJson(Map<String, dynamic>.from(r as Map));
+    } catch (_) {}
+  }
+}
+
+final usageProvider = NotifierProvider<UsageNotifier, UsageSnapshot?>(UsageNotifier.new);

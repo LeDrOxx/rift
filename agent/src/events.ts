@@ -11,7 +11,7 @@ export interface RiftEvent {
 }
 
 /** Event types that are high-volume or transient and are not stored in the log. */
-const EPHEMERAL = new Set(['assistant.delta', 'app.log', 'app.state', 'devices.changed', 'changes.updated', 'quota.state', 'stream.state', 'session.state', 'session.focus', 'ui.navigate']);
+const EPHEMERAL = new Set(['assistant.delta', 'app.log', 'app.state', 'devices.changed', 'changes.updated', 'quota.state', 'stream.state', 'session.state', 'session.focus', 'usage.updated', 'ui.navigate']);
 
 /**
  * Every event gets a global, monotonically increasing seq. Durable events are persisted so the

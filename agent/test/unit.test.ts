@@ -223,3 +223,25 @@ describe('transcript', () => {
     ]);
   });
 });
+
+describe('usage', () => {
+  it('normalises the SDK usage payload into windows', async () => {
+    const { normalizeUsage } = await import('../src/usage.js');
+    const u = normalizeUsage({
+      subscription_type: 'pro',
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 88, resets_at: '2026-11-15T12:20:00.379392+00:00' },
+        seven_day: { utilization: 45.4, resets_at: '2026-11-17T11:00:00+00:00' },
+        model_scoped: [{ display_name: 'Fable', utilization: 0, resets_at: '2026-11-17T11:00:00+00:00' }],
+        extra_usage: { is_enabled: false },
+        limits: [{ kind: 'session', severity: 'warning' }],
+      },
+    }, 1);
+    expect(u.available).toBe(true);
+    expect(u.windows.map((w) => [w.key, w.usedPercent, w.severity])).toEqual([['five_hour', 88, 'warning'], ['seven_day', 45, undefined], ['model:Fable', 0, undefined]]);
+    expect(u.windows[0].resetsAt).toBe(Date.parse('2026-11-15T12:20:00.379Z'));
+    expect(u.extraUsageEnabled).toBe(false);
+    expect(normalizeUsage({ rate_limits_available: false }).available).toBe(false);
+  });
+});

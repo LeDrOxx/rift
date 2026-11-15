@@ -11,6 +11,7 @@ import '../../core/widgets.dart';
 import '../changes/changes_tab.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_tab.dart';
+import '../chat/usage_gauge.dart';
 import '../device/device_tab.dart';
 
 const _tabs = ['chat', 'changes', 'device'];
@@ -144,6 +145,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         ]),
         actions: [
           if (_tab == 0) ...[
+            const UsageGauge(),
             IconButton(tooltip: 'Sessions', icon: const Icon(Icons.history), onPressed: info == null ? null : _sessions),
             IconButton(tooltip: 'New session', icon: const Icon(Icons.add_comment_outlined), onPressed: info == null ? null : _newSession),
           ],

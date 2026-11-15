@@ -17,6 +17,7 @@ import { QuotaGuard } from './quota.js';
 import { RpcError } from './rpcError.js';
 import { SessionManager } from './sessions.js';
 import { StreamManager, tailscaleIp } from './stream/manager.js';
+import { UsageTracker } from './usage.js';
 import type { InputEvent, Quality } from './stream/source.js';
 import { readAccount, tailscaleInfo, type AccountSummary } from './system.js';
 import { ProjectWatcher } from './watcher.js';
@@ -46,6 +47,7 @@ export class RiftServer {
   readonly devices = new Devices();
   readonly runner: FlutterRunner;
   readonly streams: StreamManager;
+  readonly usage: UsageTracker;
   private conns = new Map<string, Conn>();
   private watchers = new Map<string, ProjectWatcher>();
   private http?: Server;
@@ -62,6 +64,14 @@ export class RiftServer {
     this.sessions = new SessionManager(db, cfg, this.bus, this.quota, notifier);
     this.runner = new FlutterRunner(this.bus);
     this.streams = new StreamManager(this.bus);
+    this.usage = new UsageTracker(
+      () => this.sessions.liveSessions().find((x) => x.liveQuery)?.liveQuery,
+      (u) => this.bus.publish('usage.updated', u),
+    );
+    // Fresh numbers after every Claude turn (and whenever the plan limit state changes).
+    this.bus.on('event', (ev: RiftEvent) => {
+      if (ev.type === 'turn.result' || ev.type === 'quota.state') setTimeout(() => void this.usage.get(true), 1500);
+    });
     this.sessions.mcpServer = riftMcpServer({ devices: this.devices, runner: this.runner, streams: this.streams, bus: this.bus });
     this.sessions.hooks.onTurnEnd = (s, changed) => this.autoReload(s.project, changed);
     this.devices.on('change', () => void this.devices.list().then((d) => this.bus.publish('devices.changed', d)));
@@ -451,6 +461,7 @@ export class RiftServer {
 
       // quota & settings
       'quota.get': () => this.quota.get(),
+      'usage.get': (p) => this.usage.get(!!p.force),
       'settings.get': () => this.publicSettings(),
       'settings.set': (p) => {
         if (['default', 'acceptEdits', 'plan'].includes(p.permissionMode)) this.cfg.permissionMode = p.permissionMode;

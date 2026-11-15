@@ -169,6 +169,11 @@ export class Session {
     this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null } as SDKUserMessage);
   }
 
+  /** The running SDK query (used to read plan usage without spawning another process). */
+  get liveQuery(): Query | undefined {
+    return this.state === 'closed' ? undefined : this.q;
+  }
+
   async interrupt(): Promise<void> {
     for (const [id, p] of this.pending) this.settle(id, { behavior: 'deny', message: 'Interrupted from Rift', interrupt: true });
     await this.q?.interrupt().catch(() => undefined);
