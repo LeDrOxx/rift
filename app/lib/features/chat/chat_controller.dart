@@ -110,6 +110,8 @@ class ChatController extends ChangeNotifier {
       }
       notifyListeners();
     } catch (_) {}
+    // Display names for the composer's model chip (best effort; the label falls back to prettyModel).
+    unawaited(loadModels().catchError((Object _) {}));
   }
 
   /// The conversation so far comes from Claude Code's own transcript, so turns typed in VS Code or
@@ -267,7 +269,7 @@ class ChatController extends ChangeNotifier {
     return null;
   }
 
-  String get modelLabel => currentModel?.name.replaceAll(' (recommended)', '') ?? pickedModel ?? 'Default';
+  String get modelLabel => currentModel?.name.replaceAll(' (recommended)', '') ?? prettyModel(pickedModel ?? activeModel);
 
   Future<void> loadModels() async {
     if (models.isNotEmpty) return;
@@ -342,4 +344,13 @@ class ChatController extends ChangeNotifier {
     _sub?.cancel();
     super.dispose();
   }
+}
+
+/// `claude-opus-5-5` → `Opus 5.5`, `sonnet[1m]` → `Sonnet (1M)`; used until the model list loads.
+String prettyModel(String? id) {
+  if (id == null || id.isEmpty) return 'Default';
+  final m = RegExp(r'^(?:claude-)?([a-z]+)(?:-(\d+(?:-\d{1,2})*))?(?:-\d{8})?(\[1m\])?$', caseSensitive: false).firstMatch(id);
+  if (m == null) return id;
+  final name = m[1]![0].toUpperCase() + m[1]!.substring(1);
+  return [name, m[2]?.replaceAll('-', '.'), if (m[3] != null) '(1M)'].whereType<String>().join(' ');
 }

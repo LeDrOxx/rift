@@ -54,6 +54,8 @@ const S = {
   files: [] as Attachment[],
   images: [] as PastedImage[],
   editorFile: undefined as Attachment | undefined,
+  /** Path of the editor file whose chip was removed; it stays hidden while that file is focused. */
+  editorDismissed: undefined as string | undefined,
   includeEditor: true,
   menu: undefined as undefined | 'mode' | 'model' | 'mention' | 'slash',
   mention: { items: [] as Attachment[], index: 0, gen: 0 },
@@ -99,7 +101,7 @@ app.innerHTML = `
   <div class="banner" id="conn"></div>
   <div class="banner warn" id="quota"></div>
   <div class="banner info" id="follow"></div>
-  <div class="header"><span class="title" id="title"></span><button class="tb icon" id="muteBtn"></button></div>
+  <div class="header"><span class="title" id="title"></span></div>
   <div class="stage">
     <div class="messages" id="messages"></div>
     <div class="welcome" id="welcome"></div>
@@ -117,6 +119,7 @@ app.innerHTML = `
         <button class="tb hidden" id="usageBtn"></button>
         <button class="pill" id="modelBtn" title="Model and effort"></button>
         <span class="spacer"></span>
+        <button class="tb icon" id="muteBtn"></button>
         <button class="tb" id="modeBtn" title="Mode (Shift+Tab to cycle)"></button>
         <button class="sq stop" id="stop" title="Stop">${ICON_STOP}</button>
         <button class="sq send" id="send" title="Send (Enter)">${ICON_SEND}</button>
@@ -268,8 +271,31 @@ function currentModel(): ModelInfo | undefined {
 function modelLabel(): string {
   const m = currentModel();
   if (m) return m.displayName.replace(' (recommended)', '');
-  const v = S.settings.model;
-  return v ? v[0].toUpperCase() + v.slice(1) : 'Default';
+  return prettyModel(S.settings.model ?? S.settings.activeModel);
+}
+
+/** `claude-opus-5-5` → `Opus 5.5`, `sonnet[1m]` → `Sonnet (1M)`; a fallback until the model list loads. */
+function prettyModel(id?: string): string {
+  if (!id) return 'Default';
+  const m = /^(?:claude-)?([a-z]+)(?:-(\d+(?:-\d{1,2})*))?(?:-\d{8})?(\[1m\])?$/i.exec(id);
+  if (!m) return id;
+  const name = m[1][0].toUpperCase() + m[1].slice(1);
+  return [name, m[2]?.replace(/-/g, '.'), m[3] ? '(1M)' : ''].filter(Boolean).join(' ');
+}
+
+/** Loads the picker list once per connection so the toolbar can show display names. */
+let modelsLoading = false;
+async function ensureModels(): Promise<void> {
+  if (S.models.length || !S.sessionId || S.conn !== 'connected' || modelsLoading) return;
+  modelsLoading = true;
+  try {
+    S.models = await rpc('session.models', { id: S.sessionId });
+    renderToolbar();
+  } catch {
+    /* the label falls back to prettyModel; retried on the next render */
+  } finally {
+    modelsLoading = false;
+  }
 }
 
 function renderToolbar(): void {
@@ -286,6 +312,7 @@ function renderToolbar(): void {
   for (const b of [modeBtn, modelBtn, $('attachBtn'), $('slashBtn')] as HTMLButtonElement[]) b.disabled = disabled;
   renderUsage();
   renderAttachments();
+  void ensureModels();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -393,12 +420,16 @@ function renderAttachments(): void {
   const box = $('attachments');
   box.innerHTML = '';
   const ed = S.editorFile;
-  if (ed && !S.files.some((f) => sameFile(f, ed))) {
+  if (ed && ed.path !== S.editorDismissed && !S.files.some((f) => sameFile(f, ed))) {
     box.append(fileChip(ed, {
       off: !S.includeEditor,
-      title: S.includeEditor ? `${ed.path} is shared with Claude — click to stop sharing` : `Click to share ${ed.path} with Claude`,
+      title: S.includeEditor ? `Current file ${ed.path} is shared with Claude. Click to pause, × to remove` : `Click to share ${ed.path} with Claude`,
       onToggle: () => {
         S.includeEditor = !S.includeEditor;
+        renderAttachments();
+      },
+      onRemove: () => {
+        S.editorDismissed = ed.path;
         renderAttachments();
       },
     }));
@@ -480,7 +511,7 @@ function addFiles(files: Attachment[]): void {
 /** Files sent with the next prompt: explicit attachments plus the editor's file/selection if shared. */
 function outgoingFiles(): Attachment[] {
   const out = [...S.files];
-  if (S.includeEditor && S.editorFile && !out.some((f) => sameFile(f, S.editorFile!))) out.unshift(S.editorFile);
+  if (S.includeEditor && S.editorFile && S.editorFile.path !== S.editorDismissed && !out.some((f) => sameFile(f, S.editorFile!))) out.unshift(S.editorFile);
   return out.map(({ path, startLine, endLine }) => ({ path, startLine, endLine }));
 }
 
@@ -1281,6 +1312,7 @@ window.addEventListener('message', (e) => {
       renderChrome();
       if (S.conn === 'connected' && (projectChanged || reconnected || !S.sessionId)) void openProject();
       if (reconnected) {
+        S.models = [];
         void loadUsage();
         rpc('settings.get').then((st) => { notificationsOn = st.notifications; renderMute(); }, () => {});
       }
@@ -1316,6 +1348,7 @@ window.addEventListener('message', (e) => {
     }
     case 'editor':
       S.editorFile = m.file ?? undefined;
+      if (S.editorFile?.path !== S.editorDismissed) S.editorDismissed = undefined;
       renderAttachments();
       return;
     case 'attach':
