@@ -63,7 +63,8 @@ async function pair(): Promise<void> {
     process.exit(1);
   }
   const { code } = await admin<{ code: string }>('/pair-code');
-  const url = `rift://pair?host=${encodeURIComponent(host)}&code=${code}`;
+  // The IP lets the iPhone app connect even though Dart can't resolve MagicDNS names on iOS.
+  const url = `rift://pair?host=${encodeURIComponent(host)}&code=${code}${ts.ip ? `&ip=${ts.ip}` : ''}`;
   console.log('\nScan with the Rift app on your iPhone (Tailscale must be on there too):\n');
   qrcode.generate(url, { small: true });
   console.log(`\nHost: ${host}\nThe code works once and expires in 5 minutes.`);

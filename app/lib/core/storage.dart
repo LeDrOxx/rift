@@ -7,21 +7,25 @@ class PairingStore {
     iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
   );
 
-  static Future<({String host, String token})?> load() async {
+  static Future<({String host, String token, String? ip})?> load() async {
     final host = await _secure.read(key: 'host');
     final token = await _secure.read(key: 'token');
     if (host == null || token == null) return null;
-    return (host: host, token: token);
+    return (host: host, token: token, ip: await _secure.read(key: 'ip'));
   }
 
-  static Future<void> save(String host, String token) async {
+  static Future<void> save(String host, String token, String? ip) async {
     await _secure.write(key: 'host', value: host);
     await _secure.write(key: 'token', value: token);
+    if (ip != null) await _secure.write(key: 'ip', value: ip);
   }
+
+  static Future<void> saveIp(String ip) => _secure.write(key: 'ip', value: ip);
 
   static Future<void> clear() async {
     await _secure.delete(key: 'host');
     await _secure.delete(key: 'token');
+    await _secure.delete(key: 'ip');
     final p = await SharedPreferences.getInstance();
     await p.remove('lastSeq');
   }

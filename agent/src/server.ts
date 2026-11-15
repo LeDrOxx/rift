@@ -16,7 +16,7 @@ import { Projects } from './projects.js';
 import { QuotaGuard } from './quota.js';
 import { RpcError } from './rpcError.js';
 import { SessionManager } from './sessions.js';
-import { StreamManager } from './stream/manager.js';
+import { StreamManager, tailscaleIp } from './stream/manager.js';
 import type { InputEvent, Quality } from './stream/source.js';
 import { readAccount, tailscaleInfo, type AccountSummary } from './system.js';
 import { ProjectWatcher } from './watcher.js';
@@ -165,7 +165,7 @@ export class RiftServer {
     return h(params, conn);
   }
 
-  private hello(conn: Conn, ip: string, p: any) {
+  private async hello(conn: Conn, ip: string, p: any) {
     if (p.protocolVersion !== PROTOCOL_VERSION) {
       throw new RpcError('PROTOCOL', `Rift app speaks protocol ${p.protocolVersion}, agent speaks ${PROTOCOL_VERSION}. Update the older one.`);
     }
@@ -191,6 +191,8 @@ export class RiftServer {
       quota: this.quota.get(),
       account: this.account,
       settings: this.publicSettings(),
+      // Lets the app keep connecting by IP if the Mac's Tailscale address ever changes.
+      tailscaleIp: await tailscaleIp(),
     };
   }
 

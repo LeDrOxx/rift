@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'models.dart';
@@ -14,6 +16,24 @@ const protocolVersion = 1;
 Uri wsUri(String host) {
   final local = host.startsWith('127.0.0.1') || host.startsWith('localhost');
   return Uri.parse('${local ? 'ws' : 'wss'}://$host/ws');
+}
+
+/// Opens the WebSocket. With [ip] set, TCP goes straight to the Mac's Tailscale IP while TLS still
+/// uses (and verifies) the real hostname. Needed because Dart's resolver on iOS doesn't see
+/// Tailscale's VPN-scoped MagicDNS (Safari does).
+WebSocketChannel openChannel(String host, String? ip) {
+  final uri = wsUri(host);
+  if (ip == null || ip.isEmpty) return WebSocketChannel.connect(uri);
+  final client = HttpClient()
+    ..findProxy = ((_) => 'DIRECT')
+    ..connectionFactory = (Uri u, String? proxyHost, int? proxyPort) async {
+      final secure = u.scheme == 'https' || u.scheme == 'wss';
+      final port = (u.hasPort && u.port != 0) ? u.port : (secure ? 443 : 80);
+      final task = await Socket.startConnect(ip, port);
+      final socket = secure ? task.socket.then((s) => SecureSocket.secure(s, host: u.host)) : task.socket;
+      return ConnectionTask.fromSocket(socket, task.cancel);
+    };
+  return IOWebSocketChannel.connect(uri, customClient: client);
 }
 
 class RpcException implements Exception {
@@ -30,10 +50,11 @@ enum ConnState { idle, connecting, connected, offline, unpaired }
 /// WebSocket JSON-RPC client with auto-reconnect (exponential backoff) and durable-event replay
 /// via `lastSeq`, so the chat survives network switches and app suspension.
 class RiftClient extends ChangeNotifier {
-  RiftClient({required this.host, required this.token});
+  RiftClient({required this.host, required this.token, this.ip});
 
   final String host;
   final String token;
+  String? ip;
 
   WebSocketChannel? _ch;
   StreamSubscription? _sub;
@@ -56,8 +77,6 @@ class RiftClient extends ChangeNotifier {
   Stream<Map<String, dynamic>> get webrtcSignals => _signals.stream;
   bool get connected => state == ConnState.connected;
 
-  Uri get _uri => wsUri(host);
-
   Future<void> start() async {
     _lastSeq = await Prefs.lastSeq() ?? 0;
     await _connect();
@@ -67,12 +86,17 @@ class RiftClient extends ChangeNotifier {
     if (_disposed || state == ConnState.connecting || state == ConnState.connected || state == ConnState.unpaired) return;
     _set(ConnState.connecting);
     try {
-      final ch = WebSocketChannel.connect(_uri);
+      final ch = openChannel(host, ip);
       await ch.ready.timeout(const Duration(seconds: 12));
       _ch = ch;
       _sub = ch.stream.listen(_onMessage, onDone: _onClosed, onError: (_) => _onClosed());
       final r = await call('hello', {'protocolVersion': protocolVersion, 'token': token, 'lastSeq': _lastSeq}, const Duration(seconds: 15));
       hello = Map<String, dynamic>.from(r as Map);
+      final newIp = hello['tailscaleIp'] as String?;
+      if (newIp != null && newIp != ip) {
+        ip = newIp;
+        unawaited(PairingStore.saveIp(newIp));
+      }
       _attempt = 0;
       lastError = null;
       _set(ConnState.connected);
@@ -95,8 +119,9 @@ class RiftClient extends ChangeNotifier {
 
   String _friendly(Object e) {
     final s = e.toString();
-    if (s.contains('Failed host lookup') || s.contains('SocketException') || s.contains('TimeoutException')) {
-      return "Can't reach your Mac. Is Tailscale on (here and on the Mac) and the Mac awake?";
+    if (s.contains('Failed host lookup')) return "Can't resolve your Mac's name — Tailscale VPN on and \"Use Tailscale DNS\" enabled? ($s)";
+    if (s.contains('SocketException') || s.contains('TimeoutException')) {
+      return "Can't reach your Mac. Is Tailscale on (here and on the Mac) and the Mac awake? ($s)";
     }
     return s;
   }
@@ -207,8 +232,8 @@ class RiftClient extends ChangeNotifier {
   }
 
   /// One-off pairing: hello (no token) → pair.claim → token.
-  static Future<String> pair({required String host, required String code, required String deviceName}) async {
-    final ch = WebSocketChannel.connect(wsUri(host));
+  static Future<String> pair({required String host, required String code, required String deviceName, String? ip}) async {
+    final ch = openChannel(host, ip);
     await ch.ready.timeout(const Duration(seconds: 12));
     final pending = <int, Completer<dynamic>>{};
     final sub = ch.stream.listen((raw) {

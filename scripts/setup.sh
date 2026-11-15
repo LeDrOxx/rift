@@ -118,7 +118,15 @@ connectivity() {
   ok "Rift agent running (LaunchAgent com.rift.agent, logs in $RIFT_HOME/logs)"
 
   if ! "$ts" serve status --json 2>/dev/null | grep -q "127.0.0.1:$PORT"; then
-    "$ts" serve --bg --https=443 "http://127.0.0.1:$PORT" >/dev/null
+    # If Serve isn't enabled on the tailnet, the CLI prints an approval link and waits: show it.
+    local out
+    out=$(timeout 20 "$ts" serve --bg --https=443 "http://127.0.0.1:$PORT" 2>&1) || true
+    if printf '%s' "$out" | grep -q "not enabled"; then
+      fail "Serve/HTTPS isn't enabled on your tailnet yet. Approve it here, then rerun scripts/setup.sh:"
+      printf '%s\n' "$out" | grep -Eo 'https://login\.tailscale\.com[^ ]*' | sed 's/^/      /'
+      exit 1
+    fi
+    "$ts" serve status --json 2>/dev/null | grep -q "127.0.0.1:$PORT" || die "tailscale serve failed: $out"
   fi
   ok "tailscale serve: https://$dns → 127.0.0.1:$PORT (tailnet only, never funnel)"
 

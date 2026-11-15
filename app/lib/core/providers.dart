@@ -6,16 +6,16 @@ import 'models.dart';
 import 'rpc_client.dart';
 import 'storage.dart';
 
-typedef Pairing = ({String host, String token});
+typedef Pairing = ({String host, String token, String? ip});
 
 class PairingNotifier extends AsyncNotifier<Pairing?> {
   @override
   Future<Pairing?> build() => PairingStore.load();
 
-  Future<void> pair(String host, String code, String deviceName) async {
-    final token = await RiftClient.pair(host: host, code: code, deviceName: deviceName);
-    await PairingStore.save(host, token);
-    state = AsyncData((host: host, token: token));
+  Future<void> pair(String host, String code, String deviceName, {String? ip}) async {
+    final token = await RiftClient.pair(host: host, code: code, deviceName: deviceName, ip: ip);
+    await PairingStore.save(host, token, ip);
+    state = AsyncData((host: host, token: token, ip: ip));
   }
 
   Future<void> unpair() async {
@@ -30,7 +30,7 @@ final pairingProvider = AsyncNotifierProvider<PairingNotifier, Pairing?>(Pairing
 final clientProvider = Provider<RiftClient?>((ref) {
   final p = ref.watch(pairingProvider).value;
   if (p == null) return null;
-  final c = RiftClient(host: p.host, token: p.token);
+  final c = RiftClient(host: p.host, token: p.token, ip: p.ip);
   unawaited(c.start());
   ref.onDispose(c.dispose);
   return c;

@@ -49,13 +49,18 @@ class _PairScreenState extends ConsumerState<PairScreen> {
     });
     await _scanner.stop();
     try {
-      await ref.read(pairingProvider.notifier).pair(host, code, 'iPhone');
+      final ip = uri.queryParameters['ip'];
+      await ref.read(pairingProvider.notifier).pair(host, code, 'iPhone', ip: ip != null && RegExp(r'^100\.\d+\.\d+\.\d+$').hasMatch(ip) ? ip : null);
       if (mounted) context.go('/home');
     } catch (e) {
       final msg = e.toString();
-      setState(() => _error = msg.contains('host lookup') || msg.contains('Timeout') || msg.contains('Socket')
-          ? "Can't reach $host. Turn Tailscale on in this iPhone (same account as the Mac) and try again."
-          : msg);
+      final hint = msg.contains('host lookup')
+          ? "This iPhone can't resolve $host. In the Tailscale app: VPN on and \"Use Tailscale DNS\" enabled."
+          : msg.contains('Timeout') || msg.contains('Socket')
+              ? "Can't reach $host. Check Tailscale is on here (same account as the Mac) and the Mac is awake."
+              : null;
+      // Always show the underlying error too, so problems are diagnosable from the phone.
+      setState(() => _error = hint == null ? msg : '$hint\n\nDetails: $msg');
       await _scanner.start();
     } finally {
       if (mounted) setState(() => _busy = false);
