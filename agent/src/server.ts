@@ -423,15 +423,15 @@ export class RiftServer {
       'stream.get': () => this.streams.current(),
       /** Starts WebRTC for this connection; the offer/candidates arrive as `webrtc.signal` notifications. */
       'stream.connect': async (_p, conn) => {
-        await this.streams.connectPeer(conn.id, (msg) => this.send(conn, { jsonrpc: '2.0', method: 'webrtc.signal', params: msg }));
-        return { ok: true };
+        const peerId = await this.streams.connectPeer(conn.id, (msg) => this.send(conn, { jsonrpc: '2.0', method: 'webrtc.signal', params: msg }));
+        return { peerId };
       },
       'stream.answer': (p, conn) => {
-        this.streams.answer(conn.id, String(p.sdp));
+        this.streams.answer(conn.id, String(p.sdp), p.peerId ? String(p.peerId) : undefined);
         return { ok: true };
       },
       'stream.ice': (p, conn) => {
-        this.streams.ice(conn.id, String(p.candidate ?? ''), String(p.mid ?? ''));
+        this.streams.ice(conn.id, String(p.candidate ?? ''), String(p.mid ?? ''), p.peerId ? String(p.peerId) : undefined);
         return { ok: true };
       },
       'stream.disconnect': (_p, conn) => {

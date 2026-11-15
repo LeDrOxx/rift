@@ -315,8 +315,11 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                     right: 0,
                     child: Center(
                       child: Chip(
-                        label: Text(_video.state == 'failed' ? 'Video failed — tap to retry' : 'Connecting video…'),
-                        onDeleted: _video.state == 'failed' ? () => _video.connect() : null,
+                        label: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: size.width - 80),
+                          child: Text(_video.state == 'failed' ? (_video.error ?? 'Video failed') : 'Connecting video…', maxLines: 3),
+                        ),
+                        onDeleted: _video.state == 'failed' ? () => _video.connect(force: true).catchError((_) {}) : null,
                         deleteIcon: const Icon(Icons.refresh, size: 16),
                       ),
                     ),

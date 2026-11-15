@@ -64,14 +64,16 @@ export class StreamManager {
   }
 
   /** Creates (or replaces) the peer for one phone connection; the offer goes out via `signal`. */
-  async connectPeer(connId: string, signal: (msg: unknown) => void): Promise<void> {
+  async connectPeer(connId: string, signal: (msg: unknown) => void): Promise<string> {
     this.peers.get(connId)?.close();
-    const peer = new VideoPeer({ bindAddress: await tailscaleIp() });
+    const bindAddress = await tailscaleIp();
+    const peer = new VideoPeer({ bindAddress });
     this.peers.set(connId, peer);
     peer.on('signal', signal);
     peer.on('keyframe', () => this.requestKeyframe());
     peer.on('input', (ev: InputEvent) => this.source?.input(ev));
     peer.on('state', (s: string) => {
+      console.error(`[stream] peer ${peer.id.slice(0, 8)} ${s}`);
       if (s === 'connected' && this.source) peer.sendControl({ type: 'size', width: this.source.width, height: this.source.height });
       this.bus.publish('stream.state', { ...this.stateData(), peer: s });
     });
@@ -79,16 +81,29 @@ export class StreamManager {
       if (this.peers.get(connId) === peer) this.peers.delete(connId);
       this.publishState();
     });
+    console.error(`[stream] peer ${peer.id.slice(0, 8)} for connection ${connId.slice(0, 8)} (bind ${bindAddress ?? 'any'})`);
+    return peer.id;
   }
 
-  answer(connId: string, sdp: string): void {
+  /** Messages for a peer that has since been replaced are ignored (not an error). */
+  private peerFor(connId: string, peerId?: string): VideoPeer | undefined {
     const p = this.peers.get(connId);
-    if (!p) throw new RpcError('NOT_FOUND', 'No pending video connection');
-    p.setAnswer(sdp);
+    if (!p || (peerId && p.id !== peerId)) return undefined;
+    return p;
   }
 
-  ice(connId: string, candidate: string, mid: string): void {
-    this.peers.get(connId)?.addIce(candidate, mid);
+  answer(connId: string, sdp: string, peerId?: string): void {
+    const p = this.peerFor(connId, peerId);
+    if (!p) return;
+    try {
+      p.setAnswer(sdp);
+    } catch (e) {
+      throw new RpcError('WEBRTC', (e as Error).message);
+    }
+  }
+
+  ice(connId: string, candidate: string, mid: string, peerId?: string): void {
+    this.peerFor(connId, peerId)?.addIce(candidate, mid);
   }
 
   /** Input also accepted over the WebSocket (fallback when the data channel isn't open). */
