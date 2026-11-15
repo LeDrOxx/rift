@@ -77,7 +77,7 @@ export class RiftServer {
     this.devices.on('change', () => void this.devices.list().then((d) => this.bus.publish('devices.changed', d)));
     // Pushes are for when you're away from the desk: only an iPhone with Rift on screen suppresses
     // them (VS Code being open on the Mac says nothing about where you are).
-    notifier.phoneActive = () => [...this.conns.values()].some((c) => c.deviceId && c.client === 'phone' && c.foreground);
+    notifier.phoneActive = () => [...this.conns.values()].some((c) => c.deviceId && c.client === 'phone' && !c.deviceName?.startsWith('VS Code') && c.foreground);
     this.bus.on('event', (ev: RiftEvent) => this.fanout(ev));
     this.handlers = this.buildHandlers();
   }
@@ -192,7 +192,7 @@ export class RiftServer {
     }
     conn.deviceId = dev.id;
     conn.deviceName = dev.name;
-    conn.client = p.client === 'vscode' ? 'vscode' : 'phone';
+    conn.client = p.client === 'vscode' || dev.name.startsWith('VS Code') ? 'vscode' : 'phone';
     // Replay what this phone missed while disconnected (durable events only).
     const missed = typeof p.lastSeq === 'number' && p.lastSeq >= 0 ? this.bus.since(p.lastSeq, 2000) : [];
     setImmediate(() => missed.forEach((ev) => this.send(conn, { jsonrpc: '2.0', method: 'event', params: ev })));
