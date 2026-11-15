@@ -27,7 +27,7 @@ Five failed attempts from one address cause a 60-second lockout. Mismatched vers
 | changes | `changes.get`, `changes.between {from,to}`, `changes.diff {file,from?,to?}`, `changes.discard {file}` → `{undo}`, `changes.undoDiscard {tree,file}`, `changes.commit {message,files?}`, `changes.push`, `changes.init` (all take `project`) |
 | devices | `devices.list`, `devices.boot {id,headless?}`, `devices.shutdown {id}` |
 | app | `app.configs {project}` → `{configs:[{name,cwd,program?,mode,args,env}],selected?}` (Dart configurations from `.vscode/launch.json`), `app.run {project,deviceId,release?,config?}` (`config` = launch configuration name, remembered per project; omitted = last picked or first; `''` = none), `app.reload {project,full?}`, `app.stop {project}`, `app.get {project}` |
-| stream | `stream.start {deviceId,quality}`, `stream.stop`, `stream.get`, `stream.connect`, `stream.answer {sdp}`, `stream.ice {candidate,mid}`, `stream.disconnect`, `stream.input {event}` |
+| stream | `stream.start {deviceId,quality}`, `stream.stop`, `stream.get`, `stream.connect`, `stream.answer {sdp}`, `stream.ice {candidate,mid}`, `stream.disconnect`, `stream.input {event}` (`event`: touch `{action,x,y,pointer?}`, text `{text}`, key `{key: enter|backspace|tab|escape|up|down|left|right|delete|space}`, button `{button: home|back|lock|volumeUp|volumeDown|rotate|appSwitch}`) |
 | settings | `quota.get`, `settings.get`, `settings.set {permissionMode?,autoHotReload?,notifications?}` (broadcasts `settings.changed` with the new settings; `notifications: false` mutes phone pushes), `devices.paired`, `devices.revoke {id}` |
 
 ## Events

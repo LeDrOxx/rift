@@ -25,7 +25,24 @@ const MSG_BACK_OR_SCREEN_ON = 4;
 const MSG_ROTATE_DEVICE = 11;
 const MSG_RESET_VIDEO = 17;
 // Android KeyEvent codes
-const KEYCODES: Record<string, number> = { home: 3, back: 4, volumeUp: 24, volumeDown: 25, lock: 26, appSwitch: 187, enter: 66, backspace: 67, tab: 61, escape: 111 };
+export const KEYCODES: Record<string, number> = {
+  home: 3,
+  back: 4,
+  volumeUp: 24,
+  volumeDown: 25,
+  lock: 26,
+  appSwitch: 187,
+  enter: 66,
+  backspace: 67,
+  tab: 61,
+  escape: 111,
+  up: 19,
+  down: 20,
+  left: 21,
+  right: 22,
+  delete: 112,
+  space: 62,
+};
 const MOTION: Record<string, number> = { down: 0, up: 1, move: 2, cancel: 3 };
 
 /**

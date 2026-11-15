@@ -44,7 +44,18 @@ const HID_KEYS: Record<string, [number, boolean]> = (() => {
   return m;
 })();
 const HID_SHIFT = 225;
-const NAMED_KEYS: Record<string, number> = { enter: 40, escape: 41, backspace: 42, tab: 43 };
+export const NAMED_KEYS: Record<string, number> = {
+  enter: 40,
+  escape: 41,
+  backspace: 42,
+  tab: 43,
+  space: 44,
+  delete: 76,
+  right: 79,
+  left: 80,
+  down: 81,
+  up: 82,
+};
 const ORIENTATIONS = ['PORTRAIT', 'LANDSCAPE_LEFT', 'PORTRAIT_UPSIDE_DOWN', 'LANDSCAPE_RIGHT'];
 
 /**

@@ -6,7 +6,7 @@ export type Quality = 'low' | 'balanced' | 'sharp';
 export type InputEvent =
   | { type: 'touch'; action: 'down' | 'move' | 'up' | 'cancel'; x: number; y: number; pointer?: number }
   | { type: 'text'; text: string }
-  | { type: 'key'; key: 'enter' | 'backspace' | 'tab' | 'escape' }
+  | { type: 'key'; key: 'enter' | 'backspace' | 'tab' | 'escape' | 'up' | 'down' | 'left' | 'right' | 'delete' | 'space' }
   | { type: 'button'; button: 'home' | 'back' | 'lock' | 'volumeUp' | 'volumeDown' | 'rotate' | 'appSwitch' };
 
 /**

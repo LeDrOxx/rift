@@ -13,6 +13,8 @@ import { NullNotifier } from '../src/notify.js';
 import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems } from '../src/sessions.js';
 import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
+import { KEYCODES } from '../src/stream/scrcpySource.js';
+import { NAMED_KEYS } from '../src/stream/idbSource.js';
 import { launchArgs, readLaunchConfigs, stripJsonc } from '../src/launchConfigs.js';
 import { isKeyframeRequest } from '../src/stream/webrtc.js';
 import { DEFAULT_MODEL, DEFAULT_TOOLS, pinModel, type RiftConfig } from '../src/config.js';
@@ -412,5 +414,23 @@ describe('rate-limit utilization', () => {
     expect(toPercent(1)).toBe(100);
     expect(toPercent(85)).toBe(85);
     expect(toPercent(undefined)).toBeUndefined();
+  });
+});
+
+describe('device keyboard input keycodes', () => {
+  it('maps all supported keys to Android and iOS HID codes', () => {
+    const keys = ['enter', 'backspace', 'tab', 'escape', 'up', 'down', 'left', 'right', 'delete', 'space'] as const;
+    for (const k of keys) {
+      expect(KEYCODES[k]).toBeTypeOf('number');
+      expect(NAMED_KEYS[k]).toBeTypeOf('number');
+    }
+    expect(KEYCODES.up).toBe(19);
+    expect(KEYCODES.down).toBe(20);
+    expect(KEYCODES.left).toBe(21);
+    expect(KEYCODES.right).toBe(22);
+    expect(NAMED_KEYS.up).toBe(82);
+    expect(NAMED_KEYS.down).toBe(81);
+    expect(NAMED_KEYS.left).toBe(80);
+    expect(NAMED_KEYS.right).toBe(79);
   });
 });

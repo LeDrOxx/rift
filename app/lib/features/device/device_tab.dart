@@ -10,6 +10,7 @@ import '../../core/rpc_client.dart';
 import '../../core/storage.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import 'device_keyboard.dart';
 import 'mirror_view.dart';
 import 'video_client.dart';
 
@@ -33,6 +34,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
   String? _config;
   String? _streamingId;
   bool _busy = false;
+  bool _keyboardOpen = false;
   final _logs = <({String line, bool error})>[];
   int _unseenErrors = 0;
   late final VideoClient _video;
@@ -178,24 +180,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
     _video.input({'type': 'button', 'button': b});
   }
 
-  Future<void> _type() async {
-    final t = TextEditingController();
-    final r = await showDialog<String>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Type into the device'),
-        content: TextField(controller: t, autofocus: true, onSubmitted: (v) => Navigator.pop(c, v)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, t.text), child: const Text('Send')),
-        ],
-      ),
-    );
-    if (r != null && r.isNotEmpty) {
-      _video.input({'type': 'text', 'text': r});
-      _video.input({'type': 'key', 'key': 'enter'});
-    }
-  }
+  void _toggleKeyboard() => setState(() => _keyboardOpen = !_keyboardOpen);
 
   Future<void> _pickDevice() async {
     final picked = await showModalBottomSheet<String>(
@@ -369,6 +354,11 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
             },
           ),
         ),
+        if (streamingThis && _keyboardOpen)
+          DeviceKeyboardBar(
+            video: _video,
+            onClose: () => setState(() => _keyboardOpen = false),
+          ),
         if (streamingThis)
           Material(
             color: RiftColors.sidebar,
@@ -381,7 +371,11 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                   IconButton(tooltip: 'Home', icon: const Icon(Icons.circle_outlined), onPressed: () => _button('home')),
                   IconButton(tooltip: 'App switcher', icon: const Icon(Icons.layers_outlined), onPressed: () => _button('appSwitch')),
                   IconButton(tooltip: 'Rotate', icon: const Icon(Icons.screen_rotation), onPressed: () => _button('rotate')),
-                  IconButton(tooltip: 'Type', icon: const Icon(Icons.keyboard_outlined), onPressed: _type),
+                  IconButton(
+                    tooltip: _keyboardOpen ? 'Hide keyboard' : 'Direct keyboard',
+                    icon: Icon(_keyboardOpen ? Icons.keyboard : Icons.keyboard_outlined, color: _keyboardOpen ? RiftColors.accentText : null),
+                    onPressed: _toggleKeyboard,
+                  ),
                   IconButton(tooltip: 'Lock', icon: const Icon(Icons.lock_outline), onPressed: () => _button('lock')),
                   IconButton(
                     tooltip: 'Full screen',
@@ -389,7 +383,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                     onPressed: () => Navigator.of(context, rootNavigator: true).push(
                       MaterialPageRoute(
                         fullscreenDialog: true,
-                        builder: (_) => FullscreenMirror(video: _video, platform: d.platform, onType: (_) => _type()),
+                        builder: (_) => FullscreenMirror(video: _video, platform: d.platform),
                       ),
                     ),
                   ),
