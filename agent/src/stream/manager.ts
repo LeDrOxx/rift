@@ -1,0 +1,140 @@
+import type { EventBus } from '../events.js';
+import type { Device } from '../devices.js';
+import { run, TOOLS } from '../proc.js';
+import { RpcError } from '../rpcError.js';
+import { IdbSource } from './idbSource.js';
+import { ScrcpySource } from './scrcpySource.js';
+import type { InputEvent, Quality, StreamSource } from './source.js';
+import { VideoPeer } from './webrtc.js';
+
+/** The Mac's Tailscale IPv4, so WebRTC only binds there. Undefined if Tailscale isn't running. */
+export async function tailscaleIp(): Promise<string | undefined> {
+  if (process.env.RIFT_BIND_ANY === '1') return undefined;
+  const r = await run(TOOLS.tailscale, ['ip', '-4']).catch(() => undefined);
+  const ip = r?.stdout.trim().split('\n')[0];
+  return ip && /^100\.\d+\.\d+\.\d+$/.test(ip) ? ip : undefined;
+}
+
+/**
+ * One device stream at a time (16 GB Mac): the source (scrcpy / idb) feeds one WebRTC peer per
+ * connected phone. Input from the phone's data channel goes back to the source.
+ */
+export class StreamManager {
+  private source?: StreamSource;
+  private device?: Device;
+  private quality: Quality = 'balanced';
+  private peers = new Map<string, VideoPeer>(); // connection id -> peer
+  private lastKeyReq = 0;
+
+  constructor(private bus: EventBus) {}
+
+  current(): { device?: Device; quality: Quality; width: number; height: number; viewers: number } {
+    return { device: this.device, quality: this.quality, width: this.source?.width ?? 0, height: this.source?.height ?? 0, viewers: this.peers.size };
+  }
+
+  async start(device: Device, quality: Quality = this.quality): Promise<void> {
+    if (device.state !== 'booted') throw new RpcError('NOT_BOOTED', 'Boot the device first');
+    if (this.source && this.device?.id === device.id && this.quality === quality) return;
+    await this.stopSource();
+    this.quality = quality;
+    this.device = device;
+    const src: StreamSource = device.platform === 'ios' ? new IdbSource(device.id) : new ScrcpySource(device.serial ?? device.id);
+    src.on('frame', (frame: Buffer) => {
+      for (const p of this.peers.values()) p.sendFrame(frame);
+    });
+    src.on('size', (size) => {
+      for (const p of this.peers.values()) p.sendControl({ type: 'size', ...size });
+      this.publishState();
+    });
+    src.on('error', (e: Error) => {
+      this.bus.publish('stream.state', { ...this.stateData(), error: e.message });
+    });
+    src.on('end', () => {
+      if (this.source === src) void this.stopSource();
+    });
+    this.source = src;
+    try {
+      await src.start(quality);
+    } catch (e) {
+      await this.stopSource();
+      throw new RpcError('STREAM_FAILED', (e as Error).message);
+    }
+    this.requestKeyframe(true);
+    this.publishState();
+  }
+
+  /** Creates (or replaces) the peer for one phone connection; the offer goes out via `signal`. */
+  async connectPeer(connId: string, signal: (msg: unknown) => void): Promise<void> {
+    this.peers.get(connId)?.close();
+    const peer = new VideoPeer({ bindAddress: await tailscaleIp() });
+    this.peers.set(connId, peer);
+    peer.on('signal', signal);
+    peer.on('keyframe', () => this.requestKeyframe());
+    peer.on('input', (ev: InputEvent) => this.source?.input(ev));
+    peer.on('state', (s: string) => {
+      if (s === 'connected' && this.source) peer.sendControl({ type: 'size', width: this.source.width, height: this.source.height });
+      this.bus.publish('stream.state', { ...this.stateData(), peer: s });
+    });
+    peer.on('closed', () => {
+      if (this.peers.get(connId) === peer) this.peers.delete(connId);
+      this.publishState();
+    });
+  }
+
+  answer(connId: string, sdp: string): void {
+    const p = this.peers.get(connId);
+    if (!p) throw new RpcError('NOT_FOUND', 'No pending video connection');
+    p.setAnswer(sdp);
+  }
+
+  ice(connId: string, candidate: string, mid: string): void {
+    this.peers.get(connId)?.addIce(candidate, mid);
+  }
+
+  /** Input also accepted over the WebSocket (fallback when the data channel isn't open). */
+  input(ev: InputEvent): void {
+    this.source?.input(ev);
+  }
+
+  disconnectPeer(connId: string): void {
+    this.peers.get(connId)?.close();
+    this.peers.delete(connId);
+  }
+
+  private requestKeyframe(force = false): void {
+    const now = Date.now();
+    if (!force && now - this.lastKeyReq < 1000) return; // throttle PLI storms
+    this.lastKeyReq = now;
+    this.source?.requestKeyframe();
+  }
+
+  async stop(): Promise<void> {
+    await this.stopSource();
+    this.publishState();
+  }
+
+  private async stopSource(): Promise<void> {
+    const s = this.source;
+    this.source = undefined;
+    this.device = undefined;
+    if (s) {
+      s.removeAllListeners();
+      await s.stop().catch(() => undefined);
+    }
+  }
+
+  private stateData() {
+    const c = this.current();
+    return { deviceId: c.device?.id, platform: c.device?.platform, name: c.device?.name, quality: c.quality, width: c.width, height: c.height, viewers: c.viewers };
+  }
+
+  private publishState(): void {
+    this.bus.publish('stream.state', this.stateData());
+  }
+
+  async shutdown(): Promise<void> {
+    for (const p of this.peers.values()) p.close();
+    this.peers.clear();
+    await this.stopSource();
+  }
+}

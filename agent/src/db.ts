@@ -1,0 +1,54 @@
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { RIFT_DIR } from './config.js';
+
+/** Single SQLite file for paired devices, projects, sessions and the event log. */
+export function openDb(path = join(RIFT_DIR, 'agent.db')): DatabaseSync {
+  const db = new DatabaseSync(path);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS devices (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL,
+      last_seen INTEGER,
+      revoked INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS projects (
+      path TEXT PRIMARY KEY,
+      last_opened INTEGER NOT NULL,
+      last_session_id TEXT
+    );
+    CREATE TABLE IF NOT EXISTS events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      session_id TEXT,
+      project TEXT,
+      data TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS events_session ON events(session_id, seq);
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      project TEXT NOT NULL,
+      sdk_session_id TEXT,
+      title TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project, updated_at);
+    CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+  `);
+  return db;
+}
+
+export function kvGet<T>(db: DatabaseSync, k: string): T | undefined {
+  const row = db.prepare('SELECT v FROM kv WHERE k = ?').get(k) as { v: string } | undefined;
+  return row ? (JSON.parse(row.v) as T) : undefined;
+}
+
+export function kvSet(db: DatabaseSync, k: string, v: unknown): void {
+  db.prepare('INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, JSON.stringify(v));
+}

@@ -1,0 +1,514 @@
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { existsSync, rmSync, chmodSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { DatabaseSync } from 'node:sqlite';
+import { Auth } from './auth.js';
+import { PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
+import { Devices } from './devices.js';
+import { EventBus, type RiftEvent } from './events.js';
+import { FlutterRunner } from './flutterRun.js';
+import * as git from './git.js';
+import { riftMcpServer } from './mcpTools.js';
+import type { NtfyNotifier } from './notify.js';
+import { Projects } from './projects.js';
+import { QuotaGuard } from './quota.js';
+import { RpcError } from './rpcError.js';
+import { SessionManager } from './sessions.js';
+import { StreamManager } from './stream/manager.js';
+import type { InputEvent, Quality } from './stream/source.js';
+import { readAccount, tailscaleInfo, type AccountSummary } from './system.js';
+import { ProjectWatcher } from './watcher.js';
+
+export const AGENT_VERSION = '0.1.0';
+const MAX_WATCHERS = 5;
+
+interface Conn {
+  id: string;
+  ws: WebSocket;
+  deviceId?: string;
+  deviceName?: string;
+  foreground: boolean;
+  alive: boolean;
+}
+
+type Handler = (params: any, conn: Conn) => Promise<unknown> | unknown;
+
+export class RiftServer {
+  readonly bus: EventBus;
+  readonly auth: Auth;
+  readonly projects: Projects;
+  readonly quota: QuotaGuard;
+  readonly sessions: SessionManager;
+  readonly devices = new Devices();
+  readonly runner: FlutterRunner;
+  readonly streams: StreamManager;
+  private conns = new Map<string, Conn>();
+  private watchers = new Map<string, ProjectWatcher>();
+  private http?: Server;
+  private admin?: Server;
+  private account?: AccountSummary;
+  private failedAuth = new Map<string, { n: number; until: number }>();
+  private handlers: Record<string, Handler>;
+
+  constructor(private db: DatabaseSync, private cfg: RiftConfig, private notifier: NtfyNotifier) {
+    this.bus = new EventBus(db);
+    this.auth = new Auth(db);
+    this.projects = new Projects(db, cfg);
+    this.quota = new QuotaGuard(db, this.bus, notifier);
+    this.sessions = new SessionManager(db, cfg, this.bus, this.quota, notifier);
+    this.runner = new FlutterRunner(this.bus);
+    this.streams = new StreamManager(this.bus);
+    this.sessions.mcpServer = riftMcpServer({ devices: this.devices, runner: this.runner, streams: this.streams, bus: this.bus });
+    this.sessions.hooks.onTurnEnd = (s, changed) => this.autoReload(s.project, changed);
+    this.devices.on('change', () => void this.devices.list().then((d) => this.bus.publish('devices.changed', d)));
+    notifier.phoneActive = () => [...this.conns.values()].some((c) => c.deviceId && c.foreground);
+    this.bus.on('event', (ev: RiftEvent) => this.fanout(ev));
+    this.handlers = this.buildHandlers();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // lifecycle
+
+  async listen(): Promise<void> {
+    this.http = createServer((req, res) => {
+      if (req.url === '/healthz') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, version: AGENT_VERSION, protocol: PROTOCOL_VERSION }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+    this.http.on('upgrade', (req, socket, head) => {
+      if (req.url !== '/ws' || !this.tailnetIdentityOk(req)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws, req));
+    });
+    // Bound to loopback only: reachable from the phone solely through `tailscale serve`.
+    await new Promise<void>((res) => this.http!.listen(this.cfg.port, '127.0.0.1', res));
+    setInterval(() => this.heartbeat(), 20_000).unref();
+    await this.listenAdmin();
+    if (process.env.RIFT_SKIP_ACCOUNT !== '1') void readAccount(process.cwd()).then((a) => {
+      this.account = a;
+      if (!a.ok) console.error('[rift] account check:', a.error);
+    });
+  }
+
+  /** If configured, require that tailscale serve identified the request as the owner's login. */
+  private tailnetIdentityOk(req: IncomingMessage): boolean {
+    if (!this.cfg.tailscaleLogin) return true;
+    const login = req.headers['tailscale-user-login'];
+    const isLocal = !req.headers['x-forwarded-for'] && !login; // direct loopback (CLI tests)
+    return isLocal || login === this.cfg.tailscaleLogin;
+  }
+
+  async close(): Promise<void> {
+    this.sessions.closeAll();
+    this.runner.stopAll();
+    await this.streams.shutdown();
+    for (const w of this.watchers.values()) w.stop();
+    for (const c of this.conns.values()) c.ws.close();
+    this.http?.close();
+    this.admin?.close();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // connections
+
+  private onConnection(ws: WebSocket, req: IncomingMessage): void {
+    const conn: Conn = { id: randomUUID(), ws, foreground: true, alive: true };
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? 'local');
+    this.conns.set(conn.id, conn);
+    ws.on('pong', () => (conn.alive = true));
+    ws.on('close', () => {
+      this.conns.delete(conn.id);
+      this.streams.disconnectPeer(conn.id);
+    });
+    ws.on('message', async (raw) => {
+      let msg: any;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        return this.send(conn, { jsonrpc: '2.0', id: null, error: { code: 'PARSE', message: 'Bad JSON' } });
+      }
+      const { id, method, params } = msg ?? {};
+      try {
+        const result = await this.dispatch(conn, ip, String(method), params ?? {});
+        if (id !== undefined) this.send(conn, { jsonrpc: '2.0', id, result: result ?? null });
+      } catch (e) {
+        const err = e instanceof RpcError ? e : new RpcError('INTERNAL', (e as Error).message ?? String(e));
+        if (!(e instanceof RpcError)) console.error(`[rpc] ${method}:`, e);
+        if (id !== undefined) this.send(conn, { jsonrpc: '2.0', id, error: { code: err.code, message: err.message, data: err.data } });
+      }
+    });
+  }
+
+  private async dispatch(conn: Conn, ip: string, method: string, params: any): Promise<unknown> {
+    if (method === 'hello') return this.hello(conn, ip, params);
+    if (method === 'pair.claim') {
+      this.throttle(ip);
+      const r = this.auth.claim(String(params.code ?? ''), String(params.deviceName ?? 'iPhone'));
+      if (!r) {
+        this.failed(ip);
+        throw new RpcError('BAD_CODE', 'Pairing code is invalid or expired. Run `rift pair` again.');
+      }
+      return r;
+    }
+    if (!conn.deviceId) throw new RpcError('UNAUTHENTICATED', 'Say hello with a device token first');
+    const h = this.handlers[method];
+    if (!h) throw new RpcError('NO_METHOD', `Unknown method ${method}`);
+    return h(params, conn);
+  }
+
+  private hello(conn: Conn, ip: string, p: any) {
+    if (p.protocolVersion !== PROTOCOL_VERSION) {
+      throw new RpcError('PROTOCOL', `Rift app speaks protocol ${p.protocolVersion}, agent speaks ${PROTOCOL_VERSION}. Update the older one.`);
+    }
+    if (p.token === undefined) return { paired: false, agentVersion: AGENT_VERSION, protocolVersion: PROTOCOL_VERSION };
+    this.throttle(ip);
+    const dev = this.auth.verify(p.token);
+    if (!dev) {
+      this.failed(ip);
+      throw new RpcError('BAD_TOKEN', 'This phone is not paired (or was revoked). Scan a new QR code.');
+    }
+    conn.deviceId = dev.id;
+    conn.deviceName = dev.name;
+    // Replay what this phone missed while disconnected (durable events only).
+    const missed = typeof p.lastSeq === 'number' && p.lastSeq >= 0 ? this.bus.since(p.lastSeq, 2000) : [];
+    setImmediate(() => missed.forEach((ev) => this.send(conn, { jsonrpc: '2.0', method: 'event', params: ev })));
+    return {
+      paired: true,
+      deviceId: dev.id,
+      agentVersion: AGENT_VERSION,
+      protocolVersion: PROTOCOL_VERSION,
+      lastSeq: this.bus.lastSeq(),
+      replaying: missed.length,
+      quota: this.quota.get(),
+      account: this.account,
+      settings: this.publicSettings(),
+    };
+  }
+
+  private throttle(ip: string): void {
+    const f = this.failedAuth.get(ip);
+    if (f && f.until > Date.now()) throw new RpcError('RATE_LIMITED', 'Too many failed attempts, wait a minute');
+  }
+
+  private failed(ip: string): void {
+    const f = this.failedAuth.get(ip) ?? { n: 0, until: 0 };
+    f.n++;
+    if (f.n >= 5) {
+      f.until = Date.now() + 60_000;
+      f.n = 0;
+    }
+    this.failedAuth.set(ip, f);
+  }
+
+  private send(conn: Conn, msg: unknown): void {
+    if (conn.ws.readyState === conn.ws.OPEN) conn.ws.send(JSON.stringify(msg));
+  }
+
+  private fanout(ev: RiftEvent): void {
+    const payload = JSON.stringify({ jsonrpc: '2.0', method: 'event', params: ev });
+    for (const c of this.conns.values()) if (c.deviceId && c.ws.readyState === c.ws.OPEN) c.ws.send(payload);
+  }
+
+  private heartbeat(): void {
+    for (const c of this.conns.values()) {
+      if (!c.alive) {
+        c.ws.terminate();
+        continue;
+      }
+      c.alive = false;
+      c.ws.ping();
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // helpers
+
+  private project(p: any): string {
+    return this.projects.assertAllowed(String(p.project ?? ''));
+  }
+
+  private watch(project: string): void {
+    if (this.watchers.has(project)) return;
+    if (this.watchers.size >= MAX_WATCHERS) {
+      const [oldest, w] = this.watchers.entries().next().value!;
+      w.stop();
+      this.watchers.delete(oldest);
+    }
+    const w = new ProjectWatcher(project, async () => {
+      const files = await git.status(project).catch(() => null);
+      if (files) this.bus.publish('changes.updated', { files }, { project });
+    });
+    w.start();
+    this.watchers.set(project, w);
+  }
+
+  private async autoReload(project: string, changed: git.ChangedFile[]): Promise<void> {
+    if (!this.cfg.autoHotReload) return;
+    if (!changed.some((f) => f.path.endsWith('.dart'))) return;
+    if (this.runner.get(project)?.state !== 'running') return;
+    const r = await this.runner.reload(project, false).catch((e) => ({ ok: false, message: (e as Error).message }));
+    this.bus.publish('app.reloaded', { auto: true, ...r }, { project });
+  }
+
+  private publicSettings() {
+    return {
+      permissionMode: this.cfg.permissionMode,
+      autoHotReload: this.cfg.autoHotReload,
+      notifications: this.cfg.notifications,
+      ntfyTopic: this.cfg.ntfyTopic,
+      ntfyServer: this.cfg.ntfyServer,
+      allowedRoots: this.cfg.allowedRoots,
+    };
+  }
+
+  private async deviceTarget(id: string) {
+    const d = await this.devices.find(id);
+    return { device: d, target: d.platform === 'android' ? (d.serial ?? d.id) : d.id };
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // RPC methods
+
+  private buildHandlers(): Record<string, Handler> {
+    return {
+      'status.get': async () => ({
+        agentVersion: AGENT_VERSION,
+        account: this.account,
+        quota: this.quota.get(),
+        tailscale: await tailscaleInfo(),
+        settings: this.publicSettings(),
+      }),
+      'app.visibility': (p, conn) => {
+        conn.foreground = !!p.foreground;
+        return { ok: true };
+      },
+
+      // projects
+      'projects.list': () => this.projects.list(),
+      'projects.browse': (p) => this.projects.browse(p.path),
+      'projects.open': async (p) => {
+        const info = this.projects.open(String(p.path));
+        this.watch(info.path);
+        const isRepo = await git.isRepo(info.path);
+        return { project: info, isRepo, app: this.runner.get(info.path) ?? null };
+      },
+      'projects.createFlutter': (p) => this.projects.createFlutter(String(p.root), String(p.name)),
+      'projects.clone': (p) => this.projects.clone(String(p.root), String(p.url), p.name ? String(p.name) : undefined),
+
+      // files
+      'fs.list': (p) => git.listDir(this.project(p), p.path ? String(p.path) : ''),
+      'fs.read': (p) => git.readText(this.project(p), String(p.path)),
+
+      // sessions
+      'session.list': (p) => this.sessions.list(this.project(p)),
+      'session.start': (p) => {
+        const project = this.project(p);
+        const s = this.sessions.start(project, p.resumeSdkId ? String(p.resumeSdkId) : undefined);
+        this.projects.setLastSession(project, s.id);
+        return s.summary();
+      },
+      /** Opens the project's last session (or a new one) — used when entering a workspace. */
+      'session.resumeLast': (p) => {
+        const project = this.project(p);
+        const last = this.projects.lastSession(project);
+        let s;
+        try {
+          s = last ? this.sessions.ensure(last) : undefined;
+        } catch {
+          s = undefined;
+        }
+        s ??= this.sessions.start(project);
+        this.projects.setLastSession(project, s.id);
+        return { ...s.summary(), pending: this.pendingOf(s.id) };
+      },
+      'session.open': (p) => {
+        const s = this.sessions.ensure(String(p.id));
+        this.projects.setLastSession(s.project, s.id);
+        return { ...s.summary(), pending: this.pendingOf(s.id) };
+      },
+      'session.send': async (p) => {
+        const s = this.sessions.ensure(String(p.id));
+        const images = Array.isArray(p.images) ? p.images.slice(0, 4).map((i: any) => ({ mediaType: String(i.mediaType), data: String(i.data) })) : [];
+        await s.send(String(p.text ?? ''), images);
+        return { ok: true };
+      },
+      'session.interrupt': async (p) => {
+        await this.sessions.get(String(p.id)).interrupt();
+        return { ok: true };
+      },
+      'session.history': (p) => this.bus.history(String(p.id), p.beforeSeq ?? undefined, Math.min(Number(p.limit ?? 200), 500)),
+      'session.close': (p) => {
+        this.sessions.get(String(p.id)).close('user');
+        return { ok: true };
+      },
+      'permission.respond': (p) => {
+        this.sessions.get(String(p.sessionId)).respondPermission(String(p.id), p.decision, p.message);
+        return { ok: true };
+      },
+      'question.answer': (p) => {
+        this.sessions.get(String(p.sessionId)).answerQuestion(String(p.id), p.answers ?? {});
+        return { ok: true };
+      },
+
+      // changes
+      'changes.get': async (p) => {
+        const project = this.project(p);
+        if (!(await git.isRepo(project))) return { isRepo: false, files: [] };
+        return { isRepo: true, files: await git.status(project) };
+      },
+      'changes.between': (p) => git.changesBetween(this.project(p), String(p.from), String(p.to)),
+      'changes.diff': (p) => git.fileDiff(this.project(p), String(p.file), p.from, p.to),
+      'changes.discard': async (p) => {
+        const project = this.project(p);
+        const undo = await git.snapshot(project);
+        await git.discard(project, String(p.file));
+        return { undo };
+      },
+      'changes.undoDiscard': async (p) => {
+        await git.restoreFrom(this.project(p), String(p.tree), String(p.file));
+        return { ok: true };
+      },
+      'changes.commit': async (p) => ({ commit: await git.commit(this.project(p), String(p.message ?? ''), p.files) }),
+      'changes.push': async (p) => ({ output: await git.push(this.project(p)) }),
+      'changes.init': async (p) => {
+        await git.init(this.project(p));
+        return { ok: true };
+      },
+
+      // devices & app
+      'devices.list': () => this.devices.list(),
+      'devices.boot': async (p) => {
+        const d = await this.devices.boot(String(p.id), { headless: p.headless !== false });
+        return d;
+      },
+      'devices.shutdown': async (p) => {
+        const d = await this.devices.find(String(p.id));
+        if (this.streams.current().device?.id === d.id) await this.streams.stop();
+        await this.devices.shutdown(d.id);
+        return { ok: true };
+      },
+      'app.run': async (p) => {
+        const project = this.project(p);
+        const { target } = await this.deviceTarget(String(p.deviceId));
+        return this.runner.run(project, target, { release: !!p.release });
+      },
+      'app.reload': (p) => this.runner.reload(this.project(p), !!p.full),
+      'app.stop': async (p) => {
+        await this.runner.stop(this.project(p));
+        return { ok: true };
+      },
+      'app.get': (p) => this.runner.get(this.project(p)) ?? null,
+
+      // stream
+      'stream.start': async (p) => {
+        const d = await this.devices.find(String(p.deviceId));
+        await this.streams.start(d, (p.quality ?? 'balanced') as Quality);
+        return this.streams.current();
+      },
+      'stream.stop': async () => {
+        await this.streams.stop();
+        return { ok: true };
+      },
+      'stream.get': () => this.streams.current(),
+      /** Starts WebRTC for this connection; the offer/candidates arrive as `webrtc.signal` notifications. */
+      'stream.connect': async (_p, conn) => {
+        await this.streams.connectPeer(conn.id, (msg) => this.send(conn, { jsonrpc: '2.0', method: 'webrtc.signal', params: msg }));
+        return { ok: true };
+      },
+      'stream.answer': (p, conn) => {
+        this.streams.answer(conn.id, String(p.sdp));
+        return { ok: true };
+      },
+      'stream.ice': (p, conn) => {
+        this.streams.ice(conn.id, String(p.candidate ?? ''), String(p.mid ?? ''));
+        return { ok: true };
+      },
+      'stream.disconnect': (_p, conn) => {
+        this.streams.disconnectPeer(conn.id);
+        return { ok: true };
+      },
+      'stream.input': (p) => {
+        this.streams.input(p.event as InputEvent);
+        return { ok: true };
+      },
+
+      // quota & settings
+      'quota.get': () => this.quota.get(),
+      'settings.get': () => this.publicSettings(),
+      'settings.set': (p) => {
+        if (['default', 'acceptEdits', 'plan'].includes(p.permissionMode)) this.cfg.permissionMode = p.permissionMode;
+        if (typeof p.autoHotReload === 'boolean') this.cfg.autoHotReload = p.autoHotReload;
+        if (typeof p.notifications === 'boolean') this.cfg.notifications = p.notifications;
+        saveConfig(this.cfg);
+        return this.publicSettings();
+      },
+      'devices.paired': () => this.auth.list(),
+      'devices.revoke': (p) => ({ revoked: this.auth.revoke(String(p.id)) }),
+    };
+  }
+
+  private pendingOf(sessionId: string) {
+    // Pending requests are republished so a reconnecting phone can show them again.
+    const s = this.sessions.liveSessions().find((x) => x.id === sessionId);
+    if (!s) return [];
+    return this.bus
+      .history(sessionId, undefined, 500)
+      .filter((e) => (e.type === 'permission.request' || e.type === 'question.request') && s.pending.has((e.data as any).id))
+      .map((e) => ({ type: e.type, ...(e.data as object) }));
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // local admin socket (CLI: pair, devices, quota). Unix socket, owner-only permissions.
+
+  private async listenAdmin(): Promise<void> {
+    const path = join(RIFT_DIR, 'admin.sock');
+    if (existsSync(path)) rmSync(path);
+    this.admin = createServer(async (req, res) => {
+      const body = await new Promise<string>((r) => {
+        let b = '';
+        req.on('data', (c) => (b += c));
+        req.on('end', () => r(b));
+      });
+      const p = body ? JSON.parse(body) : {};
+      const ok = (data: unknown) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(data));
+      };
+      try {
+        switch (req.url) {
+          case '/pair-code':
+            return ok({ code: this.auth.newPairCode() });
+          case '/devices':
+            return ok(this.auth.list());
+          case '/revoke':
+            return ok({ revoked: this.auth.revoke(String(p.id)) });
+          case '/quota':
+            return ok(this.quota.get());
+          case '/quota/clear':
+            this.quota.clear();
+            return ok({ ok: true });
+          case '/quota/simulate':
+            // Test hook: feed a rate-limit event as if the SDK had emitted it.
+            return ok({ stopped: this.quota.onRateLimit(p) });
+          case '/status':
+            return ok({ agentVersion: AGENT_VERSION, account: this.account, quota: this.quota.get(), connections: this.conns.size, sessions: this.sessions.liveSessions().length });
+          default:
+            res.writeHead(404).end();
+        }
+      } catch (e) {
+        res.writeHead(500).end(JSON.stringify({ error: (e as Error).message }));
+      }
+    });
+    await new Promise<void>((r) => this.admin!.listen(path, r));
+    chmodSync(path, 0o600);
+  }
+}

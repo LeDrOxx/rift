@@ -1,0 +1,60 @@
+# Rift protocol (v1)
+
+The phone talks to the agent over one WebSocket: `wss://<mac>.<tailnet>.ts.net/ws`. `tailscale serve` terminates TLS and proxies to `127.0.0.1:7878`.
+
+Messages are JSON-RPC 2.0. Requests carry an `id`. Server pushes are notifications:
+
+- `event`: everything in the event log. Fields: `{ seq, ts, type, sessionId?, project?, data }`. `seq` is `0` for transient events, which are never replayed. Durable events have increasing seqs, and the phone tracks the highest one it has seen.
+- `webrtc.signal`: the offer and ICE candidates for this connection's video peer.
+
+Errors use string codes: `{ code, message, data? }`.
+
+## Handshake
+1. `hello { protocolVersion: 1 }` → `{ paired: false }`. Without a token, only `pair.claim` is allowed.
+2. `pair.claim { code, deviceName }` → `{ deviceId, token }`. The code comes from the QR (`rift://pair?host=…&code=…`), works once and expires after 5 minutes.
+3. `hello { protocolVersion: 1, token, lastSeq? }` → `{ paired: true, lastSeq, quota, account, settings }`. Durable events with `seq > lastSeq` are replayed right after this reply.
+
+Five failed attempts from one address cause a 60-second lockout. Mismatched versions get `PROTOCOL`.
+
+## Methods
+| Area | Methods |
+|---|---|
+| status | `status.get`, `app.visibility {foreground}` (notifications are suppressed while a phone is in the foreground) |
+| projects | `projects.list`, `projects.browse {path?}`, `projects.open {path}`, `projects.createFlutter {root,name}`, `projects.clone {root,url,name?}` |
+| files | `fs.list {project,path?}`, `fs.read {project,path}` |
+| sessions | `session.list {project}`, `session.start {project,resumeSdkId?}`, `session.resumeLast {project}`, `session.open {id}`, `session.send {id,text,images?}`, `session.interrupt {id}`, `session.history {id,beforeSeq?,limit?}`, `session.close {id}` |
+| interactive | `permission.respond {sessionId,id,decision: allow\|always\|deny,message?}`, `question.answer {sessionId,id,answers}` |
+| changes | `changes.get`, `changes.between {from,to}`, `changes.diff {file,from?,to?}`, `changes.discard {file}` → `{undo}`, `changes.undoDiscard {tree,file}`, `changes.commit {message,files?}`, `changes.push`, `changes.init` (all take `project`) |
+| devices | `devices.list`, `devices.boot {id,headless?}`, `devices.shutdown {id}` |
+| app | `app.run {project,deviceId,release?}`, `app.reload {project,full?}`, `app.stop {project}`, `app.get {project}` |
+| stream | `stream.start {deviceId,quality}`, `stream.stop`, `stream.get`, `stream.connect`, `stream.answer {sdp}`, `stream.ice {candidate,mid}`, `stream.disconnect`, `stream.input {event}` |
+| settings | `quota.get`, `settings.get`, `settings.set {permissionMode?,autoHotReload?,notifications?}`, `devices.paired`, `devices.revoke {id}` |
+
+## Events
+- **Chat:**
+  - `user.message`, `assistant.delta` (transient), `assistant.message`
+  - `tool.start`, `tool.result`
+  - `permission.request {id,kind: permission|plan,toolName,input,canAlways}`, `question.request {id,questions}`, `permission.resolved`
+  - `turn.result`, `turn.changes {before,after,files}`
+  - `session.init`, `session.state` (transient), `session.error`
+- **Quota:** `quota.state {status: ok|warning|exhausted, resetsAt?}` (transient). The current state is also returned by `hello` and `quota.get`.
+- **Workspace:**
+  - `changes.updated {files}`, `devices.changed`
+  - `app.state`, `app.log`, `app.reloaded`
+  - `stream.state`
+  - `ui.navigate {tab}` (Claude booted a device from a prompt)
+
+## Video (WebRTC)
+1. Call `stream.connect`. The agent creates a peer and sends an **offer** via `webrtc.signal`. It contains a send-only H.264 video track (PT 96, packetization-mode 1) and a data channel named `input`.
+2. The phone answers with `stream.answer` and trickles candidates with `stream.ice`.
+3. No STUN/TURN servers are used. The agent binds ICE to its Tailscale IP, so media never leaves the tailnet.
+
+Data channel messages:
+- **Phone → Mac:** `InputEvent` JSON
+  - `{type:'touch', action:'down'|'move'|'up'|'cancel', x, y, pointer?}`, with x and y normalized 0–1 within the video frame
+  - `{type:'text', text}`
+  - `{type:'key', key:'enter'|'backspace'|'tab'|'escape'}`
+  - `{type:'button', button:'home'|'back'|'lock'|'volumeUp'|'volumeDown'|'rotate'|'appSwitch'}`
+- **Mac → phone:** `{type:'size', width, height}`
+
+The phone's RTCP PLI/FIR requests are turned into keyframe requests: scrcpy gets `RESET_VIDEO`, and idb already sends a keyframe every second.

@@ -1,0 +1,205 @@
+import { describe, expect, it, beforeEach } from 'vitest';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { openDb } from '../src/db.js';
+import { Auth } from '../src/auth.js';
+import { EventBus } from '../src/events.js';
+import { Projects } from '../src/projects.js';
+import * as git from '../src/git.js';
+import { QuotaGuard, parseResetFromText, looksLikeLimit } from '../src/quota.js';
+import { NullNotifier } from '../src/notify.js';
+import { subscriptionEnv } from '../src/sessions.js';
+import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
+import { isKeyframeRequest } from '../src/stream/webrtc.js';
+import type { RiftConfig } from '../src/config.js';
+
+const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'rift-test-')));
+const sh = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+
+function cfgFor(root: string): RiftConfig {
+  return { port: 0, allowedRoots: [root], ntfyTopic: 't', ntfyServer: 'http://x', notifications: true, permissionMode: 'default', autoHotReload: true };
+}
+
+describe('auth', () => {
+  let auth: Auth;
+  beforeEach(() => (auth = new Auth(openDb(':memory:'))));
+
+  it('pairs once with a fresh code and verifies the token', () => {
+    const code = auth.newPairCode();
+    const r = auth.claim(code, 'iPhone')!;
+    expect(r.token).toHaveLength(43);
+    expect(auth.verify(r.token)?.id).toBe(r.deviceId);
+    expect(auth.claim(code, 'again')).toBeNull(); // single use
+  });
+
+  it('rejects expired codes, bad and revoked tokens', () => {
+    const code = auth.newPairCode(Date.now() - 6 * 60_000);
+    expect(auth.claim(code, 'x')).toBeNull();
+    expect(auth.verify('nope')).toBeNull();
+    const r = auth.claim(auth.newPairCode(), 'iPhone')!;
+    auth.revoke(r.deviceId.slice(0, 8));
+    expect(auth.verify(r.token)).toBeNull();
+  });
+});
+
+describe('path allow-list', () => {
+  it('allows folders inside roots and blocks symlink escapes', () => {
+    const root = tmp();
+    const outside = tmp();
+    mkdirSync(join(root, 'app'));
+    symlinkSync(outside, join(root, 'sneaky'));
+    const p = new Projects(openDb(':memory:'), cfgFor(root));
+    expect(p.assertAllowed(join(root, 'app'))).toBe(join(root, 'app'));
+    expect(() => p.assertAllowed(join(root, 'sneaky'))).toThrow(/Outside allowed/);
+    expect(() => p.assertAllowed(outside)).toThrow(/Outside allowed/);
+    expect(() => p.assertAllowed(join(root, 'app', '..', '..'))).toThrow();
+  });
+});
+
+describe('git', () => {
+  function repo(): string {
+    const d = tmp();
+    sh(d, 'init', '-q', '-b', 'main');
+    sh(d, 'config', 'user.email', 't@t');
+    sh(d, 'config', 'user.name', 't');
+    writeFileSync(join(d, 'a.txt'), 'one\ntwo\n');
+    writeFileSync(join(d, '.gitignore'), 'build/\n');
+    sh(d, 'add', '-A');
+    sh(d, 'commit', '-q', '-m', 'init');
+    return d;
+  }
+
+  it('reports modified and untracked files, ignoring gitignored ones', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'a.txt'), 'one\nTWO\nthree\n');
+    writeFileSync(join(d, 'new.dart'), 'void main() {}\n');
+    mkdirSync(join(d, 'build'));
+    writeFileSync(join(d, 'build', 'out.bin'), 'x');
+    const files = await git.status(d);
+    expect(files).toEqual([
+      { path: 'a.txt', status: 'M', oldPath: undefined, added: 2, removed: 1 },
+      { path: 'new.dart', status: '?', added: 1, removed: 0 },
+    ]);
+  });
+
+  it('snapshots include untracked files without touching the real index', async () => {
+    const d = repo();
+    const before = await git.snapshot(d);
+    writeFileSync(join(d, 'added.txt'), 'hi\n');
+    writeFileSync(join(d, 'a.txt'), 'changed\n');
+    const after = await git.snapshot(d);
+    const changed = await git.changesBetween(d, before, after);
+    expect(changed.map((f) => `${f.status}:${f.path}`).sort()).toEqual(['A:added.txt', 'M:a.txt']);
+    expect(sh(d, 'diff', '--cached', '--name-only').trim()).toBe(''); // index untouched
+  });
+
+  it('discard is undoable from a snapshot', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'a.txt'), 'edited\n');
+    const undo = await git.snapshot(d);
+    await git.discard(d, 'a.txt');
+    expect((await git.status(d)).length).toBe(0);
+    await git.restoreFrom(d, undo, 'a.txt');
+    expect(git.readText(d, 'a.txt').content).toBe('edited\n');
+  });
+
+  it('diffs untracked files as all-added and refuses escaping paths', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'n.txt'), 'x\ny\n');
+    const { diff } = await git.fileDiff(d, 'n.txt');
+    expect(diff).toContain('+x');
+    await expect(git.fileDiff(d, '../etc/passwd')).rejects.toThrow(/escapes/);
+  });
+
+  it('parses rename numstat entries', () => {
+    const m = git.parseNumstatZ('3\t1\t\0old.txt\0new.txt\0' + '-\t-\timg.png\0');
+    expect(m.get('new.txt')).toEqual({ added: 3, removed: 1 });
+    expect(m.get('img.png')).toEqual({ added: null, removed: null });
+  });
+});
+
+describe('quota guard', () => {
+  let n: NullNotifier;
+  let q: QuotaGuard;
+  let bus: EventBus;
+  beforeEach(() => {
+    const db = openDb(':memory:');
+    bus = new EventBus(db);
+    n = new NullNotifier();
+    q = new QuotaGuard(db, bus, n);
+  });
+
+  it('stops and notifies on a rejected rate_limit_event, blocks sends until reset', () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    expect(q.onRateLimit({ status: 'rejected', resetsAt, rateLimitType: 'five_hour' })).toBe(true);
+    expect(q.get().status).toBe('exhausted');
+    expect(q.get().resetsAt).toBe(resetsAt * 1000);
+    expect(() => q.assertCanSend()).toThrow(/quota/i);
+    expect(n.sent[0].title).toMatch(/quota reached/i);
+    // a second signal does not spam
+    q.onRateLimit({ status: 'rejected', resetsAt });
+    expect(n.sent.length).toBe(1);
+  });
+
+  it('treats a switch to extra usage as a stop', () => {
+    expect(q.onRateLimit({ status: 'allowed', isUsingOverage: true })).toBe(true);
+    expect(q.get().status).toBe('exhausted');
+    expect(n.sent[0].body).toMatch(/extra/i);
+  });
+
+  it('warns once per window and recovers after reset time', () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 10;
+    q.onRateLimit({ status: 'allowed_warning', utilization: 85, resetsAt, rateLimitType: 'five_hour' });
+    q.onRateLimit({ status: 'allowed_warning', utilization: 87, resetsAt, rateLimitType: 'five_hour' });
+    expect(n.sent.filter((s) => /low/i.test(s.title)).length).toBe(1);
+    q.onRateLimit({ status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) - 1 });
+    expect(q.get().status).toBe('ok'); // reset time already passed
+    expect(n.sent.some((s) => /available again/i.test(s.title))).toBe(true);
+  });
+
+  it('recognises limit text formats', () => {
+    expect(looksLikeLimit('Claude AI usage limit reached|1712345678')).toBe(true);
+    expect(looksLikeLimit("You've hit your limit · resets 3pm")).toBe(true);
+    expect(looksLikeLimit('All good')).toBe(false);
+    expect(parseResetFromText('usage limit reached|1712345678')).toBe(1712345678000);
+    const now = new Date('2026-11-15T10:00:00');
+    expect(new Date(parseResetFromText('resets 3pm', now)!).getHours()).toBe(15);
+    expect(new Date(parseResetFromText('resets at 9:30am', now)!).getDate()).toBe(16);
+  });
+});
+
+describe('subscription env', () => {
+  it('strips API keys and third-party provider switches', () => {
+    const env = subscriptionEnv({ PATH: '/bin', ANTHROPIC_API_KEY: 'sk', ANTHROPIC_AUTH_TOKEN: 't', CLAUDE_CODE_USE_BEDROCK: '1', HOME: '/h' });
+    expect(Object.keys(env).filter((k) => k.startsWith('ANTHROPIC'))).toEqual([]);
+    expect(env.CLAUDE_CODE_USE_BEDROCK).toBeUndefined();
+    expect(env.HOME).toBe('/h');
+  });
+});
+
+describe('h264', () => {
+  const nal = (type: number, firstSlice = true) => Buffer.from([0, 0, 0, 1, type, firstSlice ? 0x88 : 0x08, 1, 2]);
+
+  it('groups NALs into access units regardless of chunking', () => {
+    const stream = Buffer.concat([nal(7), nal(8), nal(5), nal(1), nal(1, false), nal(1)]);
+    const frames: Array<[number[], boolean]> = [];
+    const s = new AnnexBSplitter((f, k) => frames.push([nalTypes(f), k]));
+    for (let i = 0; i < stream.length; i += 3) s.push(stream.subarray(i, i + 3));
+    s.flush();
+    expect(frames).toEqual([
+      [[7, 8, 5], true],
+      [[1, 1], false],
+      [[1], false],
+    ]);
+  });
+
+  it('detects PLI/FIR in compound RTCP', () => {
+    const rr = Buffer.from([0x80, 201, 0, 1, 0, 0, 0, 1]);
+    const pli = Buffer.from([0x81, 206, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2]);
+    const nack = Buffer.from([0x81, 205, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2]);
+    expect(isKeyframeRequest(Buffer.concat([rr, pli]))).toBe(true);
+    expect(isKeyframeRequest(Buffer.concat([rr, nack]))).toBe(false);
+  });
+});

@@ -1,0 +1,230 @@
+import { mkdtempSync, rmSync, existsSync, readFileSync, statSync, unlinkSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve, sep } from 'node:path';
+import { run, runOk, TOOLS, toolEnv } from './proc.js';
+import { RpcError } from './rpcError.js';
+
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const MAX_DIFF_BYTES = 2 * 1024 * 1024;
+
+export interface ChangedFile {
+  path: string;
+  status: 'M' | 'A' | 'D' | 'R' | 'T' | 'U' | '?';
+  oldPath?: string;
+  added: number | null; // null = binary
+  removed: number | null;
+}
+
+const git = (cwd: string, args: string[], env?: NodeJS.ProcessEnv) => run(TOOLS.git, ['-C', cwd, ...args], env ? { env } : {});
+
+export async function isRepo(cwd: string): Promise<boolean> {
+  return (await git(cwd, ['rev-parse', '--is-inside-work-tree'])).stdout.trim() === 'true';
+}
+
+async function headOrEmpty(cwd: string): Promise<string> {
+  const r = await git(cwd, ['rev-parse', '--verify', '-q', 'HEAD']);
+  return r.code === 0 ? 'HEAD' : EMPTY_TREE;
+}
+
+/** Splits `git diff --name-status -z` output into entries. */
+export function parseNameStatusZ(out: string): Array<{ status: string; path: string; oldPath?: string }> {
+  const parts = out.split('\0').filter((s) => s.length > 0);
+  const res: Array<{ status: string; path: string; oldPath?: string }> = [];
+  for (let i = 0; i < parts.length; ) {
+    const status = parts[i++];
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const oldPath = parts[i++];
+      const path = parts[i++];
+      res.push({ status: status[0], path, oldPath });
+    } else {
+      res.push({ status: status[0], path: parts[i++] });
+    }
+  }
+  return res;
+}
+
+/** Parses `git diff --numstat -z`. Renames appear as "a\tb\t\0old\0new\0". */
+export function parseNumstatZ(out: string): Map<string, { added: number | null; removed: number | null }> {
+  const map = new Map<string, { added: number | null; removed: number | null }>();
+  const parts = out.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (!p) continue;
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/.exec(p);
+    if (!m) continue;
+    const stat = { added: m[1] === '-' ? null : Number(m[1]), removed: m[2] === '-' ? null : Number(m[2]) };
+    if (m[3] === '') {
+      // rename: next two entries are old and new path
+      i += 2;
+      map.set(parts[i], stat);
+    } else {
+      map.set(m[3], stat);
+    }
+  }
+  return map;
+}
+
+function countLines(file: string): number | null {
+  try {
+    const st = statSync(file);
+    if (!st.isFile() || st.size > MAX_DIFF_BYTES) return null;
+    const buf = readFileSync(file);
+    if (buf.includes(0)) return null;
+    if (buf.length === 0) return 0;
+    let n = 0;
+    for (const b of buf) if (b === 10) n++;
+    return buf[buf.length - 1] === 10 ? n : n + 1;
+  } catch {
+    return null;
+  }
+}
+
+/** All uncommitted changes (staged + unstaged + untracked) relative to HEAD. */
+export async function status(cwd: string): Promise<ChangedFile[]> {
+  const base = await headOrEmpty(cwd);
+  const [ns, num, untracked] = await Promise.all([
+    git(cwd, ['diff', base, '--name-status', '-z', '-M']),
+    git(cwd, ['diff', base, '--numstat', '-z', '-M']),
+    git(cwd, ['ls-files', '--others', '--exclude-standard', '-z']),
+  ]);
+  const stats = parseNumstatZ(num.stdout);
+  const files: ChangedFile[] = parseNameStatusZ(ns.stdout).map((e) => ({
+    path: e.path,
+    oldPath: e.oldPath,
+    status: e.status as ChangedFile['status'],
+    added: stats.get(e.path)?.added ?? null,
+    removed: stats.get(e.path)?.removed ?? null,
+  }));
+  for (const p of untracked.stdout.split('\0').filter(Boolean)) {
+    files.push({ path: p, status: '?', added: countLines(join(cwd, p)), removed: 0 });
+  }
+  return files.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * Snapshot of the whole working tree (tracked + untracked, honouring .gitignore) as a tree object,
+ * written through a temporary index so the user's real index is never touched.
+ */
+export async function snapshot(cwd: string): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), 'rift-idx-'));
+  try {
+    const env = { ...toolEnv(), GIT_INDEX_FILE: join(dir, 'index') };
+    const base = await headOrEmpty(cwd);
+    if (base === 'HEAD') await git(cwd, ['read-tree', 'HEAD'], env);
+    const add = await git(cwd, ['add', '-A'], env);
+    if (add.code !== 0) throw new Error(add.stderr);
+    return (await runOk(TOOLS.git, ['-C', cwd, 'write-tree'], { env })).trim();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Changes between two snapshot trees (e.g. before/after one prompt). */
+export async function changesBetween(cwd: string, a: string, b: string): Promise<ChangedFile[]> {
+  const [ns, num] = await Promise.all([
+    git(cwd, ['diff', a, b, '--name-status', '-z', '-M']),
+    git(cwd, ['diff', a, b, '--numstat', '-z', '-M']),
+  ]);
+  const stats = parseNumstatZ(num.stdout);
+  return parseNameStatusZ(ns.stdout).map((e) => ({
+    path: e.path,
+    oldPath: e.oldPath,
+    status: e.status as ChangedFile['status'],
+    added: stats.get(e.path)?.added ?? null,
+    removed: stats.get(e.path)?.removed ?? null,
+  }));
+}
+
+/** Validates a repo-relative path (no escaping the project). */
+export function safeRel(cwd: string, file: string): string {
+  if (typeof file !== 'string' || !file || file.includes('\0')) throw new RpcError('BAD_PATH', 'Bad file path');
+  const abs = resolve(cwd, file);
+  if (abs !== cwd && !abs.startsWith(cwd + sep)) throw new RpcError('FORBIDDEN', 'Path escapes the project');
+  return relative(cwd, abs);
+}
+
+/** Unified diff for one file. Without trees: working tree vs HEAD (untracked = all added). */
+export async function fileDiff(cwd: string, file: string, from?: string, to?: string): Promise<{ diff: string; truncated: boolean }> {
+  const rel = safeRel(cwd, file);
+  let r;
+  if (from && to) {
+    r = await git(cwd, ['diff', '--no-color', '-M', from, to, '--', rel]);
+  } else {
+    const tracked = (await git(cwd, ['ls-files', '--error-unmatch', '--', rel])).code === 0;
+    const base = await headOrEmpty(cwd);
+    r = tracked || !existsSync(join(cwd, rel))
+      ? await git(cwd, ['diff', '--no-color', '-M', base, '--', rel])
+      : await git(cwd, ['diff', '--no-color', '--no-index', '--', '/dev/null', rel]); // exits 1 when different
+  }
+  const truncated = r.stdout.length > MAX_DIFF_BYTES;
+  return { diff: truncated ? r.stdout.slice(0, MAX_DIFF_BYTES) : r.stdout, truncated };
+}
+
+/** Reverts one file to HEAD (deleting it if untracked). Caller snapshots first so it can be undone. */
+export async function discard(cwd: string, file: string): Promise<void> {
+  const rel = safeRel(cwd, file);
+  const tracked = (await git(cwd, ['cat-file', '-e', `HEAD:${rel}`])).code === 0;
+  if (tracked) {
+    await runOk(TOOLS.git, ['-C', cwd, 'restore', '--source=HEAD', '--staged', '--worktree', '--', rel]);
+  } else {
+    await git(cwd, ['rm', '--cached', '-q', '--ignore-unmatch', '--', rel]);
+    const abs = join(cwd, rel);
+    if (existsSync(abs) && statSync(abs).isFile()) unlinkSync(abs);
+  }
+}
+
+/** Restores one file from a snapshot tree (undo of a discard). */
+export async function restoreFrom(cwd: string, tree: string, file: string): Promise<void> {
+  const rel = safeRel(cwd, file);
+  if (!/^[0-9a-f]{40,64}$/.test(tree)) throw new RpcError('BAD_TREE', 'Bad snapshot id');
+  await runOk(TOOLS.git, ['-C', cwd, 'restore', `--source=${tree}`, '--worktree', '--', rel]);
+}
+
+export async function commit(cwd: string, message: string, files?: string[]): Promise<string> {
+  if (!message.trim()) throw new RpcError('BAD_MESSAGE', 'Commit message is empty');
+  if (files?.length) await runOk(TOOLS.git, ['-C', cwd, 'add', '-A', '--', ...files.map((f) => safeRel(cwd, f))]);
+  else await runOk(TOOLS.git, ['-C', cwd, 'add', '-A']);
+  await runOk(TOOLS.git, ['-C', cwd, 'commit', '-m', message]);
+  return (await runOk(TOOLS.git, ['-C', cwd, 'rev-parse', '--short', 'HEAD'])).trim();
+}
+
+export async function push(cwd: string): Promise<string> {
+  const r = await git(cwd, ['push']);
+  if (r.code !== 0) throw new RpcError('PUSH_FAILED', (r.stderr || r.stdout).trim());
+  return (r.stderr || r.stdout).trim();
+}
+
+export async function init(cwd: string): Promise<void> {
+  await runOk(TOOLS.git, ['-C', cwd, 'init', '-b', 'main']);
+}
+
+const TREE_IGNORE = new Set(['.git', '.dart_tool', 'build', 'node_modules', 'Pods', '.gradle', '.idea', '.DS_Store']);
+
+export function listDir(cwd: string, sub = ''): Array<{ name: string; path: string; dir: boolean; size?: number }> {
+  const rel = sub ? safeRel(cwd, sub) : '';
+  const abs = join(cwd, rel);
+  return readdirSync(abs, { withFileTypes: true })
+    .filter((e) => !TREE_IGNORE.has(e.name))
+    .map((e) => {
+      const p = join(rel, e.name);
+      const dir = e.isDirectory();
+      return { name: e.name, path: p, dir, size: dir ? undefined : safeSize(join(abs, e.name)) };
+    })
+    .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1));
+}
+
+function safeSize(p: string): number | undefined {
+  try {
+    return statSync(p).size;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readText(cwd: string, file: string, maxBytes = 1024 * 1024): { content: string; truncated: boolean; binary: boolean } {
+  const abs = join(cwd, safeRel(cwd, file));
+  const buf = readFileSync(abs);
+  const slice = buf.subarray(0, maxBytes);
+  if (slice.includes(0)) return { content: '', truncated: false, binary: true };
+  return { content: slice.toString('utf8'), truncated: buf.length > maxBytes, binary: false };
+}

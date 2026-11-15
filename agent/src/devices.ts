@@ -1,0 +1,130 @@
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { run, runOk, TOOLS, toolEnv } from './proc.js';
+import { RpcError } from './rpcError.js';
+
+export interface Device {
+  /** Simulator UDID, AVD name (when shut down) or adb serial (when running). */
+  id: string;
+  platform: 'ios' | 'android';
+  name: string;
+  state: 'booted' | 'booting' | 'shutdown';
+  os?: string;
+  /** For Android: the AVD name behind a running emulator serial. */
+  avd?: string;
+  /** For Android when running: adb serial (emulator-5554). */
+  serial?: string;
+}
+
+export async function listIos(): Promise<Device[]> {
+  const out = await run(TOOLS.xcrun, ['simctl', 'list', 'devices', 'available', '-j']);
+  if (out.code !== 0) return [];
+  const json = JSON.parse(out.stdout) as { devices: Record<string, Array<{ udid: string; name: string; state: string }>> };
+  const res: Device[] = [];
+  for (const [runtime, devs] of Object.entries(json.devices)) {
+    const m = /SimRuntime\.(iOS|watchOS|tvOS|xrOS)-(\d+)-(\d+)/.exec(runtime);
+    if (!m || m[1] !== 'iOS') continue;
+    for (const d of devs) {
+      res.push({
+        id: d.udid,
+        platform: 'ios',
+        name: d.name,
+        os: `iOS ${m[2]}.${m[3]}`,
+        state: d.state === 'Booted' ? 'booted' : d.state === 'Booting' ? 'booting' : 'shutdown',
+      });
+    }
+  }
+  // Booted first, then newest OS, then iPhones before iPads.
+  return res.sort((a, b) =>
+    a.state !== b.state ? (a.state === 'booted' ? -1 : 1) : (b.os ?? '').localeCompare(a.os ?? '', undefined, { numeric: true }) || Number(b.name.startsWith('iPhone')) - Number(a.name.startsWith('iPhone')),
+  );
+}
+
+/** Serial -> AVD name for running emulators. */
+async function runningEmulators(): Promise<Map<string, string>> {
+  const res = new Map<string, string>();
+  const out = await run(TOOLS.adb, ['devices']);
+  const serials = out.stdout
+    .split('\n')
+    .map((l) => l.trim().split(/\s+/))
+    .filter((p) => p[0]?.startsWith('emulator-') && p[1] === 'device')
+    .map((p) => p[0]);
+  await Promise.all(
+    serials.map(async (s) => {
+      const r = await run(TOOLS.adb, ['-s', s, 'emu', 'avd', 'name']);
+      const name = r.stdout.split('\n')[0]?.trim();
+      if (name) res.set(s, name);
+    }),
+  );
+  return res;
+}
+
+export async function listAndroid(): Promise<Device[]> {
+  const [avds, running] = await Promise.all([run(TOOLS.emulator, ['-list-avds']), runningEmulators()]);
+  const names = avds.stdout.split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('INFO'));
+  const bySerial = [...running.entries()];
+  return names.map((avd) => {
+    const r = bySerial.find(([, n]) => n === avd);
+    return r
+      ? { id: r[0], serial: r[0], avd, platform: 'android' as const, name: avd.replace(/_/g, ' '), state: 'booted' as const }
+      : { id: avd, avd, platform: 'android' as const, name: avd.replace(/_/g, ' '), state: 'shutdown' as const };
+  });
+}
+
+/** Lists, boots and shuts down simulators/emulators. Emits `change` after state transitions. */
+export class Devices extends EventEmitter {
+  private booting = new Set<string>();
+
+  async list(): Promise<Device[]> {
+    const [ios, android] = await Promise.all([listIos().catch(() => []), listAndroid().catch(() => [])]);
+    return [...ios, ...android].map((d) => (this.booting.has(d.id) && d.state !== 'booted' ? { ...d, state: 'booting' as const } : d));
+  }
+
+  async find(id: string): Promise<Device> {
+    const d = (await this.list()).find((x) => x.id === id || x.avd === id || x.serial === id);
+    if (!d) throw new RpcError('NOT_FOUND', `No device ${id}`);
+    return d;
+  }
+
+  async boot(id: string, opts: { headless?: boolean } = {}): Promise<Device> {
+    const d = await this.find(id);
+    if (d.state === 'booted') return d;
+    this.booting.add(d.id);
+    this.emit('change');
+    try {
+      if (d.platform === 'ios') {
+        await run(TOOLS.xcrun, ['simctl', 'boot', d.id]);
+        await runOk(TOOLS.xcrun, ['simctl', 'bootstatus', d.id, '-b'], { timeout: 180_000 });
+        if (!opts.headless) await run('/usr/bin/open', ['-g', '-a', 'Simulator']);
+        return await this.find(d.id);
+      }
+      const args = ['-avd', d.avd!, '-no-audio', '-no-boot-anim'];
+      if (opts.headless !== false) args.push('-no-window');
+      const child = spawn(TOOLS.emulator, args, { detached: true, stdio: 'ignore', env: toolEnv() });
+      child.unref();
+      const serial = await this.waitForAvd(d.avd!, 180_000);
+      await runOk(TOOLS.adb, ['-s', serial, 'wait-for-device', 'shell', 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done'], { timeout: 240_000 });
+      return await this.find(serial);
+    } finally {
+      this.booting.delete(d.id);
+      this.emit('change');
+    }
+  }
+
+  private async waitForAvd(avd: string, timeoutMs: number): Promise<string> {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      for (const [serial, name] of await runningEmulators()) if (name === avd) return serial;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    throw new RpcError('TIMEOUT', `Emulator ${avd} did not start`);
+  }
+
+  async shutdown(id: string): Promise<void> {
+    const d = await this.find(id);
+    if (d.state !== 'booted') return;
+    if (d.platform === 'ios') await run(TOOLS.xcrun, ['simctl', 'shutdown', d.id]);
+    else await run(TOOLS.adb, ['-s', d.serial!, 'emu', 'kill']);
+    this.emit('change');
+  }
+}
