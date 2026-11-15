@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EventBus } from './events.js';
+import { launchArgs, readLaunchConfigs, type LaunchConfig } from './launchConfigs.js';
 import { TOOLS, toolEnv } from './proc.js';
 import { RpcError } from './rpcError.js';
 
@@ -12,6 +13,8 @@ export interface RunningApp {
   deviceId: string;
   appId?: string;
   state: AppState;
+  /** Launch configuration name from .vscode/launch.json, if one was used. */
+  config?: string;
   dtdUri?: string;
   vmServiceUri?: string;
   startedAt: number;
@@ -24,7 +27,17 @@ export interface RunningApp {
 export class FlutterRunner {
   private apps = new Map<string, { info: RunningApp; proc: ChildProcessWithoutNullStreams; nextId: number; waiters: Map<number, (r: any) => void> }>();
 
+  /** Last launch configuration picked per project, so the next Run (or Claude's run_app) reuses it. */
+  private picked = new Map<string, string>();
+
   constructor(private bus: EventBus) {}
+
+  /** The project's Dart launch configurations and the one Run will use. */
+  configs(project: string): { configs: LaunchConfig[]; selected?: string } {
+    const configs = readLaunchConfigs(project);
+    const want = this.picked.get(project);
+    return { configs, selected: configs.find((c) => c.name === want)?.name ?? configs[0]?.name };
+  }
 
   get(project: string): RunningApp | undefined {
     return this.apps.get(project)?.info;
@@ -34,17 +47,28 @@ export class FlutterRunner {
     return [...this.apps.values()].map((a) => a.info);
   }
 
-  async run(project: string, deviceId: string, opts: { release?: boolean } = {}): Promise<RunningApp> {
-    if (!existsSync(join(project, 'pubspec.yaml'))) throw new RpcError('NOT_FLUTTER', 'This project has no pubspec.yaml');
+  /**
+   * `config` names a launch.json configuration; omitted = the last one picked (or the first).
+   * Pass `config: ''` to run without one.
+   */
+  async run(project: string, deviceId: string, opts: { release?: boolean; config?: string } = {}): Promise<RunningApp> {
+    const { configs, selected } = this.configs(project);
+    const name = opts.config ?? selected;
+    const cfg: LaunchConfig | undefined = name ? configs.find((c) => c.name === name) : undefined;
+    if (name && !cfg) throw new RpcError('NO_CONFIG', `No launch configuration named "${name}"`);
+    if (opts.config !== undefined) this.picked.set(project, opts.config);
+    const cwd = cfg ? join(project, cfg.cwd) : project;
+    if (!existsSync(join(cwd, 'pubspec.yaml'))) throw new RpcError('NOT_FLUTTER', 'This project has no pubspec.yaml');
     const existing = this.apps.get(project);
     if (existing && existing.info.state !== 'stopped' && existing.info.state !== 'failed') {
-      if (existing.info.deviceId === deviceId) return existing.info;
+      if (existing.info.deviceId === deviceId && existing.info.config === cfg?.name) return existing.info;
       await this.stop(project);
     }
     const args = ['--print-dtd', 'run', '--machine', '-d', deviceId];
-    if (opts.release) args.push('--release');
-    const proc = spawn(TOOLS.flutter, args, { cwd: project, env: toolEnv() });
-    const info: RunningApp = { project, deviceId, state: 'starting', startedAt: Date.now() };
+    if (cfg) args.push(...launchArgs(cfg));
+    if (opts.release && !args.includes('--release')) args.push('--release');
+    const proc = spawn(TOOLS.flutter, args, { cwd, env: { ...toolEnv(), ...cfg?.env } });
+    const info: RunningApp = { project, deviceId, config: cfg?.name, state: 'starting', startedAt: Date.now() };
     const entry = { info, proc, nextId: 1, waiters: new Map<number, (r: any) => void>() };
     this.apps.set(project, entry);
     this.emitState(info);

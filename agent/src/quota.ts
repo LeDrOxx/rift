@@ -73,7 +73,9 @@ export class QuotaGuard {
   private onReset: Array<() => void> = [];
 
   constructor(private db: DatabaseSync, private bus: EventBus, private notifier: Notifier) {
-    this.state = kvGet<QuotaState>(db, 'quota') ?? { status: 'ok', updatedAt: Date.now() };
+    const saved = kvGet<QuotaState>(db, 'quota');
+    // States saved before the percent fix hold a 0–1 fraction.
+    this.state = saved ? { ...saved, utilization: toPercent(saved.utilization) } : { status: 'ok', updatedAt: Date.now() };
     this.armTimer();
   }
 
@@ -95,7 +97,9 @@ export class QuotaGuard {
   }
 
   /** Handles the SDK's `rate_limit_event`. Returns true when the turn must stop. */
-  onRateLimit(info: RateLimitInfo): boolean {
+  onRateLimit(raw: RateLimitInfo): boolean {
+    // The SDK reports utilization as a 0–1 fraction; everything downstream shows percent.
+    const info = { ...raw, utilization: toPercent(raw.utilization) };
     const resetsAt = toMs(info.resetsAt);
     if (info.status === 'rejected') {
       this.exhaust({ resetsAt, limitType: info.rateLimitType, utilization: info.utilization, reason: 'limit' });
@@ -160,7 +164,7 @@ export class QuotaGuard {
 
   private armTimer(): void {
     clearTimeout(this.resetTimer);
-    if (this.state.status !== 'exhausted' || !this.state.resetsAt) return;
+    if (this.state.status === 'ok' || !this.state.resetsAt) return;
     const ms = Math.max(0, this.state.resetsAt - Date.now()) + 5_000;
     // setTimeout caps at ~24.8 days; re-arm in chunks.
     this.resetTimer = setTimeout(() => this.expireIfDue(), Math.min(ms, 2 ** 31 - 1));
@@ -168,7 +172,9 @@ export class QuotaGuard {
   }
 
   private expireIfDue(): void {
-    if (this.state.status !== 'exhausted' || !this.state.resetsAt || Date.now() < this.state.resetsAt) return;
+    if (this.state.status === 'ok' || !this.state.resetsAt || Date.now() < this.state.resetsAt) return;
+    // A warning's window has rolled over too; clear it quietly.
+    if (this.state.status === 'warning') return this.set({ status: 'ok' });
     this.set({ status: 'ok' });
     void this.notifier.send({ title: 'Claude quota available again', body: 'You can prompt from Rift again', tags: ['white_check_mark'] });
     for (const fn of this.onReset) fn();
@@ -185,4 +191,10 @@ function fmtTime(ms: number): string {
   const sameDay = new Date().toDateString() === d.toDateString();
   const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   return sameDay ? t : `${d.toLocaleDateString([], { weekday: 'short' })} ${t}`;
+}
+
+/** 0–1 fraction → percent; values already above 1 are taken as percent. */
+export function toPercent(u: number | undefined): number | undefined {
+  if (u == null || !Number.isFinite(u)) return undefined;
+  return u <= 1 ? u * 100 : u;
 }

@@ -28,6 +28,9 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
   String? _selected;
   String _quality = 'balanced';
   RunningApp? _app;
+  /// Launch configurations from the project's .vscode/launch.json (shared with VS Code).
+  List<String> _configs = [];
+  String? _config;
   String? _streamingId;
   bool _busy = false;
   final _logs = <({String line, bool error})>[];
@@ -96,10 +99,13 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
       final r = await _c.call('devices.list') as List;
       final app = await _c.call('app.get', {'project': widget.project});
       final stream = await _c.call('stream.get') as Map;
+      final cfg = widget.isFlutter ? await _c.call('app.configs', {'project': widget.project}).catchError((_) => null) as Map? : null;
       setState(() {
         _devices = r.map((d) => DeviceInfo.fromJson(Map<String, dynamic>.from(d as Map))).toList();
         _app = app == null ? null : RunningApp.fromJson(Map<String, dynamic>.from(app as Map));
         _streamingId = (stream['device'] as Map?)?['id'] as String?;
+        _configs = [for (final c in (cfg?['configs'] as List?) ?? const []) (c as Map)['name'] as String];
+        _config = _configs.contains(_config) ? _config : cfg?['selected'] as String?;
         _video.knownSize((stream['width'] as num?)?.toInt() ?? 0, (stream['height'] as num?)?.toInt() ?? 0);
         _selected ??= widget.preferDeviceId ?? _streamingId ?? _devices.where((d) => d.booted).firstOrNull?.id ?? _devices.firstOrNull?.id;
       });
@@ -138,12 +144,34 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
   Future<void> _run() => _guard(() async {
     final d = _device;
     if (d == null || !d.booted) throw RpcException('NOT_BOOTED', 'Boot the device first');
-    await _c.call('app.run', {'project': widget.project, 'deviceId': d.id}, const Duration(minutes: 1));
+    await _c.call('app.run', {'project': widget.project, 'deviceId': d.id, 'config': ?_config}, const Duration(minutes: 1));
     if (_streamingId != d.id) {
       await _c.call('stream.start', {'deviceId': d.id, 'quality': _quality});
       await _video.connect();
     }
   });
+
+  /// Picks the launch.json configuration Run uses. Changing it while the app runs restarts with it.
+  Widget _configPicker(bool appActive) => PopupMenuButton<String>(
+        tooltip: 'Launch configuration',
+        enabled: !_busy,
+        initialValue: _config,
+        onSelected: (name) {
+          setState(() => _config = name);
+          final d = _device;
+          if (appActive && d != null && d.booted) _run();
+        },
+        itemBuilder: (_) => [for (final n in _configs) PopupMenuItem(value: n, child: Text(n))],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.tune, size: 16, color: RiftColors.textDim),
+            const SizedBox(width: 6),
+            Flexible(child: Text(_config ?? 'Configuration', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: RiftColors.textDim))),
+            const Icon(Icons.arrow_drop_down, size: 18, color: RiftColors.textDim),
+          ]),
+        ),
+      );
 
   void _button(String b) {
     HapticFeedback.selectionClick();
@@ -315,6 +343,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                   onPressed: _app?.state == 'running' ? () => _guard(() async => _c.call('app.reload', {'project': widget.project, 'full': true})) : null,
                 ),
                 if (_app != null) _AppStatePill(state: _app!.state),
+                if (_configs.isNotEmpty) Flexible(child: _configPicker(appActive)),
                 const Spacer(),
                 IconButton(
                   tooltip: 'Logs',

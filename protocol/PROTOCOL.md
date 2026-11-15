@@ -26,7 +26,7 @@ Five failed attempts from one address cause a 60-second lockout. Mismatched vers
 | interactive | `permission.respond {sessionId,id,decision: allow\|always\|deny,message?}`, `question.answer {sessionId,id,answers}` |
 | changes | `changes.get`, `changes.between {from,to}`, `changes.diff {file,from?,to?}`, `changes.discard {file}` → `{undo}`, `changes.undoDiscard {tree,file}`, `changes.commit {message,files?}`, `changes.push`, `changes.init` (all take `project`) |
 | devices | `devices.list`, `devices.boot {id,headless?}`, `devices.shutdown {id}` |
-| app | `app.run {project,deviceId,release?}`, `app.reload {project,full?}`, `app.stop {project}`, `app.get {project}` |
+| app | `app.configs {project}` → `{configs:[{name,cwd,program?,mode,args,env}],selected?}` (Dart configurations from `.vscode/launch.json`), `app.run {project,deviceId,release?,config?}` (`config` = launch configuration name, remembered per project; omitted = last picked or first; `''` = none), `app.reload {project,full?}`, `app.stop {project}`, `app.get {project}` |
 | stream | `stream.start {deviceId,quality}`, `stream.stop`, `stream.get`, `stream.connect`, `stream.answer {sdp}`, `stream.ice {candidate,mid}`, `stream.disconnect`, `stream.input {event}` |
 | settings | `quota.get`, `settings.get`, `settings.set {permissionMode?,autoHotReload?,notifications?}` (broadcasts `settings.changed` with the new settings; `notifications: false` mutes phone pushes), `devices.paired`, `devices.revoke {id}` |
 

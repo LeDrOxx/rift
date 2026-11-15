@@ -431,8 +431,9 @@ export class RiftServer {
       'app.run': async (p) => {
         const project = this.project(p);
         const { target } = await this.deviceTarget(String(p.deviceId));
-        return this.runner.run(project, target, { release: !!p.release });
+        return this.runner.run(project, target, { release: !!p.release, config: typeof p.config === 'string' ? p.config : undefined });
       },
+      'app.configs': (p) => this.runner.configs(this.project(p)),
       'app.reload': (p) => this.runner.reload(this.project(p), !!p.full),
       'app.stop': async (p) => {
         await this.runner.stop(this.project(p));

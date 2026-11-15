@@ -3,16 +3,17 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, realpathSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { openDb } from '../src/db.js';
+import { openDb, kvSet } from '../src/db.js';
 import { Auth } from '../src/auth.js';
 import { EventBus } from '../src/events.js';
 import { Projects } from '../src/projects.js';
 import * as git from '../src/git.js';
-import { QuotaGuard, parseResetFromText, looksLikeLimit } from '../src/quota.js';
+import { QuotaGuard, parseResetFromText, looksLikeLimit, toPercent } from '../src/quota.js';
 import { NullNotifier } from '../src/notify.js';
 import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems } from '../src/sessions.js';
 import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
+import { launchArgs, readLaunchConfigs, stripJsonc } from '../src/launchConfigs.js';
 import { isKeyframeRequest } from '../src/stream/webrtc.js';
 import { DEFAULT_MODEL, DEFAULT_TOOLS, pinModel, type RiftConfig } from '../src/config.js';
 
@@ -194,6 +195,16 @@ describe('quota guard', () => {
     expect(n.sent.some((s) => /available again/i.test(s.title))).toBe(true);
   });
 
+  it('clears a stale warning once its window resets and fixes saved fractions', () => {
+    const db = openDb(':memory:');
+    kvSet(db, 'quota', { status: 'warning', resetsAt: Date.now() + 60_000, utilization: 0.98, updatedAt: Date.now() });
+    const g = new QuotaGuard(db, new EventBus(db), n);
+    expect(g.get()).toMatchObject({ status: 'warning', utilization: 98 });
+    kvSet(db, 'quota', { status: 'warning', resetsAt: Date.now() - 1, utilization: 98, updatedAt: Date.now() });
+    expect(new QuotaGuard(db, new EventBus(db), n).get().status).toBe('ok');
+    expect(n.sent.some((s) => /available again/i.test(s.title))).toBe(false);
+  });
+
   it('recognises limit text formats', () => {
     expect(looksLikeLimit('Claude AI usage limit reached|1712345678')).toBe(true);
     expect(looksLikeLimit("You've hit your limit · resets 3pm")).toBe(true);
@@ -366,5 +377,40 @@ describe('usage reconcile', () => {
     const gone = reconcileUsage(prev, snap([{ key: 'seven_day', label: 'W', usedPercent: 49, resetsAt: now + 48 * hour }]), later);
     expect(gone.windows.map((w) => w.key)).toEqual(['seven_day']);
     expect(gone.stale).toBeUndefined();
+  });
+});
+
+describe('launch.json configurations', () => {
+  it('strips comments and trailing commas but not string contents', () => {
+    expect(JSON.parse(stripJsonc('{ // c\n "a": "http://x/*y*/", /* b */ "b": [1,], }'))).toEqual({ a: 'http://x/*y*/', b: [1] });
+  });
+
+  it('reads Dart configs, keeps paths inside the project, builds flutter args', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rift-launch-')));
+    mkdirSync(join(dir, '.vscode'));
+    writeFileSync(join(dir, '.vscode', 'launch.json'), `{
+      // comment
+      "configurations": [
+        { "name": "Staging", "type": "dart", "request": "launch", "program": "lib/main_staging.dart", "args": ["--flavor", "staging"], "flutterMode": "profile" },
+        { "name": "App", "type": "dart", "cwd": "\${workspaceFolder}/app", "toolArgs": ["--dart-define=X=1"], "env": { "A": "b" } },
+        { "name": "Escape", "type": "dart", "cwd": "../elsewhere" },
+        { "name": "Node", "type": "node", "request": "launch" },
+      ],
+    }`);
+    const cfgs = readLaunchConfigs(dir);
+    expect(cfgs.map((c) => c.name)).toEqual(['Staging', 'App']);
+    expect(launchArgs(cfgs[0])).toEqual(['-t', 'lib/main_staging.dart', '--profile', '--flavor', 'staging']);
+    expect(cfgs[1]).toMatchObject({ cwd: 'app', mode: 'debug', env: { A: 'b' } });
+    expect(launchArgs(cfgs[1])).toEqual(['--dart-define=X=1']);
+    expect(readLaunchConfigs(join(dir, 'missing'))).toEqual([]);
+  });
+});
+
+describe('rate-limit utilization', () => {
+  it('turns the SDK fraction into percent', () => {
+    expect(toPercent(0.92)).toBeCloseTo(92);
+    expect(toPercent(1)).toBe(100);
+    expect(toPercent(85)).toBe(85);
+    expect(toPercent(undefined)).toBeUndefined();
   });
 });
