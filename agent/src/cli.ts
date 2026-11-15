@@ -11,7 +11,7 @@ import { NtfyNotifier } from './notify.js';
 import { run, TOOLS } from './proc.js';
 import { RiftServer, AGENT_VERSION } from './server.js';
 import { SCRCPY_JAR, SCRCPY_JAR_SHA256 } from './stream/scrcpySource.js';
-import { holdPowerAssertion, readAccount, tailscaleInfo } from './system.js';
+import { holdPowerAssertion, readAccount, tailscaleInfo, watchAppExpiry } from './system.js';
 
 const ADMIN = join(RIFT_DIR, 'admin.sock');
 
@@ -43,6 +43,7 @@ async function serve(): Promise<void> {
   const server = new RiftServer(db, cfg, notifier);
   await server.listen();
   holdPowerAssertion();
+  watchAppExpiry(RIFT_DIR, (title, body) => void notifier.send({ title, body, tags: ['hourglass'], priority: 4 }));
   console.log(`[rift] agent ${AGENT_VERSION} listening on 127.0.0.1:${cfg.port} (expose with: tailscale serve --bg ${cfg.port})`);
   const stop = async () => {
     console.log('[rift] shutting down');

@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { run, TOOLS } from './proc.js';
 import { subscriptionEnv } from './sessions.js';
@@ -13,6 +15,30 @@ export function holdPowerAssertion(): void {
   if (caffeinate) return;
   caffeinate = spawn('/usr/bin/caffeinate', ['-i', '-s', '-w', String(process.pid)], { stdio: 'ignore' });
   caffeinate.unref();
+}
+
+/**
+ * Free Apple signing expires after 7 days. scripts/reinstall-ios.sh writes the provisioning
+ * profile's expiry to ~/.rift/app-expiry; we remind the phone a day before.
+ */
+export function watchAppExpiry(riftDir: string, notify: (title: string, body: string) => void): void {
+  let remindedFor = '';
+  const check = () => {
+    try {
+      const raw = readFileSync(join(riftDir, 'app-expiry'), 'utf8').trim();
+      const exp = new Date(raw).getTime();
+      if (!Number.isFinite(exp) || remindedFor === raw) return;
+      const left = exp - Date.now();
+      if (left < 24 * 3600_000) {
+        remindedFor = raw;
+        notify(left > 0 ? 'Rift app expires soon' : 'Rift app has expired', 'Reinstall at home: run scripts/reinstall-ios.sh on your Mac (same Wi-Fi or cable)');
+      }
+    } catch {
+      /* no expiry file yet */
+    }
+  };
+  check();
+  setInterval(check, 3 * 3600_000).unref();
 }
 
 export interface AccountSummary {

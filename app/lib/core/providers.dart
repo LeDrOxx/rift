@@ -1,0 +1,87 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'models.dart';
+import 'rpc_client.dart';
+import 'storage.dart';
+
+typedef Pairing = ({String host, String token});
+
+class PairingNotifier extends AsyncNotifier<Pairing?> {
+  @override
+  Future<Pairing?> build() => PairingStore.load();
+
+  Future<void> pair(String host, String code, String deviceName) async {
+    final token = await RiftClient.pair(host: host, code: code, deviceName: deviceName);
+    await PairingStore.save(host, token);
+    state = AsyncData((host: host, token: token));
+  }
+
+  Future<void> unpair() async {
+    await PairingStore.clear();
+    state = const AsyncData(null);
+  }
+}
+
+final pairingProvider = AsyncNotifierProvider<PairingNotifier, Pairing?>(PairingNotifier.new);
+
+/// The live connection to the Mac (null until paired).
+final clientProvider = Provider<RiftClient?>((ref) {
+  final p = ref.watch(pairingProvider).value;
+  if (p == null) return null;
+  final c = RiftClient(host: p.host, token: p.token);
+  unawaited(c.start());
+  ref.onDispose(c.dispose);
+  return c;
+});
+
+class ConnStateNotifier extends Notifier<ConnState> {
+  @override
+  ConnState build() {
+    final c = ref.watch(clientProvider);
+    if (c == null) return ConnState.idle;
+    void listener() => state = c.state;
+    c.addListener(listener);
+    ref.onDispose(() => c.removeListener(listener));
+    return c.state;
+  }
+}
+
+final connStateProvider = NotifierProvider<ConnStateNotifier, ConnState>(ConnStateNotifier.new);
+
+/// Quota state: initial value from hello, then live `quota.state` events.
+class QuotaNotifier extends Notifier<QuotaState> {
+  @override
+  QuotaState build() {
+    final c = ref.watch(clientProvider);
+    final conn = ref.watch(connStateProvider);
+    if (c == null) return QuotaState.ok;
+    final sub = c.events.where((e) => e.type == 'quota.state').listen((e) => state = QuotaState.fromJson(e.map));
+    ref.onDispose(sub.cancel);
+    if (conn == ConnState.connected) return QuotaState.fromJson((c.hello['quota'] as Map?)?.cast<String, dynamic>());
+    return stateOrNull ?? QuotaState.ok;
+  }
+}
+
+final quotaProvider = NotifierProvider<QuotaNotifier, QuotaState>(QuotaNotifier.new);
+
+/// Agent settings (permission mode, auto reload, notifications…), refreshed on connect.
+class SettingsNotifier extends Notifier<Map<String, dynamic>> {
+  @override
+  Map<String, dynamic> build() {
+    final c = ref.watch(clientProvider);
+    ref.watch(connStateProvider);
+    final s = c?.hello['settings'];
+    return s is Map ? Map<String, dynamic>.from(s) : const {};
+  }
+
+  Future<void> set(Map<String, dynamic> patch) async {
+    final c = ref.read(clientProvider);
+    if (c == null) return;
+    final r = await c.call('settings.set', patch);
+    state = Map<String, dynamic>.from(r as Map);
+  }
+}
+
+final settingsProvider = NotifierProvider<SettingsNotifier, Map<String, dynamic>>(SettingsNotifier.new);

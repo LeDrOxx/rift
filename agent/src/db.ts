@@ -1,3 +1,4 @@
+import { chmodSync, existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { RIFT_DIR } from './config.js';
@@ -5,6 +6,8 @@ import { RIFT_DIR } from './config.js';
 /** Single SQLite file for paired devices, projects, sessions and the event log. */
 export function openDb(path = join(RIFT_DIR, 'agent.db')): DatabaseSync {
   const db = new DatabaseSync(path);
+  // Holds token hashes and chat history: owner-only.
+  if (path !== ':memory:') for (const f of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(f)) chmodSync(f, 0o600);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;

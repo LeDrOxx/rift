@@ -1,0 +1,159 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:local_auth/local_auth.dart';
+
+import 'core/providers.dart';
+import 'core/storage.dart';
+import 'core/theme.dart';
+import 'features/home/home_screen.dart';
+import 'features/pair/pair_screen.dart';
+import 'features/settings/settings_screen.dart';
+import 'features/workspace/workspace_screen.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const ProviderScope(child: RiftApp()));
+}
+
+final routerProvider = Provider<GoRouter>((ref) {
+  final router = GoRouter(
+    initialLocation: '/home',
+    redirect: (context, state) {
+      final pairing = ref.read(pairingProvider);
+      if (pairing.isLoading) return null;
+      final paired = pairing.value != null;
+      final atPair = state.matchedLocation == '/pair';
+      if (!paired && !atPair) return '/pair${state.uri.hasQuery ? '?${state.uri.query}' : ''}';
+      if (paired && atPair) return '/home';
+      return null;
+    },
+    routes: [
+      GoRoute(path: '/pair', builder: (_, s) => PairScreen(initialLink: s.uri.queryParameters['link'])),
+      GoRoute(path: '/home', builder: (_, _) => const HomeScreen()),
+      GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
+      GoRoute(
+        path: '/w',
+        builder: (_, s) => WorkspaceScreen(
+          project: s.uri.queryParameters['p'] ?? '',
+          initialTab: s.uri.queryParameters['tab'] ?? 'chat',
+          sessionId: s.uri.queryParameters['session'],
+        ),
+      ),
+    ],
+  );
+  ref.listen(pairingProvider, (_, _) => router.refresh());
+  return router;
+});
+
+class RiftApp extends ConsumerStatefulWidget {
+  const RiftApp({super.key});
+  @override
+  ConsumerState<RiftApp> createState() => _RiftAppState();
+}
+
+class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
+  final _links = AppLinks();
+  StreamSubscription<Uri>? _linkSub;
+  bool _locked = true;
+  bool _authing = false;
+  DateTime? _backgroundedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _unlock();
+    _links.getInitialLink().then((u) => u != null ? _openLink(u) : null);
+    _linkSub = _links.uriLinkStream.listen(_openLink);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _linkSub?.cancel();
+    super.dispose();
+  }
+
+  /// Handles `rift://pair?host=…&code=…` and `rift://w/PROJECT/chat?session=…` (from notifications).
+  void _openLink(Uri u) {
+    if (u.scheme != 'rift') return;
+    final router = ref.read(routerProvider);
+    if (u.host == 'pair') {
+      router.go('/pair?link=${Uri.encodeComponent(u.toString())}');
+    } else if (u.host == 'w' && u.pathSegments.isNotEmpty) {
+      final project = Uri.decodeComponent(u.pathSegments.first);
+      final tab = u.pathSegments.length > 1 ? u.pathSegments[1] : 'chat';
+      final session = u.queryParameters['session'];
+      router.go(Uri(path: '/w', queryParameters: {'p': project, 'tab': tab, 'session': ?session}).toString());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    final client = ref.read(clientProvider);
+    if (s == AppLifecycleState.paused) {
+      _backgroundedAt = DateTime.now();
+      client?.setForeground(false);
+    } else if (s == AppLifecycleState.resumed) {
+      client?.setForeground(true);
+      final away = _backgroundedAt == null ? Duration.zero : DateTime.now().difference(_backgroundedAt!);
+      if (away > const Duration(seconds: 60)) {
+        setState(() => _locked = true);
+        _unlock();
+      }
+    }
+  }
+
+  Future<void> _unlock() async {
+    if (_authing) return;
+    if (!await Prefs.faceIdLock()) {
+      if (mounted) setState(() => _locked = false);
+      return;
+    }
+    _authing = true;
+    try {
+      final auth = LocalAuthentication();
+      final can = await auth.isDeviceSupported();
+      final ok = !can || await auth.authenticate(localizedReason: 'Unlock Rift — it can run code on your Mac');
+      if (mounted && ok) setState(() => _locked = false);
+    } catch (_) {
+      // No biometrics/passcode configured: don't lock the user out.
+      if (mounted) setState(() => _locked = false);
+    } finally {
+      _authing = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final router = ref.watch(routerProvider);
+    return MaterialApp.router(
+      title: 'Rift',
+      debugShowCheckedModeBanner: false,
+      theme: riftTheme(),
+      routerConfig: router,
+      builder: (context, child) => Stack(
+        children: [
+          child ?? const SizedBox(),
+          if (_locked)
+            Positioned.fill(
+              child: ColoredBox(
+                color: RiftColors.bg,
+                child: Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.lock_outline, size: 48, color: RiftColors.textDim),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(onPressed: _unlock, icon: const Icon(Icons.face), label: const Text('Unlock Rift')),
+                  ]),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

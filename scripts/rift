@@ -1,0 +1,4 @@
+#!/bin/bash
+# `rift` command: pair | devices | revoke <id> | status | quota | doctor [--full] | config
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+exec "$(command -v node || echo /opt/homebrew/bin/node)" "$ROOT/agent/dist/cli.js" "$@"

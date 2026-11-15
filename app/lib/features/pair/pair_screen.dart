@@ -1,0 +1,115 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/providers.dart';
+import '../../core/theme.dart';
+
+/// Scan the QR printed by `rift pair` on the Mac (or paste the rift://pair link).
+class PairScreen extends ConsumerStatefulWidget {
+  const PairScreen({super.key, this.initialLink});
+  final String? initialLink;
+  @override
+  ConsumerState<PairScreen> createState() => _PairScreenState();
+}
+
+class _PairScreenState extends ConsumerState<PairScreen> {
+  final _scanner = MobileScannerController(formats: const [BarcodeFormat.qrCode]);
+  final _paste = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialLink != null) WidgetsBinding.instance.addPostFrameCallback((_) => _handle(widget.initialLink!));
+  }
+
+  @override
+  void dispose() {
+    _scanner.dispose();
+    _paste.dispose();
+    super.dispose();
+  }
+
+  Future<void> _handle(String raw) async {
+    if (_busy) return;
+    final uri = Uri.tryParse(raw.trim());
+    final host = uri?.queryParameters['host'];
+    final code = uri?.queryParameters['code'];
+    if (uri == null || uri.scheme != 'rift' || uri.host != 'pair' || host == null || code == null) {
+      setState(() => _error = "That isn't a Rift pairing code. Run `rift pair` on your Mac.");
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    await _scanner.stop();
+    try {
+      await ref.read(pairingProvider.notifier).pair(host, code, 'iPhone');
+      if (mounted) context.go('/home');
+    } catch (e) {
+      final msg = e.toString();
+      setState(() => _error = msg.contains('host lookup') || msg.contains('Timeout') || msg.contains('Socket')
+          ? "Can't reach $host. Turn Tailscale on in this iPhone (same account as the Mac) and try again."
+          : msg);
+      await _scanner.start();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Pair with your Mac')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Text('1. On your Mac, run  scripts/setup.sh  (or  rift pair).\n2. Make sure Tailscale is on here, signed in to the same tailnet.\n3. Scan the QR code.',
+              style: TextStyle(color: RiftColors.text, height: 1.5)),
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: AspectRatio(
+              aspectRatio: 1,
+              child: Stack(fit: StackFit.expand, children: [
+                MobileScanner(
+                  controller: _scanner,
+                  onDetect: (capture) {
+                    final v = capture.barcodes.firstOrNull?.rawValue;
+                    if (v != null) _handle(v);
+                  },
+                ),
+                if (_busy) const ColoredBox(color: Colors.black54, child: Center(child: CircularProgressIndicator())),
+              ]),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(_error!, style: const TextStyle(color: RiftColors.error)),
+          ],
+          const SizedBox(height: 20),
+          TextField(
+            controller: _paste,
+            decoration: const InputDecoration(hintText: 'or paste rift://pair?… link'),
+            onSubmitted: _handle,
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            FilledButton(onPressed: _busy ? null : () => _handle(_paste.text), child: const Text('Pair')),
+            const Spacer(),
+            TextButton.icon(
+              onPressed: () => launchUrl(Uri.parse('https://apps.apple.com/app/tailscale/id1470499037'), mode: LaunchMode.externalApplication),
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('Get Tailscale'),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+}

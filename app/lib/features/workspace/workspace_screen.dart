@@ -1,0 +1,177 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/models.dart';
+import '../../core/providers.dart';
+import '../../core/rpc_client.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
+import '../changes/changes_tab.dart';
+import '../chat/chat_controller.dart';
+import '../chat/chat_tab.dart';
+import '../device/device_tab.dart';
+
+const _tabs = ['chat', 'changes', 'device'];
+
+class WorkspaceScreen extends ConsumerStatefulWidget {
+  const WorkspaceScreen({super.key, required this.project, this.initialTab = 'chat', this.sessionId});
+  final String project;
+  final String initialTab;
+  final String? sessionId;
+  @override
+  ConsumerState<WorkspaceScreen> createState() => _WorkspaceScreenState();
+}
+
+class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
+  late int _tab = _tabs.indexOf(widget.initialTab).clamp(0, 2);
+  ProjectInfo? _info;
+  ChatController? _chat;
+  String? _error;
+  TurnRange? _turn;
+  String? _navDevice;
+  StreamSubscription? _nav;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
+  }
+
+  Future<void> _open({String? sessionId, String? resumeSdkId, bool fresh = false}) async {
+    final c = ref.read(clientProvider);
+    if (c == null || !c.connected) return;
+    try {
+      final r = await c.call('projects.open', {'path': widget.project}) as Map;
+      _info = ProjectInfo.fromJson(Map<String, dynamic>.from(r['project'] as Map));
+      final Map s;
+      if (fresh || resumeSdkId != null) {
+        s = await c.call('session.start', {'project': _info!.path, 'resumeSdkId': ?resumeSdkId}) as Map;
+      } else if ((sessionId ?? widget.sessionId) != null) {
+        s = await c.call('session.open', {'id': sessionId ?? widget.sessionId}) as Map;
+      } else {
+        s = await c.call('session.resumeLast', {'project': _info!.path}) as Map;
+      }
+      _chat?.dispose();
+      _chat = ChatController(c, s['id'] as String);
+      await _chat!.start();
+      _nav?.cancel();
+      _nav = c.events.where((e) => e.type == 'ui.navigate' && e.project == _info!.path).listen((e) {
+        final tab = _tabs.indexOf(e.map['tab'] as String? ?? '');
+        if (tab >= 0) setState(() => _tab = tab);
+        _navDevice = e.map['deviceId'] as String?;
+      });
+      setState(() => _error = null);
+    } catch (e) {
+      setState(() => _error = e.toString());
+    }
+  }
+
+  @override
+  void dispose() {
+    _nav?.cancel();
+    _chat?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sessions() async {
+    final c = ref.read(clientProvider)!;
+    final r = await c.call('session.list', {'project': _info!.path}) as List;
+    final list = r.map((e) => SessionSummary.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+    if (!mounted) return;
+    final picked = await showModalBottomSheet<Object>(
+      context: context,
+      backgroundColor: RiftColors.sidebar,
+      isScrollControlled: true,
+      builder: (c) => FractionallySizedBox(
+        heightFactor: 0.7,
+        child: ListView(children: [
+          ListTile(leading: const Icon(Icons.add, color: RiftColors.accent), title: const Text('New session', style: TextStyle(color: RiftColors.accent)), onTap: () => Navigator.pop(c, 'new')),
+          const Divider(),
+          for (final s in list)
+            ListTile(
+              leading: Icon(s.origin == 'desk' ? Icons.desktop_mac_outlined : Icons.phone_iphone, size: 20, color: s.id == _chat?.sessionId ? RiftColors.accent : RiftColors.textDim),
+              title: Text(s.title ?? 'Untitled session', maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${s.origin == 'desk' ? 'Started at your desk · ' : ''}${_ago(s.updatedAt)}', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
+              trailing: s.state == 'running' || s.state == 'waiting' ? const Icon(Icons.circle, size: 8, color: RiftColors.claude) : null,
+              onTap: () => Navigator.pop(c, s),
+            ),
+        ]),
+      ),
+    );
+    if (!mounted || picked == null) return; // dismissed
+    if (picked == 'new') return _newSession();
+    if (picked is! SessionSummary) return;
+    if (picked.origin == 'desk') {
+      await _open(resumeSdkId: picked.sdkSessionId);
+    } else {
+      await _open(sessionId: picked.id);
+    }
+  }
+
+  Future<void> _newSession() async {
+    if (_chat?.busy == true && !await confirm(context, 'Start a new session?', 'Claude is still working in the current one. It keeps running on the Mac.')) return;
+    await _open(fresh: true);
+  }
+
+  String _ago(int ms) {
+    final d = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms));
+    if (d.inMinutes < 1) return 'just now';
+    if (d.inHours < 1) return '${d.inMinutes}m ago';
+    if (d.inDays < 1) return '${d.inHours}h ago';
+    return '${d.inDays}d ago';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(connStateProvider, (prev, next) {
+      if (next == ConnState.connected && _chat == null) _open();
+    });
+    final info = _info;
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(info?.name ?? widget.project.split('/').last, style: const TextStyle(fontSize: 16)),
+          if (info?.branch != null) Text('⎇ ${info!.branch}', style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
+        ]),
+        actions: [
+          if (_tab == 0) ...[
+            IconButton(tooltip: 'Sessions', icon: const Icon(Icons.history), onPressed: info == null ? null : _sessions),
+            IconButton(tooltip: 'New session', icon: const Icon(Icons.add_comment_outlined), onPressed: info == null ? null : _newSession),
+          ],
+        ],
+      ),
+      body: Column(children: [
+        const ConnectionBanner(),
+        const QuotaBanner(),
+        if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: RiftColors.error))),
+        Expanded(
+          child: info == null || _chat == null
+              ? const Center(child: CircularProgressIndicator())
+              : IndexedStack(index: _tab, children: [
+                  ChatTab(
+                    key: ValueKey(_chat!.sessionId),
+                    controller: _chat!,
+                    onShowTurnChanges: (b, a) => setState(() {
+                      _turn = TurnRange(b, a);
+                      _tab = 1;
+                    }),
+                  ),
+                  ChangesTab(project: info.path, turn: _turn, onClearTurn: () => setState(() => _turn = null)),
+                  DeviceTab(project: info.path, isFlutter: info.kind == 'flutter', preferDeviceId: _navDevice),
+                ]),
+        ),
+      ]),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'Chat'),
+          NavigationDestination(icon: Icon(Icons.difference_outlined), selectedIcon: Icon(Icons.difference), label: 'Changes'),
+          NavigationDestination(icon: Icon(Icons.phone_iphone_outlined), selectedIcon: Icon(Icons.phone_iphone), label: 'Device'),
+        ],
+      ),
+    );
+  }
+}
