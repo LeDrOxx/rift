@@ -560,8 +560,11 @@ class _QuestionCard extends StatefulWidget {
 }
 
 class _QuestionCardState extends State<_QuestionCard> {
-  final _selected = <String, Set<String>>{};
-  final _other = <String, TextEditingController>{};
+  /// Selected option labels per question index.
+  final _selected = <int, Set<String>>{};
+  final _other = <int, TextEditingController>{};
+  int _tab = 0;
+  bool _sending = false;
 
   @override
   void dispose() {
@@ -571,59 +574,277 @@ class _QuestionCardState extends State<_QuestionCard> {
     super.dispose();
   }
 
+  List<Map> get _qs => ((widget.item.data['questions'] as List?) ?? []).cast<Map>();
+  TextEditingController _otherFor(int i) => _other.putIfAbsent(i, () => TextEditingController()..addListener(() => setState(() {})));
+  String _answerOf(int i) {
+    final other = _otherFor(i).text.trim();
+    return other.isNotEmpty ? other : (_selected[i] ?? const {}).join(', ');
+  }
+
+  bool _answered(int i) => _answerOf(i).isNotEmpty;
+
+  Future<void> _submit() async {
+    final qs = _qs;
+    if (_sending || !List.generate(qs.length, _answered).every((a) => a)) return;
+    setState(() => _sending = true);
+    try {
+      await widget.onAnswer({for (var i = 0; i < qs.length; i++) '${qs[i]['question']}': _answerOf(i)});
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  void _pick(int i, Map q, String label) {
+    final multi = q['multiSelect'] == true;
+    setState(() {
+      final set = _selected.putIfAbsent(i, () => {});
+      if (multi) {
+        set.contains(label) ? set.remove(label) : set.add(label);
+      } else {
+        set
+          ..clear()
+          ..add(label);
+      }
+      _otherFor(i).clear();
+    });
+    if (!multi) _next();
+  }
+
+  void _next() {
+    if (_qs.length == 1) {
+      _submit();
+    } else {
+      setState(() => _tab = (_tab + 1).clamp(0, _qs.length));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final qs = ((widget.item.data['questions'] as List?) ?? []).cast<Map>();
+    final qs = _qs;
     final answered = widget.item.resolution != null;
     final given = (widget.item.data['answers'] as Map?) ?? const {};
-    return _PromptCard(
-      active: !answered,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        for (final q in qs) ...[
-          Text('${q['header'] ?? ''}'.toUpperCase(), style: const TextStyle(fontSize: 11, color: RiftColors.accentText, letterSpacing: 1, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 3),
-          Text('${q['question']}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-          const SizedBox(height: 8),
-          if (answered)
-            Text('→ ${given[q['question']] ?? ''}', style: const TextStyle(color: RiftColors.added))
-          else ...[
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final o in ((q['options'] as List?) ?? []).cast<Map>())
-                FilterChip(
-                  label: Text('${o['label']}'),
-                  tooltip: '${o['description'] ?? ''}',
-                  selected: _selected[q['question']]?.contains(o['label']) ?? false,
-                  onSelected: (on) => setState(() {
-                    final set = _selected.putIfAbsent('${q['question']}', () => {});
-                    if (q['multiSelect'] != true) set.clear();
-                    on ? set.add('${o['label']}') : set.remove('${o['label']}');
-                  }),
-                ),
-            ]),
-            const SizedBox(height: 8),
-            TextField(controller: _other.putIfAbsent('${q['question']}', TextEditingController.new), decoration: const InputDecoration(hintText: 'Other…')),
+    if (answered) {
+      return _PromptCard(
+        active: false,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final q in qs) ...[
+            _QHeader('${q['header'] ?? ''}'),
+            Text('${q['question']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 2),
+            Text('→ ${given[q['question']] ?? ''}', style: const TextStyle(color: RiftColors.added)),
+            const SizedBox(height: 10),
           ],
+        ]),
+      );
+    }
+    final single = qs.length == 1;
+    final onSubmitTab = !single && _tab >= qs.length;
+    return _PromptCard(
+      active: true,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (!single) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              for (var i = 0; i < qs.length; i++)
+                _QTab(
+                  label: '${qs[i]['header'] ?? 'Question ${i + 1}'}',
+                  badge: _answered(i) ? '✓' : '${i + 1}',
+                  done: _answered(i),
+                  selected: _tab == i,
+                  onTap: () => setState(() => _tab = i),
+                ),
+              _QTab(label: 'Submit', selected: onSubmitTab, onTap: () => setState(() => _tab = qs.length)),
+            ]),
+          ),
+          const Divider(height: 1),
           const SizedBox(height: 12),
         ],
-        if (!answered)
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: () {
-                final answers = <String, String>{};
-                for (final q in qs) {
-                  final key = '${q['question']}';
-                  final other = _other[key]?.text.trim() ?? '';
-                  answers[key] = other.isNotEmpty ? other : (_selected[key] ?? {}).join(', ');
-                }
-                widget.onAnswer(answers);
-              },
-              child: const Text('Answer'),
-            ),
-          ),
+        if (onSubmitTab) ..._review(qs) else ..._question(_tab, qs[_tab], single),
       ]),
     );
   }
+
+  List<Widget> _review(List<Map> qs) {
+    final all = List.generate(qs.length, _answered).every((a) => a);
+    return [
+      const Text('Review your answers', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+      const SizedBox(height: 8),
+      for (var i = 0; i < qs.length; i++)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Material(
+            color: RiftColors.sidebar,
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() => _tab = i),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(border: Border.all(color: RiftColors.border), borderRadius: BorderRadius.circular(8)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _QHeader('${qs[i]['header'] ?? ''}'),
+                  Text('${qs[i]['question']}', style: const TextStyle(fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 2),
+                  Text(_answered(i) ? '→ ${_answerOf(i)}' : 'Not answered yet',
+                      style: TextStyle(color: _answered(i) ? RiftColors.added : RiftColors.warning)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      const SizedBox(height: 6),
+      Row(children: [
+        OutlinedButton(onPressed: () => setState(() => _tab = qs.length - 1), child: const Text('Back')),
+        const SizedBox(width: 8),
+        Expanded(
+          child: FilledButton(
+            onPressed: all && !_sending ? _submit : null,
+            child: Text(_sending ? 'Submitting…' : 'Submit answers'),
+          ),
+        ),
+      ]),
+    ];
+  }
+
+  List<Widget> _question(int i, Map q, bool single) {
+    final multi = q['multiSelect'] == true;
+    final sel = _selected[i] ?? const <String>{};
+    final options = ((q['options'] as List?) ?? []).cast<Map>();
+    return [
+      if (single && '${q['header'] ?? ''}'.isNotEmpty) _QHeader('${q['header']}'),
+      Text('${q['question']}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+      const SizedBox(height: 10),
+      for (var n = 0; n < options.length; n++)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: _QOption(
+            index: n + 1,
+            label: '${options[n]['label']}',
+            description: options[n]['description'] as String?,
+            multi: multi,
+            selected: sel.contains('${options[n]['label']}'),
+            onTap: () => _pick(i, q, '${options[n]['label']}'),
+          ),
+        ),
+      const SizedBox(height: 2),
+      TextField(
+        controller: _otherFor(i),
+        textInputAction: TextInputAction.next,
+        onChanged: (v) {
+          if (v.trim().isNotEmpty) setState(() => _selected[i]?.clear());
+        },
+        onSubmitted: (v) {
+          if (v.trim().isNotEmpty) _next();
+        },
+        decoration: const InputDecoration(hintText: 'Other… type your own answer'),
+      ),
+      const SizedBox(height: 12),
+      Row(children: [
+        if (!single && i > 0) ...[
+          OutlinedButton(onPressed: () => setState(() => _tab = i - 1), child: const Text('Back')),
+          const SizedBox(width: 8),
+        ],
+        Expanded(
+          child: FilledButton(
+            onPressed: _answered(i) && !_sending ? _next : null,
+            child: Text(single ? (_sending ? 'Submitting…' : 'Submit') : 'Next'),
+          ),
+        ),
+      ]),
+    ];
+  }
+}
+
+class _QHeader extends StatelessWidget {
+  const _QHeader(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) => text.isEmpty
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(bottom: 3),
+          child: Text(text.toUpperCase(), style: const TextStyle(fontSize: 11, color: RiftColors.accentText, letterSpacing: 1, fontWeight: FontWeight.w600)),
+        );
+}
+
+class _QTab extends StatelessWidget {
+  const _QTab({required this.label, required this.selected, required this.onTap, this.badge, this.done = false});
+  final String label;
+  final String? badge;
+  final bool selected;
+  final bool done;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    child: Container(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: selected ? RiftColors.accent : Colors.transparent, width: 2))),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (badge != null) ...[
+          Container(
+            width: 18,
+            height: 18,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: done ? RiftColors.added : RiftColors.sidebar,
+              border: Border.all(color: done ? RiftColors.added : RiftColors.border),
+            ),
+            child: Text(badge!, style: TextStyle(fontSize: 10, color: done ? Colors.black : RiftColors.textDim)),
+          ),
+          const SizedBox(width: 6),
+        ],
+        Text(label, style: TextStyle(fontSize: 13, fontWeight: selected ? FontWeight.w600 : FontWeight.w400, color: selected ? RiftColors.text : RiftColors.textDim)),
+      ]),
+    ),
+  );
+}
+
+class _QOption extends StatelessWidget {
+  const _QOption({required this.index, required this.label, required this.multi, required this.selected, required this.onTap, this.description});
+  final int index;
+  final String label;
+  final String? description;
+  final bool multi;
+  final bool selected;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Material(
+    color: selected ? RiftColors.accent.withValues(alpha: 0.18) : RiftColors.sidebar,
+    borderRadius: BorderRadius.circular(8),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          border: Border.all(color: selected ? RiftColors.accent : RiftColors.border),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+            width: 22,
+            child: multi
+                ? Icon(selected ? Icons.check_box : Icons.check_box_outline_blank, size: 18, color: selected ? RiftColors.accentText : RiftColors.textDim)
+                : Text('$index', style: const TextStyle(fontFamily: monoFont, fontSize: 12, color: RiftColors.textDim)),
+          ),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
+              if (description != null && description!.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(description!, style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim)),
+              ],
+            ]),
+          ),
+        ]),
+      ),
+    ),
+  );
 }
 
 class _TurnResult extends StatelessWidget {

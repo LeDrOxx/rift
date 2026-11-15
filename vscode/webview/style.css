@@ -305,3 +305,35 @@ button.crow.active { outline: 1px solid var(--rift-accent); outline-offset: -1px
 .crow .cname { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--vscode-editor-font-family); font-weight: 600; color: var(--rift-highlight); }
 .crow .chint { font-weight: 400; color: var(--vscode-descriptionForeground); }
 .crow .cdesc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--vscode-descriptionForeground); }
+
+/* AskUserQuestion: one question per tab, then a review/submit tab */
+.question:focus { outline: none; }
+.q-tabs { display: flex; gap: 4px; margin: -2px 0 12px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--rift-border); }
+.q-tabs::-webkit-scrollbar { display: none; }
+button.q-tab {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px 7px; margin-bottom: -1px; border-radius: 0;
+  background: transparent; color: var(--vscode-descriptionForeground); border-bottom: 2px solid transparent; font-size: 12px;
+}
+button.q-tab:hover { background: transparent; color: var(--vscode-foreground); }
+button.q-tab.on { color: var(--vscode-foreground); border-bottom-color: var(--rift-accent); font-weight: 600; }
+button.q-tab .tick {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; font-size: 10px;
+  background: var(--rift-surface); border: 1px solid var(--rift-border);
+}
+button.q-tab.done .tick { color: var(--rift-on-accent); background: var(--rift-ok); border-color: var(--rift-ok); }
+button.q-tab.submit { margin-left: auto; }
+button.choice.q-opt { align-items: flex-start; }
+button.choice.q-opt .n { padding-top: 1px; min-width: 12px; }
+button.choice.q-opt .label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+button.choice.q-opt .q-desc { font-size: 11.5px; color: var(--vscode-descriptionForeground); }
+button.choice.q-opt.on { background: var(--rift-soft); border-color: var(--rift-accent); }
+.question .other { margin-top: 8px; }
+.q-review { display: flex; flex-direction: column; gap: 6px; }
+.q-done { display: flex; flex-direction: column; gap: 2px; text-align: left; width: 100%; padding: 6px 0; }
+.question.resolved .q-done + .q-done { border-top: 1px solid var(--rift-border); }
+button.q-done { padding: 8px 10px; border-radius: 6px; color: var(--vscode-foreground); background: var(--rift-surface); border: 1px solid var(--rift-border); }
+button.q-done:hover { background: var(--rift-soft); }
+button.q-done.missing .answer { color: var(--rift-warn); }
+.q-done .q-header { margin: 0; }
+.q-done .q-text { font-weight: 500; }
+.q-done .answer { margin: 0; }

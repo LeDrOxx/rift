@@ -149,9 +149,21 @@ function nearBottom(): boolean {
   return messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
 }
 
+/**
+ * Whether the chat follows new content. Decided by the user's own scrolling, not by measuring
+ * after content is added: a tall reply or tool card lands >80px below the fold and would
+ * otherwise look like the user scrolled away.
+ */
+let stick = true;
+let scrollQueued = false;
+
 function scrollToBottom(force = false): void {
-  if (force || nearBottom()) requestAnimationFrame(() => {
-    messages.scrollTop = messages.scrollHeight;
+  if (force) stick = true;
+  if (!stick || scrollQueued) return;
+  scrollQueued = true;
+  requestAnimationFrame(() => {
+    scrollQueued = false;
+    if (stick) messages.scrollTop = messages.scrollHeight;
     updateJump();
   });
 }
@@ -159,7 +171,16 @@ function scrollToBottom(force = false): void {
 function updateJump(): void {
   $('jump').classList.toggle('on', !nearBottom() && S.items.length > 0);
 }
-messages.addEventListener('scroll', updateJump, { passive: true });
+messages.addEventListener('scroll', () => {
+  // Content growth doesn't fire scroll events, so this only tracks real (or our own) scrolling.
+  stick = nearBottom();
+  updateJump();
+}, { passive: true });
+// Scrolling up releases the chat immediately, even within the 80px "near bottom" band.
+messages.addEventListener('wheel', (e) => { if (e.deltaY < 0) stick = false; }, { passive: true });
+// Streaming text, markdown, images and expanding cards grow the list without new items.
+new MutationObserver(() => scrollToBottom()).observe(messages, { childList: true, subtree: true, characterData: true });
+new ResizeObserver(() => scrollToBottom()).observe(messages);
 
 // ---- empty chat: what Rift can do, with starter prompts
 
@@ -925,58 +946,174 @@ function permissionCard(it: Item): HTMLElement {
   return c;
 }
 
+/** Per-card answer state, kept across re-renders of the same question item. */
+interface QuestionState { tab: number; chosen: Array<Set<string>>; other: string[]; sending: boolean }
+const questionState = new WeakMap<Item, QuestionState>();
+
+/**
+ * AskUserQuestion, one question at a time like Claude Code: header tabs (✓ once answered), then a
+ * Submit tab that reviews the answers. Single-select picks advance to the next tab; number keys pick
+ * options and ←/→ switch tabs while the card has focus.
+ */
 function questionCard(it: Item): HTMLElement {
   const qs: any[] = it.data.questions ?? [];
   const c = el('div', `card question${it.resolution ? ' resolved' : ''}`);
-  const chosen = new Map<string, Set<string>>();
-  const others = new Map<string, HTMLInputElement>();
-  for (const q of qs) {
-    c.append(el('div', 'q-header', String(q.header ?? '').toUpperCase()), el('div', 'card-title', q.question));
-    if (it.resolution) {
-      c.append(el('div', 'answer', `→ ${it.data.answers?.[q.question] ?? ''}`));
-      continue;
+  if (it.resolution) {
+    for (const q of qs) {
+      const row = el('div', 'q-done');
+      row.append(el('span', 'q-header', String(q.header ?? '')), el('span', 'q-text', q.question), el('span', 'answer', `→ ${it.data.answers?.[q.question] || '(no answer)'}`));
+      c.append(row);
     }
-    const opts = el('div', 'options');
-    for (const o of q.options ?? []) {
-      const b = button(o.label, 'option', () => {
-        const set = chosen.get(q.question) ?? new Set<string>();
-        if (!q.multiSelect) {
-          set.clear();
-          opts.querySelectorAll('button').forEach((x) => x.classList.remove('on'));
-        }
-        if (set.has(o.label)) {
-          set.delete(o.label);
-          b.classList.remove('on');
-        } else {
-          set.add(o.label);
-          b.classList.add('on');
-        }
-        chosen.set(q.question, set);
+    return c;
+  }
+
+  let st = questionState.get(it);
+  if (!st) {
+    st = { tab: 0, chosen: qs.map(() => new Set<string>()), other: qs.map(() => ''), sending: false };
+    questionState.set(it, st);
+  }
+  const s = st;
+  const single = qs.length === 1;
+  const submitTab = single ? -1 : qs.length;
+  const answerOf = (i: number) => s.other[i].trim() || [...s.chosen[i]].join(', ');
+  const answered = (i: number) => answerOf(i) !== '';
+  const allAnswered = () => qs.every((_, i) => answered(i));
+
+  const submit = async () => {
+    if (s.sending || !allAnswered()) return;
+    s.sending = true;
+    render();
+    const answers: Record<string, string> = {};
+    qs.forEach((q, i) => (answers[q.question] = answerOf(i)));
+    try {
+      await rpc('question.answer', { sessionId: S.sessionId, id: it.id, answers });
+      it.resolution = 'allow';
+      it.data = { ...it.data, answers };
+      renderItem(it);
+    } catch (e: any) {
+      s.sending = false;
+      render();
+      notify(e.message);
+    }
+  };
+  const go = (tab: number) => {
+    s.tab = Math.max(0, Math.min(single ? 0 : submitTab, tab));
+    render();
+    c.focus({ preventScroll: true });
+  };
+  const next = () => (single ? void submit() : go(s.tab + 1));
+
+  function render(): void {
+    c.innerHTML = '';
+    if (!single) {
+      const tabs = el('div', 'q-tabs');
+      qs.forEach((q, i) => {
+        const t = el('button', `q-tab${i === s.tab ? ' on' : ''}${answered(i) ? ' done' : ''}`);
+        t.append(el('span', 'tick', answered(i) ? '✓' : String(i + 1)), el('span', '', String(q.header || `Question ${i + 1}`)));
+        t.onclick = () => go(i);
+        tabs.append(t);
       });
-      b.title = o.description ?? '';
-      opts.append(b);
+      const t = el('button', `q-tab submit${s.tab === submitTab ? ' on' : ''}`, 'Submit');
+      t.onclick = () => go(submitTab);
+      tabs.append(t);
+      c.append(tabs);
     }
+
+    if (s.tab === submitTab) {
+      c.append(el('div', 'card-title', 'Review your answers'));
+      const list = el('div', 'q-review');
+      qs.forEach((q, i) => {
+        const row = el('button', `q-done${answered(i) ? '' : ' missing'}`);
+        row.append(el('span', 'q-header', String(q.header ?? '')), el('span', 'q-text', q.question), el('span', 'answer', answered(i) ? `→ ${answerOf(i)}` : 'Not answered yet'));
+        row.onclick = () => go(i);
+        list.append(row);
+      });
+      const actions = el('div', 'actions');
+      const back = button('Back', 'secondary', () => go(s.tab - 1));
+      const send = button(s.sending ? 'Submitting…' : 'Submit answers', '', () => void submit());
+      send.disabled = s.sending || !allAnswered();
+      actions.append(back, send);
+      c.append(list, actions);
+      return;
+    }
+
+    const i = s.tab;
+    const q = qs[i];
+    if (single && q.header) c.append(el('div', 'q-header', String(q.header).toUpperCase()));
+    c.append(el('div', 'card-title', q.question));
+    const list = el('div', 'choices');
+    (q.options ?? []).forEach((o: any, n: number) => {
+      const on = s.chosen[i].has(o.label);
+      const b = el('button', `choice q-opt${on ? ' on' : ''}${q.multiSelect ? ' multi' : ''}`);
+      b.append(el('span', 'n', q.multiSelect ? (on ? '☑' : '☐') : String(n + 1)));
+      const txt = el('span', 'label');
+      txt.append(el('span', 'q-label', o.label));
+      if (o.description) txt.append(el('span', 'q-desc', o.description));
+      b.append(txt);
+      b.onclick = () => {
+        if (q.multiSelect) {
+          if (on) s.chosen[i].delete(o.label);
+          else s.chosen[i].add(o.label);
+          s.other[i] = '';
+          render();
+          c.focus({ preventScroll: true });
+        } else {
+          s.chosen[i] = new Set([o.label]);
+          s.other[i] = '';
+          next();
+        }
+      };
+      list.append(b);
+    });
     const other = el('input', 'other') as HTMLInputElement;
-    other.placeholder = 'Other…';
-    others.set(q.question, other);
-    c.append(opts, other);
-  }
-  if (!it.resolution) {
-    const row = el('div', 'actions');
-    row.append(button('Answer', '', async () => {
-      const answers: Record<string, string> = {};
-      for (const q of qs) answers[q.question] = others.get(q.question)!.value.trim() || [...(chosen.get(q.question) ?? [])].join(', ');
-      try {
-        await rpc('question.answer', { sessionId: S.sessionId, id: it.id, answers });
-        it.resolution = 'allow';
-        it.data = { ...it.data, answers };
-        renderItem(it);
-      } catch (e: any) {
-        notify(e.message);
+    other.placeholder = 'Other… (type your own answer, Enter to continue)';
+    other.value = s.other[i];
+    other.oninput = () => {
+      s.other[i] = other.value;
+      if (other.value.trim()) s.chosen[i].clear();
+      if (s.chosen[i].size) return;
+      list.querySelectorAll('.q-opt.on').forEach((x) => {
+        x.classList.remove('on');
+        if (q.multiSelect) x.querySelector('.n')!.textContent = '☐';
+      });
+    };
+    other.onkeydown = (e) => {
+      e.stopPropagation(); // keep number keys / arrows for typing
+      if (e.key === 'Enter' && other.value.trim()) {
+        e.preventDefault();
+        next();
       }
-    }));
-    c.append(row);
+    };
+    const actions = el('div', 'actions');
+    if (!single && i > 0) actions.append(button('Back', 'secondary', () => go(i - 1)));
+    if (single) {
+      const send = button(s.sending ? 'Submitting…' : 'Submit', '', () => void submit());
+      send.disabled = s.sending || !answered(0);
+      actions.append(send);
+    } else {
+      const nb = button('Next', q.multiSelect ? '' : 'secondary', () => go(i + 1));
+      nb.disabled = !answered(i);
+      actions.append(nb);
+    }
+    c.append(list, other, actions);
   }
+
+  c.tabIndex = 0;
+  c.onkeydown = (e) => {
+    if (s.tab === submitTab) {
+      if (e.key === 'ArrowLeft') go(s.tab - 1);
+      else if (e.key === 'Enter') void submit();
+      return;
+    }
+    const q = qs[s.tab];
+    const n = Number(e.key);
+    if (Number.isInteger(n) && n >= 1 && n <= (q.options ?? []).length) {
+      e.preventDefault();
+      (c.querySelectorAll('.q-opt')[n - 1] as HTMLButtonElement | undefined)?.click();
+    } else if (e.key === 'ArrowRight' && !single && answered(s.tab)) go(s.tab + 1);
+    else if (e.key === 'ArrowLeft' && !single) go(s.tab - 1);
+  };
+  render();
   return c;
 }
 
