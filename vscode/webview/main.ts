@@ -83,6 +83,8 @@ const ICON_SEND = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 1
 const ICON_STOP = '<svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>';
 const ICON_PLUS = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 2.5v11M2.5 8h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
 const ICON_SLASH = '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M9.5 4.8 6.5 11.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+const ICON_BELL = '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M4 11V7a4 4 0 0 1 8 0v4l1.2 1.5H2.8z M6.5 13.5a1.6 1.6 0 0 0 3 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+const ICON_BELL_OFF = ICON_BELL.replace('</svg>', '<path d="M2.5 2.5l11 11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>');
 const ICON_FILE = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 1.5h5L12.5 5v9.5h-8.5z M9 1.5V5h3.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
 const ICON_FOLDER = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
 const MODE_ICON: Record<string, string> = {
@@ -97,7 +99,7 @@ app.innerHTML = `
   <div class="banner" id="conn"></div>
   <div class="banner warn" id="quota"></div>
   <div class="banner info" id="follow"></div>
-  <div class="header"><span class="title" id="title"></span></div>
+  <div class="header"><span class="title" id="title"></span><button class="tb icon" id="muteBtn"></button></div>
   <div class="stage">
     <div class="messages" id="messages"></div>
     <div class="welcome" id="welcome"></div>
@@ -321,6 +323,29 @@ function acceptUsage(u: any): void {
   usage = u;
   renderUsage();
 }
+
+/** Push notifications on/off, agent-wide (the phone's bell and Settings use the same switch). */
+let notificationsOn: boolean | undefined;
+
+function renderMute(): void {
+  const b = $('muteBtn') as HTMLButtonElement;
+  b.style.display = notificationsOn === undefined ? 'none' : '';
+  b.innerHTML = notificationsOn === false ? ICON_BELL_OFF : ICON_BELL;
+  b.className = `tb icon${notificationsOn === false ? ' on' : ''}`;
+  b.title = notificationsOn === false ? 'Phone notifications muted (click to unmute)' : 'Mute phone notifications';
+  b.setAttribute('aria-pressed', String(notificationsOn === false));
+  b.disabled = S.conn !== 'connected';
+}
+
+$('muteBtn').onclick = async () => {
+  try {
+    const s = await rpc('settings.set', { notifications: notificationsOn === false });
+    notificationsOn = s.notifications;
+    renderMute();
+  } catch (e: any) {
+    notify(e.message);
+  }
+};
 
 async function loadUsage(force = false): Promise<void> {
   try {
@@ -1251,9 +1276,14 @@ window.addEventListener('message', (e) => {
       S.conn = m.state;
       S.connError = m.error;
       if (m.hello?.quota) S.quota = m.hello.quota;
+      if (notificationsOn === undefined && typeof m.hello?.settings?.notifications === 'boolean') notificationsOn = m.hello.settings.notifications;
+      renderMute();
       renderChrome();
       if (S.conn === 'connected' && (projectChanged || reconnected || !S.sessionId)) void openProject();
-      if (reconnected) void loadUsage();
+      if (reconnected) {
+        void loadUsage();
+        rpc('settings.get').then((st) => { notificationsOn = st.notifications; renderMute(); }, () => {});
+      }
       return;
     }
     case 'event': {
@@ -1261,6 +1291,11 @@ window.addEventListener('message', (e) => {
       if (ev.type === 'quota.state') {
         S.quota = ev.data;
         renderChrome();
+        return;
+      }
+      if (ev.type === 'settings.changed') {
+        notificationsOn = ev.data?.notifications;
+        renderMute();
         return;
       }
       if (ev.type === 'usage.updated') {

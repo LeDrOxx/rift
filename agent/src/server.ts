@@ -482,7 +482,10 @@ export class RiftServer {
         if (typeof p.autoHotReload === 'boolean') this.cfg.autoHotReload = p.autoHotReload;
         if (typeof p.notifications === 'boolean') this.cfg.notifications = p.notifications;
         saveConfig(this.cfg);
-        return this.publicSettings();
+        const s = this.publicSettings();
+        // Keeps every screen's toggles (e.g. the mute bell in VS Code and the app) in sync.
+        this.bus.publish('settings.changed', s);
+        return s;
       },
       'devices.paired': () => this.auth.list(),
       'devices.revoke': (p) => ({ revoked: this.auth.revoke(String(p.id)) }),

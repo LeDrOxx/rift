@@ -28,7 +28,7 @@ Five failed attempts from one address cause a 60-second lockout. Mismatched vers
 | devices | `devices.list`, `devices.boot {id,headless?}`, `devices.shutdown {id}` |
 | app | `app.run {project,deviceId,release?}`, `app.reload {project,full?}`, `app.stop {project}`, `app.get {project}` |
 | stream | `stream.start {deviceId,quality}`, `stream.stop`, `stream.get`, `stream.connect`, `stream.answer {sdp}`, `stream.ice {candidate,mid}`, `stream.disconnect`, `stream.input {event}` |
-| settings | `quota.get`, `settings.get`, `settings.set {permissionMode?,autoHotReload?,notifications?}`, `devices.paired`, `devices.revoke {id}` |
+| settings | `quota.get`, `settings.get`, `settings.set {permissionMode?,autoHotReload?,notifications?}` (broadcasts `settings.changed` with the new settings; `notifications: false` mutes phone pushes), `devices.paired`, `devices.revoke {id}` |
 
 ## Events
 - **Chat:**

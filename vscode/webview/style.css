@@ -180,7 +180,7 @@ button.tb.icon { width: 28px; padding: 0; justify-content: center; }
 button.tb:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
 button.tb:disabled { opacity: .5; }
 button.tb svg { flex: none; }
-#modeBtn.on { color: var(--rift-highlight); }
+#modeBtn.on, #muteBtn.on { color: var(--rift-highlight); }
 #usageBtn:empty, #usageBtn.hidden { display: none; }
 #usageBtn.warn { color: var(--rift-warn); }
 #usageBtn.err { color: var(--rift-err); }

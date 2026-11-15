@@ -146,6 +146,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         actions: [
           if (_tab == 0) ...[
             const UsageGauge(),
+            const _MuteButton(),
             IconButton(tooltip: 'Sessions', icon: const Icon(Icons.history), onPressed: info == null ? null : _sessions),
             IconButton(tooltip: 'New session', icon: const Icon(Icons.add_comment_outlined), onPressed: info == null ? null : _newSession),
           ],
@@ -181,6 +182,25 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           NavigationDestination(icon: Icon(Icons.phone_iphone_outlined), selectedIcon: Icon(Icons.phone_iphone), label: 'Device'),
         ],
       ),
+    );
+  }
+}
+
+/// Mutes push notifications agent-wide (shared with VS Code and Settings › Push notifications).
+class _MuteButton extends ConsumerWidget {
+  const _MuteButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(settingsProvider);
+    if (!s.containsKey('notifications')) return const SizedBox.shrink();
+    final muted = s['notifications'] == false;
+    return IconButton(
+      tooltip: muted ? 'Notifications muted · tap to unmute' : 'Mute notifications',
+      icon: Icon(muted ? Icons.notifications_off_outlined : Icons.notifications_none_rounded, color: muted ? RiftColors.secondary : null),
+      onPressed: () => ref.read(settingsProvider.notifier).toggleMute().catchError((Object e) {
+        if (context.mounted) showError(context, e);
+      }),
     );
   }
 }

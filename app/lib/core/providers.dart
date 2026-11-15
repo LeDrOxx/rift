@@ -72,9 +72,18 @@ class SettingsNotifier extends Notifier<Map<String, dynamic>> {
   Map<String, dynamic> build() {
     final c = ref.watch(clientProvider);
     ref.watch(connStateProvider);
+    if (c != null) {
+      // Another screen (VS Code, or Settings vs the chat bell) changed a setting.
+      final sub = c.events.where((e) => e.type == 'settings.changed').listen((e) => state = Map<String, dynamic>.from(e.map));
+      ref.onDispose(sub.cancel);
+    }
     final s = c?.hello['settings'];
     return s is Map ? Map<String, dynamic>.from(s) : const {};
   }
+
+  bool get muted => state['notifications'] == false;
+
+  Future<void> toggleMute() => set({'notifications': muted});
 
   Future<void> set(Map<String, dynamic> patch) async {
     final c = ref.read(clientProvider);
