@@ -4,6 +4,7 @@ Monorepo: `agent/` (TypeScript, Node 22+, ESM) and `app/` (Flutter, iOS first). 
 
 ## Rules
 - **Never introduce API-key auth.** Claude sessions must use the Mac's subscription login: `subscriptionEnv()` strips `ANTHROPIC_*` and 3P provider vars, and `Session.handle` rejects a non-subscription `apiKeySource`.
+- **Guardrails:** every SDK `query()` takes `sessionGuardrails(cfg)` (pinned model via `pinModel`, `maxTurns`, a fixed `tools` list, `strictMcpConfig`). Don't pass version-less model aliases or widen the tool list by default. Compare costs with `npx tsx dev/usage-compare.mts <project>`.
 - **Quota:** route any new limit signal through `QuotaGuard` (`agent/src/quota.ts`). Never auto-resume prompting.
 - **Network:** the agent binds `127.0.0.1` only. Don't add listeners on other interfaces. idb_companion uses a Unix socket. WebRTC binds the Tailscale IP.
 - **Subprocesses:** always `execFile`/`spawn` with argument arrays, never shell strings. Validate paths with `Projects.assertAllowed` / `git.safeRel`.

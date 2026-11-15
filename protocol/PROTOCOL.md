@@ -35,7 +35,7 @@ Five failed attempts from one address cause a 60-second lockout. Mismatched vers
   - `user.message`, `assistant.delta` (transient), `assistant.message`
   - `tool.start`, `tool.result`
   - `permission.request {id,kind: permission|plan,toolName,input,canAlways}`, `question.request {id,questions}`, `permission.resolved`
-  - `turn.result`, `turn.changes {before,after,files}`
+  - `turn.result {subtype,isError,error?,durationMs,turns,usage?,costUsd?,models?}`: `costUsd` and `models` (`[{model,input,output,cacheRead,cacheWrite,costUsd}]`) are cumulative for the session (estimates, not billing). `subtype` `error_max_turns` / `error_max_budget_usd` means a Rift guardrail stopped the turn; `turn.changes {before,after,files}`
   - `session.init`, `session.state` (transient), `session.settings {model?,activeModel?,effort?,permissionMode}` (transient), `session.error`
 
 ### Composer settings & attachments

@@ -8,13 +8,14 @@ import {
   type CanUseTool,
   type McpSdkServerConfigWithInstance,
   type ModelInfo,
+  type Options,
   type PermissionResult,
   type PermissionUpdate,
   type Query,
   type SDKMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { EFFORT_LEVELS, PERMISSION_MODES, saveConfig, type EffortSetting, type PermissionModeSetting, type RiftConfig } from './config.js';
+import { EFFORT_LEVELS, PERMISSION_MODES, pinModel, saveConfig, type EffortSetting, type PermissionModeSetting, type RiftConfig } from './config.js';
 import type { EventBus } from './events.js';
 import * as git from './git.js';
 import type { Notifier } from './notify.js';
@@ -31,10 +32,52 @@ const MAX_ATTACHMENTS = 10;
 export function subscriptionEnv(base: NodeJS.ProcessEnv = toolEnv()): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) if (v !== undefined) env[k] = v;
-  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) {
+  // All ANTHROPIC_* (keys, base URL, and model overrides such as ANTHROPIC_MODEL or
+  // ANTHROPIC_DEFAULT_OPUS_MODEL that would silently change what a pinned session runs).
+  for (const k of Object.keys(env)) if (k.startsWith('ANTHROPIC_')) delete env[k];
+  for (const k of ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_SUBAGENT_MODEL']) {
     delete env[k];
   }
   return env;
+}
+
+export interface ModelCost {
+  model: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  costUsd: number;
+}
+
+/**
+ * Session totals from a result message. `total_cost_usd` and `modelUsage` are cumulative for the
+ * query (all turns, subagents and compaction), unlike `usage`, which is the main loop's last turn.
+ */
+export function costSummary(r: { total_cost_usd?: number; modelUsage?: Record<string, any> }): { costUsd?: number; models: ModelCost[]; line: string } {
+  const models: ModelCost[] = Object.entries(r.modelUsage ?? {}).map(([model, u]) => ({
+    model,
+    input: u.inputTokens ?? 0,
+    output: u.outputTokens ?? 0,
+    cacheRead: u.cacheReadInputTokens ?? 0,
+    cacheWrite: u.cacheCreationInputTokens ?? 0,
+    costUsd: u.costUSD ?? 0,
+  }));
+  const per = models.map((m) => `${m.model} in=${m.input} out=${m.output} cr=${m.cacheRead} cw=${m.cacheWrite}`).join('; ');
+  const costUsd = typeof r.total_cost_usd === 'number' ? r.total_cost_usd : undefined;
+  return { costUsd, models, line: `session~$${(costUsd ?? 0).toFixed(4)} ${per}` };
+}
+
+/** Cost and scope limits applied to every Rift session (and to dev/usage-compare.mts). */
+export function sessionGuardrails(cfg: RiftConfig): Pick<Options, 'model' | 'effort' | 'maxTurns' | 'tools' | 'strictMcpConfig' | 'maxBudgetUsd'> {
+  return {
+    model: pinModel(cfg.model),
+    effort: cfg.effort,
+    maxTurns: cfg.maxTurns,
+    tools: cfg.tools,
+    strictMcpConfig: !cfg.extraMcp,
+    maxBudgetUsd: cfg.maxBudgetUsd,
+  };
 }
 
 const ALLOWED_KEY_SOURCES = new Set(['none', 'oauth', '/login managed key', undefined]);
@@ -153,8 +196,7 @@ export class Session {
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         includePartialMessages: true,
         permissionMode: cfg.permissionMode,
-        model: cfg.model,
-        effort: cfg.effort,
+        ...sessionGuardrails(cfg),
         resume: this.sdkSessionId,
         canUseTool: this.canUseTool,
         mcpServers: this.mgr.mcpServer ? { rift: this.mgr.mcpServer(this) } : undefined,
@@ -220,8 +262,8 @@ export class Session {
       this.permissionMode = p.permissionMode;
     }
     if (p.model !== undefined) {
-      const model = p.model && p.model !== 'default' ? String(p.model) : undefined;
-      if (model && !/^[\w.\-\[\]:]{1,100}$/.test(model)) throw new RpcError('BAD_MODEL', 'Bad model name');
+      const model = pinModel(p.model ? String(p.model) : undefined);
+      if (!/^[\w.\-\[\]:]{1,100}$/.test(model)) throw new RpcError('BAD_MODEL', 'Bad model name');
       await this.q.setModel(model);
       this.model = model;
       cfg.model = model;
@@ -423,13 +465,20 @@ export class Session {
         const r: any = msg;
         const errText = r.is_error ? [r.result, ...(r.errors ?? [])].filter(Boolean).join('\n') : '';
         if (errText) this.mgr.quota.onLimitText(errText);
+        const guard = r.subtype === 'error_max_turns'
+          ? `Stopped after ${r.num_turns} turns (limit ${this.mgr.cfg.maxTurns}). Send a message to continue.`
+          : r.subtype === 'error_max_budget_usd' ? 'Stopped: this session reached its cost limit.' : '';
+        const cost = costSummary(r);
+        this.mgr.log(`[claude ${this.id.slice(0, 6)}] ${r.subtype} turns=${r.num_turns} ${cost.line}`);
         this.publish('turn.result', {
           subtype: r.subtype,
           isError: !!r.is_error,
-          error: errText || undefined,
+          error: guard || errText || undefined,
           durationMs: r.duration_ms,
           turns: r.num_turns,
           usage: r.usage ? { input: r.usage.input_tokens, output: r.usage.output_tokens } : undefined,
+          costUsd: cost.costUsd,
+          models: cost.models,
         });
         void this.finishTurn();
         return;

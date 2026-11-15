@@ -21,16 +21,53 @@ export interface RiftConfig {
   ntfyServer: string;
   notifications: boolean;
   permissionMode: PermissionModeSetting;
-  /** Model for new sessions (last one picked in the app or VS Code). Unset = Claude Code's default. */
+  /** Model for new sessions (last one picked in the app or VS Code). Aliases are pinned via PINNED_MODELS. */
   model?: string;
   /** Effort level for new sessions. Unset = the model's default. */
   effort?: EffortSetting;
+  /** Max agentic turns (model round-trips) per prompt before Claude stops. */
+  maxTurns: number;
+  /** Built-in tools Claude may use; anything else is removed from its context. */
+  tools: string[];
+  /** Load MCP servers from user/project settings and plugins too. Off = only Rift's own server. */
+  extraMcp: boolean;
+  /** Optional estimated-USD ceiling per session (cumulative); Claude stops when it is reached. */
+  maxBudgetUsd?: number;
   autoHotReload: boolean;
   /** Optional: require the Tailscale-User-Login header from `tailscale serve` to match. */
   tailscaleLogin?: string;
   /** Hostname printed in the pairing QR (MagicDNS name). Filled by setup.sh. */
   publicHost?: string;
 }
+
+/**
+ * Version-less aliases resolve to whatever Claude Code currently ships, so Rift pins them to exact
+ * IDs. Update this table deliberately when moving to a new model generation.
+ */
+export const PINNED_MODELS: Readonly<Record<string, string>> = {
+  default: 'claude-opus-5-5',
+  opus: 'claude-opus-5-5',
+  sonnet: 'claude-sonnet-5-5',
+  haiku: 'claude-haiku-5-5',
+};
+export const DEFAULT_MODEL = PINNED_MODELS.default;
+
+/** Maps an alias (optionally with a suffix such as `[1m]`) to its pinned ID; exact IDs pass through. */
+export function pinModel(model: string | undefined): string {
+  if (!model) return DEFAULT_MODEL;
+  const m = /^([a-z]+)(\[[^\]]+\])?$/.exec(model);
+  const pinned = m && PINNED_MODELS[m[1]];
+  return pinned ? pinned + (m[2] ?? '') : model;
+}
+
+/**
+ * Built-ins only: no subagents (Agent), cron or worktrees. No Skill tool either: listing ~80 plugin
+ * skills adds ~11k tokens to every request. Skills you pick from the / menu still load without it.
+ */
+export const DEFAULT_TOOLS = [
+  'Read', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'Grep', 'Glob',
+  'TodoWrite', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'ExitPlanMode',
+];
 
 export function expandHome(p: string): string {
   return p.startsWith('~') ? join(homedir(), p.slice(1)) : p;
@@ -44,6 +81,10 @@ function defaults(): RiftConfig {
     ntfyServer: 'https://ntfy.sh',
     notifications: true,
     permissionMode: 'default',
+    model: DEFAULT_MODEL,
+    maxTurns: 40,
+    tools: DEFAULT_TOOLS,
+    extraMcp: false,
     autoHotReload: true,
   };
 }
@@ -56,6 +97,8 @@ export function loadConfig(): RiftConfig {
   if (existsSync(CONFIG_PATH)) {
     cfg = { ...cfg, ...JSON.parse(readFileSync(CONFIG_PATH, 'utf8')) };
   }
+  cfg.model = pinModel(cfg.model);
+  if (!Number.isInteger(cfg.maxTurns) || cfg.maxTurns < 1) cfg.maxTurns = 40;
   // Refuse $HOME (or above) as an allowed root: it holds keys and other sensitive folders.
   const home = resolve(homedir());
   cfg.allowedRoots = cfg.allowedRoots.filter((r) => {

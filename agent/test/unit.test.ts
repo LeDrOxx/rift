@@ -10,11 +10,11 @@ import { Projects } from '../src/projects.js';
 import * as git from '../src/git.js';
 import { QuotaGuard, parseResetFromText, looksLikeLimit } from '../src/quota.js';
 import { NullNotifier } from '../src/notify.js';
-import { subscriptionEnv, transcriptItems } from '../src/sessions.js';
+import { costSummary, sessionGuardrails, subscriptionEnv, transcriptItems } from '../src/sessions.js';
 import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
 import { isKeyframeRequest } from '../src/stream/webrtc.js';
-import type { RiftConfig } from '../src/config.js';
+import { DEFAULT_MODEL, DEFAULT_TOOLS, pinModel, type RiftConfig } from '../src/config.js';
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'rift-test-')));
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
@@ -213,6 +213,39 @@ describe('subscription env', () => {
     expect(env.HOME).toBe('/h');
   });
 
+  it('strips model overrides that would bypass pinning', () => {
+    const env = subscriptionEnv({ ANTHROPIC_MODEL: 'x', ANTHROPIC_DEFAULT_OPUS_MODEL: 'y', CLAUDE_CODE_SUBAGENT_MODEL: 'z', PATH: '/bin' });
+    expect(env).toEqual({ PATH: '/bin' });
+  });
+});
+
+describe('session guardrails', () => {
+  it('pins aliases to exact model IDs and keeps suffixes', () => {
+    expect(pinModel(undefined)).toBe(DEFAULT_MODEL);
+    expect(pinModel('opus')).toBe('claude-opus-5-5');
+    expect(pinModel('default')).toBe(DEFAULT_MODEL);
+    expect(pinModel('sonnet[1m]')).toBe('claude-sonnet-5-5[1m]');
+    expect(pinModel('claude-haiku-5-5')).toBe('claude-haiku-5-5');
+  });
+
+  it('limits turns, tools and MCP by default', () => {
+    const g = sessionGuardrails({ model: 'opus', maxTurns: 40, tools: DEFAULT_TOOLS, extraMcp: false } as RiftConfig);
+    expect(g.model).toBe('claude-opus-5-5');
+    expect(g.maxTurns).toBe(40);
+    expect(g.strictMcpConfig).toBe(true);
+    expect(g.tools).not.toContain('Agent');
+    expect(g.tools).not.toContain('Skill');
+    expect(g.tools).toContain('ExitPlanMode');
+  });
+
+  it('summarises cumulative cost per model from a result message', () => {
+    const s = costSummary({
+      total_cost_usd: 0.25,
+      modelUsage: { 'claude-opus-5-5': { inputTokens: 4, outputTokens: 500, cacheReadInputTokens: 1000, cacheCreationInputTokens: 200, costUSD: 0.2499 } },
+    });
+    expect(s.costUsd).toBe(0.25);
+    expect(s.models).toEqual([{ model: 'claude-opus-5-5', input: 4, output: 500, cacheRead: 1000, cacheWrite: 200, costUsd: 0.2499 }]);
+  });
 });
 
 describe('h264', () => {
