@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +12,7 @@ import '../../core/providers.dart';
 import '../../core/storage.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../chat/usage_gauge.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -17,15 +22,50 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _faceId = true;
+  Timer? _tick;
+  bool _testingNotif = false;
 
   void _err(Object e) {
     if (mounted) showError(context, e);
+  }
+
+  Future<void> _sendTestNotification(String server, String topic) async {
+    setState(() => _testingNotif = true);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final uri = Uri.parse('${server.replaceAll(RegExp(r'/+$'), '')}/$topic');
+      final req = await client.postUrl(uri);
+      req.headers.set('Title', 'Rift Test');
+      req.headers.set('Priority', '4');
+      req.headers.set('Tags', 'bell');
+      req.add(utf8.encode('Test notification from Rift! Push notifications are working.'));
+      final res = await req.close().timeout(const Duration(seconds: 15));
+      if (!mounted) return;
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Test notification sent! Check your notifications.')));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('ntfy returned HTTP ${res.statusCode}')));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to send: $e')));
+    } finally {
+      client.close(force: true);
+      if (mounted) setState(() => _testingNotif = false);
+    }
   }
 
   @override
   void initState() {
     super.initState();
     Prefs.faceIdLock().then((v) => setState(() => _faceId = v));
+    Future.microtask(() => ref.read(usageProvider.notifier).refresh());
+    _tick = Timer.periodic(const Duration(seconds: 30), (_) => mounted ? setState(() {}) : null);
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
   }
 
   Future<void> _set(Map<String, dynamic> patch) => ref.read(settingsProvider.notifier).set(patch).catchError(_err);
@@ -36,6 +76,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final client = ref.watch(clientProvider);
     final account = (client?.hello['account'] as Map?) ?? const {};
     final quota = ref.watch(quotaProvider);
+    final u = ref.watch(usageProvider);
+    final w = u?.tightest;
     final topic = s['ntfyTopic'] as String?;
     final server = (s['ntfyServer'] as String?) ?? 'https://ntfy.sh';
     return Scaffold(
@@ -48,9 +90,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           subtitle: Text(account['ok'] == true ? '${account['email'] ?? ''} · subscription login, no API key' : '${account['error'] ?? 'Checking…'}', style: const TextStyle(fontSize: 12)),
         ),
         ListTile(
-          leading: const Icon(Icons.speed),
-          title: Text(switch (quota.status) { 'exhausted' => 'Quota reached', 'warning' => 'Quota running low', _ => 'Quota OK' }),
-          subtitle: Text(resetText(quota).replaceFirst(' · ', ''), style: const TextStyle(fontSize: 12)),
+          leading: Icon(
+            Icons.speed,
+            color: w != null ? usageColor(quota.exhausted ? 100 : w.usedPercent) : null,
+          ),
+          title: Text(switch (quota.status) {
+            'exhausted' => 'Quota reached',
+            'warning' => 'Quota running low${w != null ? ' (${w.leftPercent}% left)' : ''}',
+            _ => w != null ? 'Quota: ${w.leftPercent}% left' : 'Quota OK',
+          }),
+          subtitle: Text(
+            w != null
+                ? '${w.label} · ${w.usedPercent}% used${w.resetsAt != null ? ' · ${resetIn(w.resetsAt)}' : ''}'
+                : resetText(quota).replaceFirst(' · ', ''),
+            style: const TextStyle(fontSize: 12),
+          ),
+          trailing: const Icon(Icons.chevron_right, size: 20, color: RiftColors.textDim),
+          onTap: () => showModalBottomSheet(
+            context: context,
+            backgroundColor: RiftColors.sidebar,
+            isScrollControlled: true,
+            builder: (_) => const UsageSheet(),
+          ),
         ),
         const ListTile(
           dense: true,
@@ -86,6 +147,57 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           onChanged: (v) => _set({'notifications': v}),
         ),
         if (topic != null) ...[
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: RiftColors.sidebar,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: RiftColors.border),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.info_outline, size: 20, color: RiftColors.accent),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Subscribe in ntfy to receive pushes',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 3),
+                      const Text(
+                        'Free Apple signing cannot receive APNs pushes directly. Install the free ntfy app and subscribe to your private topic.',
+                        style: TextStyle(fontSize: 12, color: RiftColors.textDim),
+                      ),
+                      const SizedBox(height: 8),
+                      InkWell(
+                        onTap: () => launchUrl(
+                          Uri.parse('ntfy://${Uri.parse(server).host}/$topic'),
+                          mode: LaunchMode.externalApplication,
+                        ).catchError((_) => launchUrl(Uri.parse('https://apps.apple.com/app/ntfy/id1625396347'))),
+                        borderRadius: BorderRadius.circular(4),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text('Subscribe in ntfy app', style: TextStyle(fontSize: 12, color: RiftColors.accent, fontWeight: FontWeight.w600)),
+                              SizedBox(width: 4),
+                              Icon(Icons.open_in_new, size: 14, color: RiftColors.accent),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
           ListTile(
             title: const Text('ntfy topic'),
             subtitle: Text(topic, style: const TextStyle(fontFamily: monoFont, fontSize: 12)),
@@ -99,9 +211,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           ListTile(
             leading: const Icon(Icons.notifications_active_outlined),
-            title: const Text('Subscribe in the ntfy app'),
-            subtitle: const Text('Install ntfy from the App Store, then tap here', style: TextStyle(fontSize: 12)),
-            onTap: () => launchUrl(Uri.parse('ntfy://${Uri.parse(server).host}/$topic'), mode: LaunchMode.externalApplication).catchError((_) => launchUrl(Uri.parse('https://apps.apple.com/app/ntfy/id1625396347'))),
+            title: const Text('Test notifications'),
+            subtitle: const Text('Send a test push to your phone via ntfy', style: TextStyle(fontSize: 12)),
+            trailing: _testingNotif
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.send_outlined, size: 20, color: RiftColors.textDim),
+            onTap: _testingNotif ? null : () => _sendTestNotification(server, topic),
           ),
         ],
         const SectionHeader('Security'),
