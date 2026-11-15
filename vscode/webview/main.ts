@@ -874,7 +874,51 @@ function toolSummary(name: string, input: any): string {
   }
 }
 
+/** Bash cards remember whether the user opened/closed them across re-renders. */
+const bashOpen = new WeakMap<Item, boolean>();
+const stripAnsi = (t: string) => t.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '');
+
+/** Terminal-style card: IN (the command) and OUT (its output), open while it runs. */
+function bashCard(it: Item): HTMLElement {
+  const d = el('details', `tool bash${it.isError ? ' error' : ''}${it.done ? '' : ' running'}`);
+  d.open = bashOpen.get(it) ?? !it.done;
+  d.addEventListener('toggle', () => bashOpen.set(it, d.open));
+  const cmd = String(it.data?.command ?? '');
+  const desc = String(it.data?.description ?? '');
+  const sum = el('summary');
+  sum.append(el('span', `dot ${!it.done ? 'run' : it.isError ? 'err' : 'ok'}`), el('span', 'tool-name', 'Bash'), el('span', 'tool-sum', desc || cmd));
+  if (it.data?.run_in_background) sum.append(el('span', 'bash-tag', 'background'));
+  sum.append(el('span', 'chev'));
+  d.append(sum);
+
+  const term = el('div', 'tool-body term');
+  const inRow = el('div', 'term-row');
+  const inCode = el('pre', 'term-code cmd');
+  inCode.append(el('span', 'prompt', '$ '), document.createTextNode(cmd));
+  const copy = el('button', 'term-copy', 'Copy');
+  copy.title = 'Copy command';
+  copy.onclick = (e) => {
+    e.preventDefault();
+    void navigator.clipboard.writeText(cmd).then(() => { copy.textContent = 'Copied'; setTimeout(() => (copy.textContent = 'Copy'), 1200); });
+  };
+  inRow.append(el('span', 'term-label', 'IN'), inCode, copy);
+  term.append(inRow);
+
+  const outRow = el('div', 'term-row out');
+  outRow.append(el('span', 'term-label', 'OUT'));
+  if (!it.done) {
+    outRow.append(el('pre', 'term-code dim running-text', 'Running…'));
+  } else {
+    const text = stripAnsi(it.output ?? '').replace(/\s+$/, '');
+    outRow.append(el('pre', `term-code${it.isError ? ' error' : ''}${text ? '' : ' dim'}`, text || '(no output)'));
+  }
+  term.append(outRow);
+  d.append(term);
+  return d;
+}
+
 function toolCard(it: Item): HTMLElement {
+  if (it.text === 'Bash') return bashCard(it);
   const d = el('details', `tool${it.isError ? ' error' : ''}`);
   const sum = el('summary');
   const name = it.text.startsWith('mcp__') ? 'Rift' : it.text;

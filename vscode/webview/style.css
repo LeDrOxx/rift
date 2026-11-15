@@ -337,3 +337,19 @@ button.q-done.missing .answer { color: var(--rift-warn); }
 .q-done .q-header { margin: 0; }
 .q-done .q-text { font-weight: 500; }
 .q-done .answer { margin: 0; }
+
+/* Bash: terminal-style IN / OUT */
+.bash-tag { font-size: 10.5px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--rift-border); color: var(--vscode-descriptionForeground); }
+.term { background: var(--vscode-terminal-background, var(--vscode-editor-background)); }
+.term-row { display: grid; grid-template-columns: 34px 1fr auto; align-items: start; }
+.term-row.out { border-top: 1px solid var(--rift-border); }
+.term-label { padding: 8px 0 0 10px; font-size: 10px; font-weight: 600; letter-spacing: .05em; color: var(--vscode-descriptionForeground); font-family: var(--vscode-editor-font-family); }
+.term-code { grid-column: 2 / 4; margin: 0; padding: 7px 10px 7px 0; font-family: var(--vscode-editor-font-family); font-size: 11.5px; line-height: 1.5; color: var(--vscode-terminal-foreground, inherit); white-space: pre-wrap; word-break: break-word; max-height: calc(8 * 1.5em + 14px); overflow: auto; }
+.term-code.cmd { grid-column: 2; max-height: calc(4 * 1.5em + 14px); }
+.term-code .prompt { color: var(--rift-accent-fg); user-select: none; }
+.term-code.error { color: var(--rift-err); }
+.term-code.dim { color: var(--vscode-descriptionForeground); font-style: italic; }
+.term-copy { grid-column: 3; margin: 5px 6px 0 0; padding: 1px 7px; font-size: 10.5px; border: 1px solid var(--rift-border); border-radius: 5px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; opacity: 0; transition: opacity .12s; }
+.term-row:hover .term-copy { opacity: 1; }
+.term-copy:hover { color: var(--vscode-foreground); }
+.bash.running .running-text { animation: pulse 1.1s ease-in-out infinite; }

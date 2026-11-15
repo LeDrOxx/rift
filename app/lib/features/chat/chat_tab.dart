@@ -317,11 +317,15 @@ class _ToolRow extends StatefulWidget {
 }
 
 class _ToolRowState extends State<_ToolRow> {
-  bool _open = false;
+  bool? _userOpen;
+  // Bash cards open by themselves while the command runs; the user's own toggle wins.
+  bool get _open => _userOpen ?? (widget.item.text == 'Bash' && !widget.item.done);
   @override
   Widget build(BuildContext context) {
     final it = widget.item;
-    final summary = toolSummary(it.text, it.data);
+    final isBash = it.text == 'Bash';
+    final desc = isBash ? (it.data['description'] ?? '').toString() : '';
+    final summary = desc.isNotEmpty ? desc : toolSummary(it.text, it.data);
     final todos = it.text == 'TodoWrite' ? (it.data['todos'] as List?) ?? [] : const [];
     final dot = !it.done ? RiftColors.accentText : it.isError ? RiftColors.error : RiftColors.added;
     return _Bulleted(
@@ -330,7 +334,7 @@ class _ToolRowState extends State<_ToolRow> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         InkWell(
           borderRadius: BorderRadius.circular(6),
-          onTap: () => setState(() => _open = !_open),
+          onTap: () => setState(() => _userOpen = !_open),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(children: [
@@ -368,7 +372,9 @@ class _ToolRowState extends State<_ToolRow> {
                 ),
             ]),
           ),
-        if (_open)
+        if (_open && isBash)
+          _BashBody(item: it)
+        else if (_open)
           Container(
             margin: const EdgeInsets.only(top: 6),
             clipBehavior: Clip.antiAlias,
@@ -381,6 +387,70 @@ class _ToolRowState extends State<_ToolRow> {
               if (it.output != null && it.output!.isNotEmpty) ...[const Divider(), _Mono(it.output!, color: it.isError ? RiftColors.error : null)],
             ]),
           ),
+      ]),
+    );
+  }
+}
+
+/// Terminal-style Bash body: IN (the command) and OUT (its output), each capped to a few lines
+/// and scrollable.
+class _BashBody extends StatelessWidget {
+  const _BashBody({required this.item});
+  final ChatItem item;
+  static const _lineH = 12.0 * 1.45;
+  static final _ansi = RegExp(r'\x1b\[[0-9;?]*[ -/]*[@-~]');
+
+  Widget _row(String label, Widget body, {Widget? trailing, bool top = false}) => Container(
+        decoration: top ? const BoxDecoration(border: Border(top: BorderSide(color: RiftColors.border))) : null,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+            width: 38,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 10, top: 9),
+              child: Text(label, style: const TextStyle(fontFamily: monoFont, fontSize: 9.5, fontWeight: FontWeight.w600, letterSpacing: .5, color: RiftColors.textDim)),
+            ),
+          ),
+          Expanded(child: body),
+          ?trailing,
+        ]),
+      );
+
+  Widget _capped(int lines, Widget child) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: lines * _lineH + 14),
+        child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(0, 7, 10, 7), child: child),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final cmd = (item.data['command'] ?? '').toString();
+    final out = (item.output ?? '').replaceAll(_ansi, '').trimRight();
+    const mono = TextStyle(fontFamily: monoFont, fontSize: 12, height: 1.45, color: RiftColors.text);
+    final Widget outText = !item.done
+        ? const Text('Running…', style: TextStyle(fontFamily: monoFont, fontSize: 12, height: 1.45, color: RiftColors.textDim, fontStyle: FontStyle.italic))
+        : out.isEmpty
+            ? const Text('(no output)', style: TextStyle(fontFamily: monoFont, fontSize: 12, height: 1.45, color: RiftColors.textDim, fontStyle: FontStyle.italic))
+            : SelectableText(out, style: mono.copyWith(color: item.isError ? RiftColors.error : null));
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: RiftColors.sidebar, borderRadius: BorderRadius.circular(8), border: Border.all(color: RiftColors.border)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _row(
+          'IN',
+          _capped(4, SelectableText.rich(TextSpan(style: mono, children: [const TextSpan(text: '\$ ', style: TextStyle(color: RiftColors.accentText)), TextSpan(text: cmd)]))),
+          trailing: IconButton(
+            tooltip: 'Copy command',
+            visualDensity: VisualDensity.compact,
+            iconSize: 15,
+            color: RiftColors.textDim,
+            icon: const Icon(Icons.copy_rounded),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: cmd));
+              ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Command copied'), duration: Duration(seconds: 1)));
+            },
+          ),
+        ),
+        _row('OUT', _capped(8, outText), top: true),
       ]),
     );
   }
