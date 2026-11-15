@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { DatabaseSync } from 'node:sqlite';
 import { Auth } from './auth.js';
-import { PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
+import { PERMISSION_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
 import { Devices } from './devices.js';
 import { EventBus, type RiftEvent } from './events.js';
 import { FlutterRunner } from './flutterRun.js';
@@ -324,6 +324,8 @@ export class RiftServer {
       // files
       'fs.list': (p) => git.listDir(this.project(p), p.path ? String(p.path) : ''),
       'fs.read': (p) => git.readText(this.project(p), String(p.path)),
+      /** @-mention search: files and folders ranked by name match. */
+      'fs.search': async (p) => git.searchFiles(this.project(p), String(p.query ?? ''), Math.min(Number(p.limit ?? 30), 100)),
 
       // sessions
       'session.list': (p) => this.sessions.list(this.project(p)),
@@ -355,13 +357,25 @@ export class RiftServer {
       'session.send': async (p) => {
         const s = this.sessions.ensure(String(p.id));
         const images = Array.isArray(p.images) ? p.images.slice(0, 4).map((i: any) => ({ mediaType: String(i.mediaType), data: String(i.data) })) : [];
-        await s.send(String(p.text ?? ''), images);
+        const files = Array.isArray(p.files)
+          ? p.files.map((f: any) => ({
+              path: String(f?.path ?? f),
+              startLine: Number.isInteger(f?.startLine) ? f.startLine : undefined,
+              endLine: Number.isInteger(f?.endLine) ? f.endLine : undefined,
+            }))
+          : [];
+        await s.send(String(p.text ?? ''), images, files);
         return { ok: true };
       },
       'session.interrupt': async (p) => {
         await this.sessions.get(String(p.id)).interrupt();
         return { ok: true };
       },
+      /** Composer pickers: change model / effort / permission mode of a running session. */
+      'session.configure': (p) =>
+        this.sessions.ensure(String(p.id)).configure({ model: p.model, effort: p.effort, permissionMode: p.permissionMode }),
+      'session.models': (p) => this.sessions.ensure(String(p.id)).models(),
+      'session.commands': (p) => this.sessions.ensure(String(p.id)).commands(),
       'session.transcript': (p) => this.sessions.transcript(String(p.id)),
       'session.history': (p) => this.bus.history(String(p.id), p.beforeSeq ?? undefined, Math.min(Number(p.limit ?? 200), 500)),
       'session.close': (p) => {
@@ -464,7 +478,7 @@ export class RiftServer {
       'usage.get': (p) => this.usage.get(!!p.force),
       'settings.get': () => this.publicSettings(),
       'settings.set': (p) => {
-        if (['default', 'acceptEdits', 'plan'].includes(p.permissionMode)) this.cfg.permissionMode = p.permissionMode;
+        if (PERMISSION_MODES.includes(p.permissionMode)) this.cfg.permissionMode = p.permissionMode;
         if (typeof p.autoHotReload === 'boolean') this.cfg.autoHotReload = p.autoHotReload;
         if (typeof p.notifications === 'boolean') this.cfg.notifications = p.notifications;
         saveConfig(this.cfg);

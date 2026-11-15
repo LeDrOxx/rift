@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { RiftClient, RpcError } from './client';
 
@@ -11,7 +11,9 @@ type FromView =
   | { t: 'rpc'; id: number; method: string; params?: Record<string, unknown> }
   | { t: 'openFile'; path: string }
   | { t: 'openChange'; path: string }
-  | { t: 'notify'; level: 'info' | 'error'; text: string };
+  | { t: 'notify'; level: 'info' | 'error'; text: string }
+  | { t: 'pickFiles' }
+  | { t: 'copy'; text: string };
 
 export function activate(ctx: vscode.ExtensionContext): void {
   const client = new RiftClient({
@@ -25,6 +27,12 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('rift.newSession', () => chat.open().then(() => chat.post({ t: 'action', name: 'newSession' }))),
     vscode.commands.registerCommand('rift.pickSession', () => chat.pickSession()),
     vscode.commands.registerCommand('rift.reconnect', () => client.reconnectNow()),
+    // Like Claude Code's "Insert @-mention" (Alt+K): attach the current file or selection.
+    vscode.commands.registerCommand('rift.mention', () => chat.mentionActive()),
+    // Explorer context menu: attach files/folders.
+    vscode.commands.registerCommand('rift.attach', (uri?: vscode.Uri, all?: vscode.Uri[]) => chat.attachUris(all?.length ? all : uri ? [uri] : [])),
+    vscode.window.onDidChangeActiveTextEditor(() => chat.sendEditor()),
+    vscode.window.onDidChangeTextEditorSelection(() => chat.sendEditorSoon()),
     vscode.commands.registerCommand('rift.repair', async () => {
       await ctx.secrets.delete(TOKEN_KEY);
       client.reconnectNow();
@@ -49,6 +57,7 @@ class ChatPanel {
   private panel?: vscode.WebviewPanel;
   private status: vscode.StatusBarItem;
   private sessionState = 'idle';
+  private editorTimer?: NodeJS.Timeout;
 
   constructor(private ctx: vscode.ExtensionContext, private client: RiftClient) {
     this.status = vscode.window.createStatusBarItem('rift.status', vscode.StatusBarAlignment.Right, 1000);
@@ -104,6 +113,57 @@ class ChatPanel {
     });
   }
 
+  /** Project-relative path for a file:// uri inside the project, else undefined. */
+  private rel(uri: vscode.Uri): string | undefined {
+    const project = this.project();
+    if (!project || uri.scheme !== 'file') return undefined;
+    const r = relative(project, uri.fsPath);
+    return r && !r.startsWith('..') && !r.startsWith(sep) ? r.split(sep).join('/') : undefined;
+  }
+
+  /** What the editor is showing: offered as an optional "current file" attachment, like Claude Code. */
+  private editorContext(): { path: string; startLine?: number; endLine?: number } | undefined {
+    const ed = vscode.window.activeTextEditor;
+    if (!ed) return undefined;
+    const path = this.rel(ed.document.uri);
+    if (!path) return undefined;
+    const sel = ed.selection;
+    if (sel.isEmpty) return { path };
+    // A selection ending at column 0 of the next line doesn't include that line.
+    const end = sel.end.character === 0 && sel.end.line > sel.start.line ? sel.end.line : sel.end.line + 1;
+    return { path, startLine: sel.start.line + 1, endLine: end };
+  }
+
+  sendEditor(): void {
+    // Focusing the chat panel clears activeTextEditor: keep the last file in that case.
+    if (!vscode.window.activeTextEditor && this.panel?.active) return;
+    this.post({ t: 'editor', file: this.editorContext() ?? null });
+  }
+
+  sendEditorSoon(): void {
+    clearTimeout(this.editorTimer);
+    this.editorTimer = setTimeout(() => this.sendEditor(), 150);
+  }
+
+  async mentionActive(): Promise<void> {
+    const file = this.editorContext();
+    await this.open();
+    if (file) this.post({ t: 'attach', files: [file] });
+  }
+
+  async attachUris(uris: vscode.Uri[]): Promise<void> {
+    const files = [];
+    for (const u of uris) {
+      const path = this.rel(u);
+      if (!path) continue;
+      const stat = await vscode.workspace.fs.stat(u).then((s) => s, () => undefined);
+      files.push({ path, dir: stat?.type === vscode.FileType.Directory });
+    }
+    if (!files.length) return void vscode.window.showWarningMessage('Rift can only attach files inside the open folder.');
+    await this.open();
+    this.post({ t: 'attach', files });
+  }
+
   /** Opens (or reveals) the chat to the right of the active editor. */
   async open(): Promise<void> {
     if (this.panel) {
@@ -143,6 +203,7 @@ class ChatPanel {
     switch (m.t) {
       case 'ready':
         this.sendInit();
+        this.sendEditor();
         return;
       case 'rpc':
         try {
@@ -152,6 +213,9 @@ class ChatPanel {
           const err = e instanceof RpcError ? { code: e.code, message: e.message, data: e.data } : { code: 'ERROR', message: (e as Error).message };
           this.post({ t: 'rpcResult', id: m.id, error: err });
         }
+        return;
+      case 'copy':
+        await vscode.env.clipboard.writeText(m.text);
         return;
       case 'openFile': {
         const uri = this.resolve(m.path);
@@ -163,6 +227,18 @@ class ChatPanel {
         if (!uri) return;
         // Built-in git diff against HEAD; falls back to opening the file.
         await vscode.commands.executeCommand('git.openChange', uri).then(undefined, () => vscode.window.showTextDocument(uri));
+        return;
+      }
+      case 'pickFiles': {
+        const project = this.project();
+        const uris = await vscode.window.showOpenDialog({
+          canSelectMany: true,
+          canSelectFiles: true,
+          canSelectFolders: true,
+          defaultUri: project ? vscode.Uri.file(project) : undefined,
+          openLabel: 'Attach',
+        });
+        if (uris?.length) await this.attachUris(uris);
         return;
       }
       case 'notify':

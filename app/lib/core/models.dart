@@ -160,13 +160,16 @@ class UsageWindow {
 }
 
 class UsageSnapshot {
-  UsageSnapshot({required this.available, required this.windows, this.subscription, this.extraUsageEnabled, required this.fetchedAt, this.error});
+  UsageSnapshot({required this.available, required this.windows, this.subscription, this.extraUsageEnabled, required this.fetchedAt, this.error, this.stale = false});
   final bool available;
   final List<UsageWindow> windows;
   final String? subscription;
   final bool? extraUsageEnabled;
   final int fetchedAt;
   final String? error;
+
+  /// Some numbers were carried over because the latest read looked degraded (e.g. network change).
+  final bool stale;
 
   /// The window closest to its limit — the one that will stop you first.
   UsageWindow? get tightest => windows.isEmpty ? null : (List.of(windows)..sort((a, b) => b.usedPercent.compareTo(a.usedPercent))).first;
@@ -178,5 +181,6 @@ class UsageSnapshot {
         extraUsageEnabled: j['extraUsageEnabled'] as bool?,
         fetchedAt: (j['fetchedAt'] as num?)?.toInt() ?? 0,
         error: j['error'] as String?,
+        stale: j['stale'] == true,
       );
 }

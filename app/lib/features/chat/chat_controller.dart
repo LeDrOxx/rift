@@ -22,12 +22,66 @@ class ChatItem {
   bool streaming = false;
 }
 
+/// A model Claude Code offers (from `session.models`).
+class ModelOption {
+  ModelOption.fromJson(Map<String, dynamic> j)
+      : value = j['value'] as String,
+        resolved = j['resolvedModel'] as String?,
+        name = j['displayName'] as String? ?? j['value'] as String,
+        description = j['description'] as String? ?? '',
+        efforts = ((j['supportedEffortLevels'] as List?) ?? const []).cast<String>();
+  final String value;
+  final String? resolved;
+  final String name;
+  final String description;
+  final List<String> efforts;
+}
+
+/// A file or folder attached to the next prompt (`@path`, optionally a line range).
+class Attachment {
+  const Attachment(this.path, {this.dir = false, this.startLine, this.endLine});
+  final String path;
+  final bool dir;
+  final int? startLine;
+  final int? endLine;
+  String get name => path.split('/').last;
+  String get label => startLine == null ? name : '$name:$startLine${endLine != null && endLine != startLine ? '-$endLine' : ''}';
+  Map<String, dynamic> toJson() => {'path': path, 'startLine': ?startLine, 'endLine': ?endLine};
+  @override
+  bool operator ==(Object other) => other is Attachment && other.path == path && other.startLine == startLine && other.endLine == endLine;
+  @override
+  int get hashCode => Object.hash(path, startLine, endLine);
+}
+
+class SlashCommand {
+  const SlashCommand(this.name, {this.description = '', this.argumentHint = ''});
+  SlashCommand.fromJson(Map<String, dynamic> j)
+    : name = j['name'] as String,
+      description = j['description'] as String? ?? '',
+      argumentHint = j['argumentHint'] as String? ?? '';
+  final String name;
+  final String description;
+  final String argumentHint;
+}
+
+const permissionModes = ['default', 'acceptEdits', 'auto', 'plan'];
+String modeLabel(String m) => switch (m) { 'acceptEdits' => 'Edit automatically', 'auto' => 'Auto mode', 'plan' => 'Plan mode', _ => 'Ask before edits' };
+String effortLabel(String? e) => switch (e) { null => 'Auto', 'xhigh' => 'Extra high', 'max' => 'Max', _ => '${e[0].toUpperCase()}${e.substring(1)}' };
+
 /// Turns the session's event stream (history + live) into chat items.
 class ChatController extends ChangeNotifier {
-  ChatController(this.client, this.sessionId);
+  ChatController(this.client, this.sessionId, {required this.project});
 
   final RiftClient client;
   final String sessionId;
+  final String project;
+
+  // composer settings (model / effort / mode pickers)
+  String? pickedModel;
+  String? activeModel;
+  String? effort;
+  String permissionMode = 'default';
+  List<ModelOption> models = const [];
   final items = <ChatItem>[];
   final _byId = <String, ChatItem>{};
   ChatItem? _streaming;
@@ -49,6 +103,7 @@ class ChatController extends ChangeNotifier {
     try {
       final s = await client.call('session.open', {'id': sessionId}) as Map;
       state = s['state'] as String? ?? state;
+      if (s['settings'] is Map) _applySettings(Map<String, dynamic>.from(s['settings'] as Map));
       for (final p in (s['pending'] as List? ?? [])) {
         final m = Map<String, dynamic>.from(p as Map);
         _apply(RiftEvent(seq: 0, ts: 0, type: m['type'] as String, sessionId: sessionId, data: m));
@@ -73,7 +128,7 @@ class ChatController extends ChangeNotifier {
         final m = Map<String, dynamic>.from(raw as Map);
         switch (m['kind']) {
           case 'user':
-            items.add(ChatItem(ItemKind.user, text: m['text'] as String? ?? ''));
+            items.add(ChatItem(ItemKind.user, text: m['text'] as String? ?? '', data: {'files': ?m['files']}));
           case 'assistant':
             items.add(ChatItem(ItemKind.assistant, text: m['text'] as String? ?? ''));
           case 'tool':
@@ -132,7 +187,9 @@ class ChatController extends ChangeNotifier {
         model = d['model'] as String?;
         slashCommands = ((d['slashCommands'] as List?) ?? []).cast<String>();
       case 'user.message':
-        items.add(ChatItem(ItemKind.user, text: d['text'] as String? ?? ''));
+        items.add(ChatItem(ItemKind.user, text: d['text'] as String? ?? '', data: {'files': ?d['files']}));
+      case 'session.settings':
+        _applySettings(d);
       case 'assistant.delta':
         if (_streaming == null) {
           _streaming = ChatItem(ItemKind.assistant)..streaming = true;
@@ -191,7 +248,79 @@ class ChatController extends ChangeNotifier {
 
   bool get busy => state == 'running' || state == 'waiting' || state == 'starting';
 
-  Future<void> send(String text) => client.call('session.send', {'id': sessionId, 'text': text});
+  void _applySettings(Map<String, dynamic> d) {
+    pickedModel = d['model'] as String?;
+    activeModel = d['activeModel'] as String? ?? activeModel;
+    effort = d['effort'] as String?;
+    permissionMode = d['permissionMode'] as String? ?? permissionMode;
+  }
+
+  /// The picker row for the current model: exact alias first, else the row resolving to the running id.
+  ModelOption? get currentModel {
+    final want = pickedModel ?? 'default';
+    for (final m in models) {
+      if (m.value == want) return m;
+    }
+    for (final m in models) {
+      if (activeModel != null && m.resolved == activeModel) return m;
+    }
+    return null;
+  }
+
+  String get modelLabel => currentModel?.name.replaceAll(' (recommended)', '') ?? pickedModel ?? 'Default';
+
+  Future<void> loadModels() async {
+    if (models.isNotEmpty) return;
+    final r = await client.call('session.models', {'id': sessionId}) as List;
+    models = r.map((e) => ModelOption.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+    notifyListeners();
+  }
+
+  Future<void> configure({String? model, String? effort, bool clearEffort = false, String? mode}) async {
+    final r = await client.call('session.configure', {
+      'id': sessionId,
+      'model': ?model,
+      if (effort != null || clearEffort) 'effort': effort,
+      'permissionMode': ?mode,
+    }) as Map;
+    _applySettings(Map<String, dynamic>.from(r));
+    notifyListeners();
+  }
+
+  /// Cycles Ask → Edit automatically → Plan, like Shift+Tab in Claude Code.
+  Future<void> cycleMode() => configure(mode: permissionModes[(permissionModes.indexOf(permissionMode) + 1) % permissionModes.length]);
+
+  /// Slash commands from Claude Code (built-ins, skills, plugins), loaded once per session.
+  List<SlashCommand> commands = const [];
+  Future<List<SlashCommand>>? _commandsLoad;
+
+  Future<List<SlashCommand>> loadCommands() => _commandsLoad ??= () async {
+    try {
+      final r = await client.call('session.commands', {'id': sessionId}) as List;
+      commands = r.map((e) => SlashCommand.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+    } catch (_) {
+      _commandsLoad = null; // retry next time; meanwhile use the names from session.init
+      commands = [for (final n in slashCommands) SlashCommand(n)];
+    }
+    notifyListeners();
+    return commands;
+  }();
+
+  /// Prefix matches first (also on the part after a plugin's `name:`), then substring matches.
+  List<SlashCommand> matchCommands(String query, {int limit = 60}) {
+    final q = query.toLowerCase();
+    final starts = commands.where((c) => c.name.toLowerCase().startsWith(q) || c.name.toLowerCase().split(':').last.startsWith(q)).toList();
+    final contains = commands.where((c) => !starts.contains(c) && c.name.toLowerCase().contains(q));
+    return [...starts, ...contains].take(limit).toList();
+  }
+
+  Future<List<Attachment>> searchFiles(String query) async {
+    final r = await client.call('fs.search', {'project': project, 'query': query, 'limit': 30}) as List;
+    return r.map((e) => Attachment((e as Map)['path'] as String, dir: e['dir'] == true)).toList();
+  }
+
+  Future<void> send(String text, {List<Attachment> files = const []}) =>
+      client.call('session.send', {'id': sessionId, 'text': text, if (files.isNotEmpty) 'files': files.map((f) => f.toJson()).toList()});
 
   Future<void> interrupt() => client.call('session.interrupt', {'id': sessionId});
 

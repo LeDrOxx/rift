@@ -7,13 +7,14 @@ import {
   getSessionMessages,
   type CanUseTool,
   type McpSdkServerConfigWithInstance,
+  type ModelInfo,
   type PermissionResult,
   type PermissionUpdate,
   type Query,
   type SDKMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { RiftConfig } from './config.js';
+import { EFFORT_LEVELS, PERMISSION_MODES, saveConfig, type EffortSetting, type PermissionModeSetting, type RiftConfig } from './config.js';
 import type { EventBus } from './events.js';
 import * as git from './git.js';
 import type { Notifier } from './notify.js';
@@ -24,6 +25,7 @@ import { toolEnv } from './proc.js';
 const PERMISSION_REMINDER_MS = 10 * 60_000;
 const IDLE_CLOSE_MS = 30 * 60_000;
 const MAX_TOOL_OUTPUT = 20_000;
+const MAX_ATTACHMENTS = 10;
 
 /** Env for the Claude process: the Mac's logged-in subscription only, never API keys or 3P providers. */
 export function subscriptionEnv(base: NodeJS.ProcessEnv = toolEnv()): Record<string, string> {
@@ -86,6 +88,18 @@ export interface SessionSummary {
   createdAt: number;
   updatedAt: number;
   origin: 'rift' | 'desk';
+  settings?: SessionSettings;
+}
+
+/** What the composer's model / effort / mode pickers show. */
+export interface SessionSettings {
+  /** Model picked for the session (alias like `opus`, or an id); unset = Claude Code's default. */
+  model?: string;
+  /** The concrete model Claude Code reported running (e.g. `claude-opus-5-5`). */
+  activeModel?: string;
+  /** Effort level; unset = the model's default. */
+  effort?: EffortSetting;
+  permissionMode: string;
 }
 
 export interface TurnHooks {
@@ -98,7 +112,12 @@ export class Session {
   sdkSessionId?: string;
   state: SessionState = 'starting';
   model?: string;
+  activeModel?: string;
+  effort?: EffortSetting;
+  permissionMode: string;
   slashCommands: string[] = [];
+  /** Commands bound to the terminal UI (statusline, exit…): hidden from Rift's command menus. */
+  private terminalCommands = new Set<string>();
   private q?: Query;
   private input = new InputQueue();
   readonly pending = new Map<string, Pending>();
@@ -113,6 +132,9 @@ export class Session {
   ) {
     this.id = opts.id ?? randomUUID();
     this.sdkSessionId = opts.resumeSdkId;
+    this.model = mgr.cfg.model;
+    this.effort = mgr.cfg.effort;
+    this.permissionMode = mgr.cfg.permissionMode;
   }
 
   private publish(type: string, data: unknown): void {
@@ -131,6 +153,8 @@ export class Session {
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         includePartialMessages: true,
         permissionMode: cfg.permissionMode,
+        model: cfg.model,
+        effort: cfg.effort,
         resume: this.sdkSessionId,
         canUseTool: this.canUseTool,
         mcpServers: this.mgr.mcpServer ? { rift: this.mgr.mcpServer(this) } : undefined,
@@ -152,9 +176,11 @@ export class Session {
     }
   }
 
-  async send(text: string, images: Array<{ mediaType: string; data: string }> = []): Promise<void> {
+  async send(text: string, images: Array<{ mediaType: string; data: string }> = [], files: git.Attachment[] = []): Promise<void> {
     if (this.state === 'closed') throw new RpcError('SESSION_CLOSED', 'Session closed');
     this.mgr.quota.assertCanSend();
+    // Read attachments up front so a bad path fails the send instead of reaching Claude.
+    const attached = files.slice(0, MAX_ATTACHMENTS).map((f) => git.readAttachment(this.project, f));
     if (this.state !== 'running' && this.state !== 'waiting') {
       this.beforeTree = await git.snapshot(this.project).catch(() => undefined);
     }
@@ -162,11 +188,76 @@ export class Session {
       type: 'image',
       source: { type: 'base64', media_type: img.mediaType, data: img.data },
     }));
-    content.push({ type: 'text', text });
-    this.publish('user.message', { text, images: images.length });
+    if (attached.length) content.push({ type: 'text', text: attached.map(attachmentText).join('\n\n') });
+    // An image-only message has no text; the API rejects empty text blocks.
+    if (text.trim() || !content.length) content.push({ type: 'text', text });
+    const fileLabels = attached.map((a) => (a.lines ? `${a.path}#${a.lines}` : a.path));
+    this.publish('user.message', { text, images: images.length, files: fileLabels.length ? fileLabels : undefined });
     this.mgr.touch(this, text);
     this.setState('running');
     this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null } as SDKUserMessage);
+  }
+
+  settings(): SessionSettings {
+    return { model: this.model, activeModel: this.activeModel, effort: this.effort, permissionMode: this.permissionMode };
+  }
+
+  private publishSettings(): void {
+    this.publish('session.settings', this.settings());
+  }
+
+  /**
+   * Live-switches model, effort or permission mode (the composer pickers). Model and effort are
+   * also remembered as the defaults for new sessions, like Claude Code's own pickers.
+   */
+  async configure(p: { model?: string | null; effort?: string | null; permissionMode?: string }): Promise<SessionSettings> {
+    if (this.state === 'closed' || !this.q) throw new RpcError('SESSION_CLOSED', 'Session closed');
+    const cfg = this.mgr.cfg;
+    let save = false;
+    if (p.permissionMode !== undefined) {
+      if (!PERMISSION_MODES.includes(p.permissionMode as PermissionModeSetting)) throw new RpcError('BAD_MODE', `Unknown mode ${p.permissionMode}`);
+      await this.q.setPermissionMode(p.permissionMode as PermissionModeSetting);
+      this.permissionMode = p.permissionMode;
+    }
+    if (p.model !== undefined) {
+      const model = p.model && p.model !== 'default' ? String(p.model) : undefined;
+      if (model && !/^[\w.\-\[\]:]{1,100}$/.test(model)) throw new RpcError('BAD_MODEL', 'Bad model name');
+      await this.q.setModel(model);
+      this.model = model;
+      cfg.model = model;
+      save = true;
+    }
+    if (p.effort !== undefined) {
+      const effort = p.effort ? (String(p.effort) as EffortSetting) : undefined;
+      if (effort && !EFFORT_LEVELS.includes(effort)) throw new RpcError('BAD_EFFORT', `Unknown effort ${p.effort}`);
+      await this.q.applyFlagSettings({ effortLevel: effort ?? null });
+      this.effort = effort;
+      cfg.effort = effort;
+      save = true;
+    }
+    if (save) saveConfig(cfg);
+    this.publishSettings();
+    return this.settings();
+  }
+
+  /**
+   * Slash commands (built-ins, skills, plugin and project commands) with descriptions, straight
+   * from the running Claude Code, so the menu works before the first turn too.
+   */
+  async commands(): Promise<Array<{ name: string; description: string; argumentHint: string }>> {
+    if (!this.q || this.state === 'closed') return [];
+    const list = await this.q.supportedCommands();
+    return list
+      .filter((c) => !this.terminalCommands.has(c.name))
+      .map((c) => ({ name: c.name, description: c.description ?? '', argumentHint: c.argumentHint ?? '' }))
+      // built-ins and your own skills first, then namespaced plugin commands
+      .sort((a, b) => Number(a.name.includes(':')) - Number(b.name.includes(':')) || a.name.localeCompare(b.name));
+  }
+
+  /** Models this account can use, with their effort levels (from the running Claude Code). */
+  async models(): Promise<ModelInfo[]> {
+    if (!this.q) return [];
+    return this.mgr.cachedModels(() => this.q!.supportedModels());
   }
 
   /** The running SDK query (used to read plan usage without spawning another process). */
@@ -276,10 +367,17 @@ export class Session {
             return;
           }
           this.sdkSessionId = msg.session_id;
-          this.model = msg.model;
+          this.activeModel = msg.model;
+          this.permissionMode = msg.permissionMode;
           this.slashCommands = msg.slash_commands;
+          this.terminalCommands = new Set(msg.terminal_slash_commands ?? []);
           this.mgr.recordSdkId(this);
           this.publish('session.init', { sdkSessionId: msg.session_id, model: msg.model, permissionMode: msg.permissionMode, slashCommands: msg.slash_commands, version: msg.claude_code_version });
+          this.publishSettings();
+        } else if (msg.subtype === 'status' && msg.permissionMode && msg.permissionMode !== this.permissionMode) {
+          // Claude changed mode itself (e.g. an approved plan leaves plan mode).
+          this.permissionMode = msg.permissionMode;
+          this.publishSettings();
         }
         return;
       }
@@ -372,6 +470,7 @@ export class Session {
       createdAt: row?.created_at ?? Date.now(),
       updatedAt: row?.updated_at ?? Date.now(),
       origin: 'rift',
+      settings: this.settings(),
     };
   }
 }
@@ -384,6 +483,7 @@ function truncateInput(input: unknown): unknown {
 
 export class SessionManager {
   private live = new Map<string, Session>();
+  private modelCache?: { at: number; models: ModelInfo[] };
   mcpServer?: (s: Session) => McpSdkServerConfigWithInstance;
   hooks: TurnHooks = {};
 
@@ -395,6 +495,13 @@ export class SessionManager {
     readonly notifier: Notifier,
     readonly log: (s: string) => void = (s) => console.error(s),
   ) {}
+
+  async cachedModels(load: () => Promise<ModelInfo[]>): Promise<ModelInfo[]> {
+    if (this.modelCache && Date.now() - this.modelCache.at < 10 * 60_000) return this.modelCache.models;
+    const models = await load();
+    this.modelCache = { at: Date.now(), models };
+    return models;
+  }
 
   get(id: string): Session {
     const s = this.live.get(id);
@@ -512,6 +619,8 @@ function rowIsDeskResume(r: any): boolean {
 export interface TranscriptItem {
   kind: 'user' | 'assistant' | 'tool';
   text?: string;
+  /** Files attached to a user message. */
+  files?: string[];
   id?: string;
   name?: string;
   input?: unknown;
@@ -529,15 +638,13 @@ export function transcriptItems(msgs: Array<{ type: string; message: any; parent
     if (m.parent_tool_use_id) continue; // subagent internals
     const content = m.message?.content;
     if (m.type === 'user') {
-      if (typeof content === 'string') {
-        const t = cleanUserText(content);
-        if (t) items.push({ kind: 'user', text: t });
-        continue;
-      }
-      for (const b of Array.isArray(content) ? content : []) {
+      const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [];
+      const files: string[] = [];
+      for (const b of blocks) {
         if (b.type === 'text') {
+          files.push(...attachedPaths(b.text ?? ''));
           const t = cleanUserText(b.text ?? '');
-          if (t) items.push({ kind: 'user', text: t });
+          if (t) items.push({ kind: 'user', text: t, files: files.length ? files.splice(0) : undefined });
         } else if (b.type === 'tool_result') {
           const tool = tools.get(b.tool_use_id);
           if (!tool) continue;
@@ -563,6 +670,7 @@ export function transcriptItems(msgs: Array<{ type: string; message: any; parent
 /** Drops harness-injected content (system reminders, local command echoes) from user text. */
 function cleanUserText(t: string): string {
   const stripped = t
+    .replace(/<rift-attachment[^>]*>[\s\S]*?<\/rift-attachment>/g, '')
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
     .replace(/<local-command-(stdout|stderr|caveat)>[\s\S]*?<\/local-command-\1>/g, '')
     .trim();
@@ -573,4 +681,19 @@ function cleanUserText(t: string): string {
   }
   if (/^<[a-z-]+>[\s\S]*<\/[a-z-]+>$/.test(stripped)) return ''; // other wrapped harness content
   return stripped;
+}
+
+/** One attached file as a prompt block; stripped back out of the chat by `cleanUserText`. */
+function attachmentText(a: { path: string; lines?: string; body: string }): string {
+  const attr = (v: string) => v.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+  return `<rift-attachment path="${attr(a.path)}"${a.lines ? ` lines="${a.lines}"` : ''}>\nThe user attached ${a.path}${a.lines ? ` (lines ${a.lines})` : ''}:\n${a.body}\n</rift-attachment>`;
+}
+
+function attachedPaths(t: string): string[] {
+  const out: string[] = [];
+  for (const m of t.matchAll(/<rift-attachment path="([^"]*)"(?: lines="([^"]*)")?>/g)) {
+    const path = m[1].replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+    out.push(m[2] ? `${path}#${m[2]}` : path);
+  }
+  return out;
 }

@@ -9,6 +9,7 @@ import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'chat_controller.dart';
+import 'composer.dart';
 
 class ChatTab extends ConsumerStatefulWidget {
   const ChatTab({super.key, required this.controller, required this.onShowTurnChanges});
@@ -46,16 +47,18 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
     super.dispose();
   }
 
-  Future<void> _send() async {
+  Future<bool> _send(List<Attachment> files) async {
     final text = _input.text.trim();
-    if (text.isEmpty || _sending) return;
+    if (text.isEmpty || _sending) return false;
     setState(() => _sending = true);
     try {
-      await widget.controller.send(text);
+      await widget.controller.send(text, files: files);
       _input.clear();
       if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+      return true;
     } catch (e) {
       if (mounted) showError(context, e);
+      return false;
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -77,21 +80,25 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
                 : ListView.builder(
                     controller: _scroll,
                     reverse: true,
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
                     itemCount: items.length + (c.loading ? 1 : 0),
                     itemBuilder: (context, i) {
                       if (i == items.length) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
-                      return Padding(padding: const EdgeInsets.only(bottom: 10), child: _item(items[i]));
+                      final it = items[i];
+                      // tighter rhythm between consecutive tool rows, like a timeline
+                      final next = i > 0 ? items[i - 1] : null;
+                      final gap = it.kind == ItemKind.tool && next?.kind == ItemKind.tool ? 4.0 : 14.0;
+                      return Padding(padding: EdgeInsets.only(bottom: gap), child: _item(it));
                     },
                   ),
           ),
           if (c.busy) _Working(state: c.state),
-          _InputBar(
+          Composer(
+            chat: c,
             controller: _input,
             busy: c.busy,
             sending: _sending,
             disabledReason: quota.exhausted ? 'Quota reached${resetText(quota)}' : null,
-            slashCommands: c.slashCommands,
             onSend: _send,
             onStop: () => c.interrupt().catchError(_err),
           ),
@@ -103,14 +110,14 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
   Widget _item(ChatItem it) {
     final c = widget.controller;
     return switch (it.kind) {
-      ItemKind.user => _UserBubble(text: it.text),
-      ItemKind.assistant => _Assistant(text: it.text, streaming: it.streaming),
-      ItemKind.tool => _ToolCard(item: it),
+      ItemKind.user => _UserMessage(text: it.text, files: ((it.data['files'] as List?) ?? const []).cast<String>()),
+      ItemKind.assistant => _Bulleted(dot: RiftColors.text, child: _Assistant(text: it.text, streaming: it.streaming)),
+      ItemKind.tool => _ToolRow(item: it),
       ItemKind.permission => _PermissionCard(item: it, onDecision: (d, {message}) => c.respond(it, d, message: message).catchError(_err)),
       ItemKind.question => _QuestionCard(item: it, onAnswer: (a) => c.answer(it, a).catchError(_err)),
       ItemKind.result => _TurnResult(data: it.data),
       ItemKind.changes => _TurnChanges(data: it.data, onTap: () => widget.onShowTurnChanges(it.data['before'] as String, it.data['after'] as String)),
-      ItemKind.error => Text(it.text, style: const TextStyle(color: RiftColors.error)),
+      ItemKind.error => _Bulleted(dot: RiftColors.error, child: Text(it.text, style: const TextStyle(color: RiftColors.error, height: 1.45))),
     };
   }
 }
@@ -118,41 +125,139 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
 class _EmptyChat extends StatelessWidget {
   const _EmptyChat();
   @override
-  Widget build(BuildContext context) => const Center(
+  Widget build(BuildContext context) => Center(
         child: Padding(
-          padding: EdgeInsets.all(32),
-          child: Text('Ask Claude to change something.\nTry: "fire up the iPhone simulator and run the app"',
-              textAlign: TextAlign.center, style: TextStyle(color: RiftColors.textDim, height: 1.5)),
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(color: RiftColors.accentSoft, borderRadius: BorderRadius.circular(16)),
+              child: const Icon(Icons.auto_awesome, color: RiftColors.secondary, size: 26),
+            ),
+            const SizedBox(height: 16),
+            const Text('What should we build?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            const Text('Try: "fire up the iPhone simulator and run the app"', textAlign: TextAlign.center, style: TextStyle(color: RiftColors.textDim, height: 1.5)),
+          ]),
         ),
       );
 }
 
-class _Working extends StatelessWidget {
+/// Animated "✻ Working…" line above the composer.
+class _Working extends StatefulWidget {
   const _Working({required this.state});
   final String state;
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        child: Row(children: [
-          const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: RiftColors.claude)),
-          const SizedBox(width: 8),
-          Text(state == 'waiting' ? 'Waiting for you…' : 'Claude is working…', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
-        ]),
+  State<_Working> createState() => _WorkingState();
+}
+
+class _WorkingState extends State<_Working> with SingleTickerProviderStateMixin {
+  late final _spin = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final waiting = widget.state == 'waiting';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+      child: Row(children: [
+        RotationTransition(
+          turns: _spin,
+          child: Text('✻', style: TextStyle(fontSize: 15, height: 1, color: waiting ? RiftColors.warning : RiftColors.secondary)),
+        ),
+        const SizedBox(width: 8),
+        Text(waiting ? 'Waiting for you…' : 'Working…', style: TextStyle(fontSize: 13, color: waiting ? RiftColors.warning : RiftColors.secondary)),
+      ]),
+    );
+  }
+}
+
+/// Leading timeline dot, like Claude Code's transcript.
+class _Bulleted extends StatelessWidget {
+  const _Bulleted({required this.dot, required this.child, this.pulse = false});
+  final Color dot;
+  final Widget child;
+  final bool pulse;
+  @override
+  Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: 18, child: Padding(padding: const EdgeInsets.only(top: 7), child: _Dot(color: dot, pulse: pulse))),
+        Expanded(child: child),
+      ]);
+}
+
+class _Dot extends StatefulWidget {
+  const _Dot({required this.color, this.pulse = false});
+  final Color color;
+  final bool pulse;
+  @override
+  State<_Dot> createState() => _DotState();
+}
+
+class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+  @override
+  void initState() {
+    super.initState();
+    if (widget.pulse) _c.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(_Dot old) {
+    super.didUpdateWidget(old);
+    if (widget.pulse && !_c.isAnimating) _c.repeat(reverse: true);
+    if (!widget.pulse && _c.isAnimating) _c.value = 0;
+    if (!widget.pulse) _c.stop();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.topLeft,
+        child: FadeTransition(
+          opacity: Tween(begin: 1.0, end: 0.25).animate(_c),
+          child: Container(width: 7, height: 7, decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle)),
+        ),
       );
 }
 
-class _UserBubble extends StatelessWidget {
-  const _UserBubble({required this.text});
+class _UserMessage extends StatelessWidget {
+  const _UserMessage({required this.text, this.files = const []});
   final String text;
+  final List<String> files;
+
+  /// "lib/a.dart#3-9" → attachment with a line range.
+  static Attachment _parse(String f) {
+    final m = RegExp(r'^(.*)#(\d+)-(\d+)$').firstMatch(f);
+    if (m == null) return Attachment(f.endsWith('/') ? f.substring(0, f.length - 1) : f, dir: f.endsWith('/'));
+    return Attachment(m.group(1)!, startLine: int.parse(m.group(2)!), endLine: int.parse(m.group(3)!));
+  }
+
   @override
-  Widget build(BuildContext context) => Align(
-        alignment: Alignment.centerRight,
-        child: Container(
-          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.82),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(color: RiftColors.button.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(14)),
-          child: SelectableText(text),
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: RiftColors.panel,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: RiftColors.border),
         ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (files.isNotEmpty) ...[
+            Wrap(spacing: 6, runSpacing: 6, children: [for (final f in files) FileChip(file: _parse(f))]),
+            const SizedBox(height: 8),
+          ],
+          SelectableText(text, style: const TextStyle(fontSize: 15, height: 1.4, color: RiftColors.text)),
+        ]),
       );
 }
 
@@ -165,9 +270,13 @@ class _Assistant extends StatelessWidget {
         data: streaming ? '$text ▍' : text,
         selectable: !streaming,
         styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-          code: const TextStyle(fontFamily: monoFont, fontSize: 13, backgroundColor: RiftColors.panel),
-          codeblockDecoration: BoxDecoration(color: RiftColors.panel, borderRadius: BorderRadius.circular(6)),
-          p: const TextStyle(fontSize: 15, height: 1.45, color: RiftColors.text),
+          p: const TextStyle(fontSize: 15, height: 1.5, color: RiftColors.text),
+          a: const TextStyle(color: RiftColors.accentText),
+          code: const TextStyle(fontFamily: monoFont, fontSize: 13, color: RiftColors.secondary, backgroundColor: RiftColors.panel),
+          codeblockPadding: const EdgeInsets.all(12),
+          codeblockDecoration: BoxDecoration(color: RiftColors.panel, borderRadius: BorderRadius.circular(8), border: Border.all(color: RiftColors.border)),
+          blockquoteDecoration: const BoxDecoration(border: Border(left: BorderSide(color: RiftColors.accent, width: 3))),
+          horizontalRuleDecoration: const BoxDecoration(border: Border(top: BorderSide(color: RiftColors.border))),
         ),
       );
 }
@@ -199,58 +308,79 @@ IconData toolIcon(String name) => switch (name) {
       _ => name.startsWith('mcp__rift') ? Icons.phone_iphone : Icons.extension_outlined,
     };
 
-class _ToolCard extends StatefulWidget {
-  const _ToolCard({required this.item});
+/// One tool call: "● Bash  npm test" with status dot; tap to expand input/output.
+class _ToolRow extends StatefulWidget {
+  const _ToolRow({required this.item});
   final ChatItem item;
   @override
-  State<_ToolCard> createState() => _ToolCardState();
+  State<_ToolRow> createState() => _ToolRowState();
 }
 
-class _ToolCardState extends State<_ToolCard> {
+class _ToolRowState extends State<_ToolRow> {
   bool _open = false;
   @override
   Widget build(BuildContext context) {
     final it = widget.item;
     final summary = toolSummary(it.text, it.data);
     final todos = it.text == 'TodoWrite' ? (it.data['todos'] as List?) ?? [] : const [];
-    return Container(
-      decoration: BoxDecoration(color: RiftColors.sidebar, borderRadius: BorderRadius.circular(8), border: Border.all(color: RiftColors.border)),
+    final dot = !it.done ? RiftColors.accentText : it.isError ? RiftColors.error : RiftColors.added;
+    return _Bulleted(
+      dot: dot,
+      pulse: !it.done,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         InkWell(
+          borderRadius: BorderRadius.circular(6),
           onTap: () => setState(() => _open = !_open),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(children: [
-              Icon(toolIcon(it.text), size: 16, color: it.isError ? RiftColors.error : RiftColors.textDim),
+              Text(it.text.startsWith('mcp__') ? 'Rift' : it.text, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: it.isError ? RiftColors.error : RiftColors.text)),
               const SizedBox(width: 8),
-              Text(it.text.startsWith('mcp__') ? 'Rift' : it.text, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-              const SizedBox(width: 8),
-              Expanded(child: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: monoFont, fontSize: 12, color: RiftColors.textDim))),
-              if (!it.done) const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
+              Expanded(child: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: monoFont, fontSize: 12.5, color: RiftColors.textDim))),
               Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: RiftColors.textDim),
             ]),
           ),
         ),
         if (todos.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            padding: const EdgeInsets.only(top: 4),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               for (final t in todos.cast<Map>())
-                Row(children: [
-                  Icon(t['status'] == 'completed' ? Icons.check_box : t['status'] == 'in_progress' ? Icons.indeterminate_check_box_outlined : Icons.check_box_outline_blank, size: 16, color: RiftColors.textDim),
-                  const SizedBox(width: 6),
-                  Expanded(child: Text('${t['content']}', style: TextStyle(fontSize: 13, decoration: t['status'] == 'completed' ? TextDecoration.lineThrough : null))),
-                ]),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(children: [
+                    Icon(
+                      t['status'] == 'completed' ? Icons.check_circle : t['status'] == 'in_progress' ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      size: 15,
+                      color: t['status'] == 'completed' ? RiftColors.added : t['status'] == 'in_progress' ? RiftColors.accentText : RiftColors.textDim,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text('${t['content']}',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: t['status'] == 'completed' ? RiftColors.textDim : RiftColors.text,
+                            fontWeight: t['status'] == 'in_progress' ? FontWeight.w600 : null,
+                            decoration: t['status'] == 'completed' ? TextDecoration.lineThrough : null,
+                          )),
+                    ),
+                  ]),
+                ),
             ]),
           ),
-        if (_open) ...[
-          const Divider(),
-          if (it.text == 'Edit' && it.data['old_string'] != null)
-            _MiniDiff(oldText: '${it.data['old_string']}', newText: '${it.data['new_string']}')
-          else
-            _Mono(const JsonEncoder.withIndent('  ').convert(it.data)),
-          if (it.output != null && it.output!.isNotEmpty) ...[const Divider(), _Mono(it.output!, color: it.isError ? RiftColors.error : null)],
-        ],
+        if (_open)
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(color: RiftColors.sidebar, borderRadius: BorderRadius.circular(8), border: Border.all(color: RiftColors.border)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (it.text == 'Edit' && it.data['old_string'] != null)
+                _MiniDiff(oldText: '${it.data['old_string']}', newText: '${it.data['new_string']}')
+              else
+                _Mono(const JsonEncoder.withIndent('  ').convert(it.data)),
+              if (it.output != null && it.output!.isNotEmpty) ...[const Divider(), _Mono(it.output!, color: it.isError ? RiftColors.error : null)],
+            ]),
+          ),
       ]),
     );
   }
@@ -261,10 +391,13 @@ class _MiniDiff extends StatelessWidget {
   final String oldText;
   final String newText;
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        for (final l in oldText.split('\n')) Container(color: RiftColors.removedBg, padding: const EdgeInsets.symmetric(horizontal: 10), child: Text('- $l', style: const TextStyle(fontFamily: monoFont, fontSize: 12))),
-        for (final l in newText.split('\n')) Container(color: RiftColors.addedBg, padding: const EdgeInsets.symmetric(horizontal: 10), child: Text('+ $l', style: const TextStyle(fontFamily: monoFont, fontSize: 12))),
-      ]);
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final l in oldText.split('\n')) Container(color: RiftColors.removedBg, padding: const EdgeInsets.symmetric(horizontal: 10), child: Text('- $l', style: const TextStyle(fontFamily: monoFont, fontSize: 12))),
+          for (final l in newText.split('\n')) Container(color: RiftColors.addedBg, padding: const EdgeInsets.symmetric(horizontal: 10), child: Text('+ $l', style: const TextStyle(fontFamily: monoFont, fontSize: 12))),
+        ]),
+      );
 }
 
 class _Mono extends StatelessWidget {
@@ -278,7 +411,55 @@ class _Mono extends StatelessWidget {
           padding: const EdgeInsets.all(10),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: SelectableText(text, style: TextStyle(fontFamily: monoFont, fontSize: 12, color: color ?? RiftColors.text)),
+            child: SelectableText(text, style: TextStyle(fontFamily: monoFont, fontSize: 12, height: 1.45, color: color ?? RiftColors.text)),
+          ),
+        ),
+      );
+}
+
+/// Card shell for prompts that need the user: accent border while open.
+class _PromptCard extends StatelessWidget {
+  const _PromptCard({required this.active, required this.child});
+  final bool active;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: active ? RiftColors.sidebar : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: active ? RiftColors.accent : RiftColors.border, width: active ? 1.5 : 1),
+          boxShadow: active ? [BoxShadow(color: RiftColors.accent.withValues(alpha: 0.18), blurRadius: 18)] : null,
+        ),
+        child: child,
+      );
+}
+
+/// Numbered full-width choice, like Claude Code's permission menu.
+class _Choice extends StatelessWidget {
+  const _Choice({required this.n, required this.label, required this.onTap, this.primary = false});
+  final int n;
+  final String label;
+  final VoidCallback? onTap;
+  final bool primary;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Material(
+          color: primary ? RiftColors.accent : RiftColors.panel,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: primary ? null : Border.all(color: RiftColors.border)),
+              child: Row(children: [
+                Text('$n', style: TextStyle(fontFamily: monoFont, fontSize: 12.5, color: primary ? Colors.white70 : RiftColors.textDim)),
+                const SizedBox(width: 12),
+                Expanded(child: Text(label, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500, color: primary ? Colors.white : RiftColors.text))),
+              ]),
+            ),
           ),
         ),
       );
@@ -297,6 +478,12 @@ class _PermissionCardState extends State<_PermissionCard> {
   final _feedback = TextEditingController();
   bool _revising = false;
 
+  @override
+  void dispose() {
+    _feedback.dispose();
+    super.dispose();
+  }
+
   Future<void> _decide(String d, {String? message}) async {
     setState(() => _busy = true);
     HapticFeedback.mediumImpact();
@@ -311,46 +498,53 @@ class _PermissionCardState extends State<_PermissionCard> {
     final input = (d['input'] is Map) ? Map<String, dynamic>.from(d['input'] as Map) : <String, dynamic>{};
     final isPlan = d['kind'] == 'plan';
     final resolved = it.resolution != null;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: RiftColors.sidebar,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: resolved ? RiftColors.border : RiftColors.claude, width: resolved ? 1 : 1.5),
-      ),
+    final denied = it.resolution == 'deny';
+    return _PromptCard(
+      active: !resolved,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Icon(isPlan ? Icons.map_outlined : Icons.shield_outlined, size: 18, color: RiftColors.claude),
+          Icon(isPlan ? Icons.map_outlined : Icons.shield_outlined, size: 18, color: resolved ? RiftColors.textDim : RiftColors.secondary),
           const SizedBox(width: 8),
-          Expanded(child: Text(isPlan ? 'Plan ready for review' : 'Allow ${it.text.startsWith('mcp__') ? toolSummary(it.text, const {}) : it.text}?', style: const TextStyle(fontWeight: FontWeight.w600))),
-          if (resolved) Text(it.resolution == 'deny' ? 'Denied' : 'Allowed', style: TextStyle(fontSize: 12, color: it.resolution == 'deny' ? RiftColors.error : RiftColors.added)),
+          Expanded(
+            child: Text(isPlan ? 'Plan ready for review' : 'Allow ${it.text.startsWith('mcp__') ? toolSummary(it.text, const {}) : it.text}?',
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+          ),
+          if (resolved)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(color: (denied ? RiftColors.error : RiftColors.added).withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
+              child: Text(denied ? 'Denied' : 'Allowed', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: denied ? RiftColors.error : RiftColors.added)),
+            ),
         ]),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         if (isPlan)
           ConstrainedBox(constraints: const BoxConstraints(maxHeight: 420), child: SingleChildScrollView(child: MarkdownBody(data: '${input['plan'] ?? ''}')))
         else ...[
-          _Mono(toolSummary(it.text, input).isEmpty ? const JsonEncoder.withIndent('  ').convert(input) : toolSummary(it.text, input)),
-          if (d['decisionReason'] != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${d['decisionReason']}', style: const TextStyle(fontSize: 12, color: RiftColors.textDim))),
+          Container(
+            width: double.infinity,
+            decoration: BoxDecoration(color: RiftColors.panel, borderRadius: BorderRadius.circular(8)),
+            child: _Mono(toolSummary(it.text, input).isEmpty ? const JsonEncoder.withIndent('  ').convert(input) : toolSummary(it.text, input)),
+          ),
+          if (d['decisionReason'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${d['decisionReason']}', style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim))),
         ],
         if (!resolved) ...[
-          if (_revising) ...[
-            const SizedBox(height: 8),
-            TextField(controller: _feedback, autofocus: true, maxLines: 3, minLines: 1, decoration: const InputDecoration(hintText: 'What should change in the plan?')),
-          ],
-          const SizedBox(height: 10),
-          Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: [
-            if (isPlan) ...[
-              OutlinedButton(
-                onPressed: _busy ? null : () => _revising && _feedback.text.trim().isNotEmpty ? _decide('deny', message: _feedback.text.trim()) : setState(() => _revising = true),
-                child: Text(_revising ? 'Send feedback' : 'Revise'),
-              ),
-              FilledButton(onPressed: _busy ? null : () => _decide('allow'), child: const Text('Approve')),
-            ] else ...[
-              OutlinedButton(onPressed: _busy ? null : () => _decide('deny'), child: const Text('Deny')),
-              if (d['canAlways'] == true) OutlinedButton(onPressed: _busy ? null : () => _decide('always'), child: const Text('Always allow')),
-              FilledButton(onPressed: _busy ? null : () => _decide('allow'), child: const Text('Allow')),
+          const SizedBox(height: 6),
+          if (isPlan) ...[
+            _Choice(n: 1, label: 'Approve plan', primary: true, onTap: _busy ? null : () => _decide('allow')),
+            if (_revising) ...[
+              const SizedBox(height: 8),
+              TextField(controller: _feedback, autofocus: true, maxLines: 3, minLines: 1, decoration: const InputDecoration(hintText: 'What should change in the plan?')),
             ],
-          ]),
+            _Choice(
+              n: 2,
+              label: _revising ? 'Send feedback' : 'No, keep planning…',
+              onTap: _busy ? null : () => _revising && _feedback.text.trim().isNotEmpty ? _decide('deny', message: _feedback.text.trim()) : setState(() => _revising = true),
+            ),
+          ] else ...[
+            _Choice(n: 1, label: 'Yes', primary: true, onTap: _busy ? null : () => _decide('allow')),
+            if (d['canAlways'] == true) _Choice(n: 2, label: "Yes, and don't ask again", onTap: _busy ? null : () => _decide('always')),
+            _Choice(n: d['canAlways'] == true ? 3 : 2, label: 'No', onTap: _busy ? null : () => _decide('deny')),
+          ],
         ],
       ]),
     );
@@ -382,15 +576,14 @@ class _QuestionCardState extends State<_QuestionCard> {
     final qs = ((widget.item.data['questions'] as List?) ?? []).cast<Map>();
     final answered = widget.item.resolution != null;
     final given = (widget.item.data['answers'] as Map?) ?? const {};
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: RiftColors.sidebar, borderRadius: BorderRadius.circular(10), border: Border.all(color: answered ? RiftColors.border : RiftColors.accent, width: answered ? 1 : 1.5)),
+    return _PromptCard(
+      active: !answered,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         for (final q in qs) ...[
-          Text('${q['header'] ?? ''}'.toUpperCase(), style: const TextStyle(fontSize: 11, color: RiftColors.accent, letterSpacing: 1)),
-          const SizedBox(height: 2),
-          Text('${q['question']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 6),
+          Text('${q['header'] ?? ''}'.toUpperCase(), style: const TextStyle(fontSize: 11, color: RiftColors.accentText, letterSpacing: 1, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 3),
+          Text('${q['question']}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+          const SizedBox(height: 8),
           if (answered)
             Text('→ ${given[q['question']] ?? ''}', style: const TextStyle(color: RiftColors.added))
           else ...[
@@ -407,14 +600,14 @@ class _QuestionCardState extends State<_QuestionCard> {
                   }),
                 ),
             ]),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             TextField(controller: _other.putIfAbsent('${q['question']}', TextEditingController.new), decoration: const InputDecoration(hintText: 'Other…')),
           ],
           const SizedBox(height: 12),
         ],
         if (!answered)
-          Align(
-            alignment: Alignment.centerRight,
+          SizedBox(
+            width: double.infinity,
             child: FilledButton(
               onPressed: () {
                 final answers = <String, String>{};
@@ -443,9 +636,9 @@ class _TurnResult extends StatelessWidget {
     return Row(children: [
       const Expanded(child: Divider()),
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Text(err ? 'Stopped: ${data['error'] ?? data['subtype']}' : 'Done in ${secs.toStringAsFixed(0)}s',
-            style: TextStyle(fontSize: 11, color: err ? RiftColors.error : RiftColors.textDim)),
+            style: TextStyle(fontSize: 11.5, color: err ? RiftColors.error : RiftColors.textDim)),
       ),
       const Expanded(child: Divider()),
     ]);
@@ -461,80 +654,23 @@ class _TurnChanges extends StatelessWidget {
     final files = ((data['files'] as List?) ?? []).cast<Map>();
     final added = files.fold<int>(0, (a, f) => a + ((f['added'] as num?)?.toInt() ?? 0));
     final removed = files.fold<int>(0, (a, f) => a + ((f['removed'] as num?)?.toInt() ?? 0));
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(border: Border.all(color: RiftColors.border), borderRadius: BorderRadius.circular(8)),
-        child: Row(children: [
-          const Icon(Icons.difference_outlined, size: 18, color: RiftColors.accent),
-          const SizedBox(width: 8),
-          Expanded(child: Text('${files.length} file${files.length == 1 ? '' : 's'} changed in this prompt')),
-          Text('+$added ', style: const TextStyle(color: RiftColors.added, fontFamily: monoFont, fontSize: 12)),
-          Text('−$removed', style: const TextStyle(color: RiftColors.removed, fontFamily: monoFont, fontSize: 12)),
-          const Icon(Icons.chevron_right, color: RiftColors.textDim),
-        ]),
-      ),
-    );
-  }
-}
-
-class _InputBar extends StatelessWidget {
-  const _InputBar({required this.controller, required this.busy, required this.sending, required this.onSend, required this.onStop, required this.slashCommands, this.disabledReason});
-  final TextEditingController controller;
-  final bool busy;
-  final bool sending;
-  final VoidCallback onSend;
-  final VoidCallback onStop;
-  final List<String> slashCommands;
-  final String? disabledReason;
-
-  @override
-  Widget build(BuildContext context) {
     return Material(
       color: RiftColors.sidebar,
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            ValueListenableBuilder(
-              valueListenable: controller,
-              builder: (context, v, _) {
-                final t = v.text;
-                if (!t.startsWith('/') || t.contains(' ')) return const SizedBox.shrink();
-                final matches = slashCommands.where((c) => '/$c'.startsWith(t)).take(6).toList();
-                if (matches.isEmpty) return const SizedBox.shrink();
-                return SizedBox(
-                  height: 36,
-                  child: ListView(scrollDirection: Axis.horizontal, children: [
-                    for (final m in matches)
-                      Padding(padding: const EdgeInsets.only(right: 6), child: ActionChip(label: Text('/$m'), onPressed: () => controller.text = '/$m ')),
-                  ]),
-                );
-              },
-            ),
-            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              Expanded(
-                child: TextField(
-                  controller: controller,
-                  enabled: disabledReason == null,
-                  minLines: 1,
-                  maxLines: 6,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: InputDecoration(hintText: disabledReason ?? 'Ask Claude…'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (busy)
-                IconButton.filled(onPressed: onStop, icon: const Icon(Icons.stop), style: IconButton.styleFrom(backgroundColor: RiftColors.error)),
-              if (!busy || controller.text.isNotEmpty)
-                IconButton.filled(
-                  onPressed: disabledReason != null || sending ? null : onSend,
-                  icon: sending ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.arrow_upward),
-                ),
-            ]),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(border: Border.all(color: RiftColors.border), borderRadius: BorderRadius.circular(10)),
+          child: Row(children: [
+            const Icon(Icons.difference_outlined, size: 18, color: RiftColors.accentText),
+            const SizedBox(width: 10),
+            Expanded(child: Text('${files.length} file${files.length == 1 ? '' : 's'} changed', style: const TextStyle(fontWeight: FontWeight.w500))),
+            Text('+$added ', style: const TextStyle(color: RiftColors.added, fontFamily: monoFont, fontSize: 12)),
+            Text('−$removed', style: const TextStyle(color: RiftColors.removed, fontFamily: monoFont, fontSize: 12)),
+            const SizedBox(width: 4),
+            const Icon(Icons.chevron_right, color: RiftColors.textDim),
           ]),
         ),
       ),

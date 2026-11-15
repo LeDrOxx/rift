@@ -10,7 +10,8 @@ import { Projects } from '../src/projects.js';
 import * as git from '../src/git.js';
 import { QuotaGuard, parseResetFromText, looksLikeLimit } from '../src/quota.js';
 import { NullNotifier } from '../src/notify.js';
-import { subscriptionEnv } from '../src/sessions.js';
+import { subscriptionEnv, transcriptItems } from '../src/sessions.js';
+import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
 import { isKeyframeRequest } from '../src/stream/webrtc.js';
 import type { RiftConfig } from '../src/config.js';
@@ -118,6 +119,40 @@ describe('git', () => {
     expect(m.get('new.txt')).toEqual({ added: 3, removed: 1 });
     expect(m.get('img.png')).toEqual({ added: null, removed: null });
   });
+
+  it('searches files and folders for @-mentions, ignoring gitignored ones', async () => {
+    const d = repo();
+    mkdirSync(join(d, 'lib', 'chat'), { recursive: true });
+    writeFileSync(join(d, 'lib', 'chat', 'chat_tab.dart'), 'x');
+    writeFileSync(join(d, 'lib', 'main.dart'), 'x');
+    mkdirSync(join(d, 'build'));
+    writeFileSync(join(d, 'build', 'chat.bin'), 'x');
+    const r = await git.searchFiles(d, 'chat');
+    expect(r[0]).toEqual({ path: 'lib/chat', dir: true });
+    expect(r.map((x) => x.path)).toContain('lib/chat/chat_tab.dart');
+    expect(r.some((x) => x.path.startsWith('build'))).toBe(false);
+    expect(git.rankPaths(['lib/main.dart', 'main.dart', 'lib/domain.dart'], 'main')).toEqual(['main.dart', 'lib/main.dart', 'lib/domain.dart']);
+  });
+
+  it('reads attachments with line ranges and refuses escaping paths', () => {
+    const d = repo();
+    writeFileSync(join(d, 'f.txt'), 'l1\nl2\nl3\nl4\n');
+    expect(git.readAttachment(d, { path: 'f.txt', startLine: 2, endLine: 3 })).toEqual({ path: 'f.txt', lines: '2-3', body: 'l2\nl3' });
+    expect(git.readAttachment(d, { path: 'f.txt' }).body).toBe('l1\nl2\nl3\nl4\n');
+    expect(() => git.readAttachment(d, { path: '../x' })).toThrow(/escapes/);
+  });
+});
+
+describe('transcript', () => {
+  it('strips attachment blocks from user text and keeps their paths', () => {
+    const items = transcriptItems([
+      { type: 'user', parent_tool_use_id: null, message: { content: [
+        { type: 'text', text: '<rift-attachment path="lib/a.dart" lines="3-9">\nThe user attached lib/a.dart (lines 3-9):\ncode\n</rift-attachment>' },
+        { type: 'text', text: 'fix this' },
+      ] } },
+    ]);
+    expect(items).toEqual([{ kind: 'user', text: 'fix this', files: ['lib/a.dart#3-9'] }]);
+  });
 });
 
 describe('quota guard', () => {
@@ -177,6 +212,7 @@ describe('subscription env', () => {
     expect(env.CLAUDE_CODE_USE_BEDROCK).toBeUndefined();
     expect(env.HOME).toBe('/h');
   });
+
 });
 
 describe('h264', () => {
@@ -243,5 +279,45 @@ describe('usage', () => {
     expect(u.windows[0].resetsAt).toBe(Date.parse('2026-11-15T12:20:00.379Z'));
     expect(u.extraUsageEnabled).toBe(false);
     expect(normalizeUsage({ rate_limits_available: false }).available).toBe(false);
+  });
+});
+
+describe('usage reconcile', () => {
+  const now = 1_000_000_000_000;
+  const hour = 3_600_000;
+  const snap = (windows: UsageSnapshot['windows'], available = true): UsageSnapshot => ({ available, windows, fetchedAt: now });
+  const prev = snap([
+    { key: 'five_hour', label: 'S', usedPercent: 34, resetsAt: now + 2 * hour },
+    { key: 'seven_day', label: 'W', usedPercent: 48, resetsAt: now + 48 * hour },
+  ]);
+
+  it('keeps higher usage when a read reports less for the same window', () => {
+    const r = reconcileUsage(prev, snap([
+      { key: 'five_hour', label: 'S', usedPercent: 0, resetsAt: now + 2 * hour },
+      { key: 'seven_day', label: 'W', usedPercent: 50, resetsAt: now + 48 * hour },
+    ]), now);
+    expect(r.windows.map((w) => w.usedPercent)).toEqual([34, 50]);
+    expect(r.stale).toBe(true);
+  });
+
+  it('carries over a window that vanished before its reset, and keeps the last good snapshot when unavailable', () => {
+    const r = reconcileUsage(prev, snap([{ key: 'seven_day', label: 'W', usedPercent: 48, resetsAt: now + 48 * hour }]), now);
+    expect(r.windows.find((w) => w.key === 'five_hour')?.usedPercent).toBe(34);
+    expect(r.stale).toBe(true);
+    const u = reconcileUsage(prev, { available: false, windows: [], fetchedAt: now + 1, error: 'offline' }, now);
+    expect(u).toMatchObject({ available: true, stale: true, fetchedAt: now, error: 'offline' });
+  });
+
+  it('accepts a real reset: new window, or the old one already past its reset time', () => {
+    const fresh = reconcileUsage(prev, snap([
+      { key: 'five_hour', label: 'S', usedPercent: 2, resetsAt: now + 7 * hour },
+      { key: 'seven_day', label: 'W', usedPercent: 48, resetsAt: now + 48 * hour },
+    ]), now);
+    expect(fresh.windows[0].usedPercent).toBe(2);
+    expect(fresh.stale).toBeUndefined();
+    const later = now + 3 * hour;
+    const gone = reconcileUsage(prev, snap([{ key: 'seven_day', label: 'W', usedPercent: 49, resetsAt: now + 48 * hour }]), later);
+    expect(gone.windows.map((w) => w.key)).toEqual(['seven_day']);
+    expect(gone.stale).toBeUndefined();
   });
 });

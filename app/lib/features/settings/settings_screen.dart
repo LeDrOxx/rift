@@ -128,6 +128,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             items: const [
               DropdownMenuItem(value: 'default', child: Text('Ask')),
               DropdownMenuItem(value: 'acceptEdits', child: Text('Auto-accept edits')),
+              DropdownMenuItem(value: 'auto', child: Text('Auto (safety check)')),
               DropdownMenuItem(value: 'plan', child: Text('Plan first')),
             ],
             onChanged: (v) => _set({'permissionMode': v}),
@@ -158,7 +159,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.info_outline, size: 20, color: RiftColors.accent),
+                const Icon(Icons.info_outline, size: 20, color: RiftColors.accentText),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -185,9 +186,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text('Subscribe in ntfy app', style: TextStyle(fontSize: 12, color: RiftColors.accent, fontWeight: FontWeight.w600)),
+                              Text('Subscribe in ntfy app', style: TextStyle(fontSize: 12, color: RiftColors.accentText, fontWeight: FontWeight.w600)),
                               SizedBox(width: 4),
-                              Icon(Icons.open_in_new, size: 14, color: RiftColors.accent),
+                              Icon(Icons.open_in_new, size: 14, color: RiftColors.accentText),
                             ],
                           ),
                         ),

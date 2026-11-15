@@ -52,6 +52,15 @@
       {
         "command": "rift.repair",
         "title": "Rift: Re-pair this VS Code"
+      },
+      {
+        "command": "rift.mention",
+        "title": "Rift: Add File or Selection to Chat",
+        "icon": "$(mention)"
+      },
+      {
+        "command": "rift.attach",
+        "title": "Rift: Add to Chat"
       }
     ],
     "menus": {
@@ -66,8 +75,34 @@
           "when": "activeWebviewPanelId == rift.chat",
           "group": "navigation@2"
         }
+      ],
+      "explorer/context": [
+        {
+          "command": "rift.attach",
+          "group": "rift@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "rift.mention",
+          "group": "rift@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "rift.attach",
+          "when": "false"
+        }
       ]
-    }
+    },
+    "keybindings": [
+      {
+        "command": "rift.mention",
+        "key": "alt+k",
+        "mac": "alt+k",
+        "when": "editorTextFocus"
+      }
+    ]
   },
   "scripts": {
     "build": "node build.mjs",

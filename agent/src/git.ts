@@ -228,3 +228,110 @@ export function readText(cwd: string, file: string, maxBytes = 1024 * 1024): { c
   if (slice.includes(0)) return { content: '', truncated: false, binary: true };
   return { content: slice.toString('utf8'), truncated: buf.length > maxBytes, binary: false };
 }
+
+// ---- @-mentions & attachments -------------------------------------------------------------------
+
+const MAX_LISTED_FILES = 30_000;
+const fileListCache = new Map<string, { at: number; files: string[] }>();
+
+/** Project files for @-mention search: tracked + untracked-not-ignored, or a bounded walk outside git. */
+export async function listFiles(cwd: string): Promise<string[]> {
+  const hit = fileListCache.get(cwd);
+  if (hit && Date.now() - hit.at < 10_000) return hit.files;
+  const r = await git(cwd, ['ls-files', '-co', '--exclude-standard', '-z']);
+  let files: string[];
+  if (r.code === 0) {
+    files = r.stdout.split('\0').filter(Boolean).slice(0, MAX_LISTED_FILES);
+  } else {
+    files = [];
+    const walk = (rel: string, depth: number) => {
+      if (depth > 8 || files.length >= MAX_LISTED_FILES) return;
+      let entries;
+      try {
+        entries = readdirSync(join(cwd, rel), { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        if (TREE_IGNORE.has(e.name) || e.name.startsWith('.')) continue;
+        const p = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) walk(p, depth + 1);
+        else if (e.isFile()) files.push(p);
+      }
+    };
+    walk('', 0);
+  }
+  fileListCache.set(cwd, { at: Date.now(), files });
+  return files;
+}
+
+/** Folders implied by a file list (for mentioning a whole directory). */
+function dirsOf(files: string[]): string[] {
+  const dirs = new Set<string>();
+  for (const f of files) {
+    const parts = f.split('/');
+    for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/') + '/');
+  }
+  return [...dirs];
+}
+
+function isSubsequence(q: string, s: string): boolean {
+  let i = 0;
+  for (const ch of s) if (ch === q[i]) i++;
+  return i === q.length;
+}
+
+/** Ranks paths for an @-mention query: name match beats path match beats fuzzy. */
+export function rankPaths(paths: string[], query: string, limit = 30): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...paths].sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length).slice(0, limit);
+  const scored: Array<[number, string]> = [];
+  for (const p of paths) {
+    const lp = p.toLowerCase();
+    const base = lp.replace(/\/$/, '').split('/').pop()!;
+    const score = base === q ? 0 : base.startsWith(q) ? 1 : base.includes(q) ? 2 : lp.includes(q) ? 3 : isSubsequence(q, lp) ? 4 : -1;
+    if (score >= 0) scored.push([score, p]);
+  }
+  return scored
+    .sort((a, b) => a[0] - b[0] || a[1].length - b[1].length || a[1].localeCompare(b[1]))
+    .slice(0, limit)
+    .map(([, p]) => p);
+}
+
+export async function searchFiles(cwd: string, query: string, limit = 30): Promise<Array<{ path: string; dir: boolean }>> {
+  const files = await listFiles(cwd);
+  const all = [...files, ...dirsOf(files)];
+  return rankPaths(all, query, limit).map((p) => ({ path: p.replace(/\/$/, ''), dir: p.endsWith('/') }));
+}
+
+export interface Attachment {
+  path: string;
+  /** 1-based inclusive line range (a selection in VS Code). */
+  startLine?: number;
+  endLine?: number;
+}
+
+const MAX_ATTACH_BYTES = 256 * 1024;
+
+/** File (or folder listing) contents to hand Claude with a prompt. Paths are validated against the project. */
+export function readAttachment(cwd: string, a: Attachment): { path: string; lines?: string; body: string } {
+  const rel = safeRel(cwd, a.path);
+  const abs = join(cwd, rel);
+  if (!existsSync(abs)) throw new RpcError('NOT_FOUND', `No such file: ${rel}`);
+  if (statSync(abs).isDirectory()) {
+    const names = listDir(cwd, rel).map((e) => (e.dir ? `${e.name}/` : e.name));
+    return { path: `${rel}/`, body: names.join('\n') };
+  }
+  const t = readText(cwd, rel, MAX_ATTACH_BYTES);
+  if (t.binary) return { path: rel, body: '(binary file, contents not included)' };
+  let body = t.content;
+  let lines: string | undefined;
+  if (a.startLine && a.startLine > 0) {
+    const all = body.split('\n');
+    const end = Math.min(Math.max(a.endLine ?? a.startLine, a.startLine), all.length);
+    body = all.slice(a.startLine - 1, end).join('\n');
+    lines = `${a.startLine}-${end}`;
+  }
+  if (t.truncated && !lines) body += '\n… (truncated)';
+  return { path: rel, lines, body };
+}

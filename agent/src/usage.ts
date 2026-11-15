@@ -21,6 +21,8 @@ export interface UsageSnapshot {
   extraUsageEnabled?: boolean;
   fetchedAt: number;
   error?: string;
+  /** Some numbers are carried over from an earlier read because the latest one looked degraded. */
+  stale?: boolean;
 }
 
 type UsageFn = (opts: { skipBehaviors: boolean }) => Promise<any>;
@@ -51,6 +53,36 @@ export function normalizeUsage(raw: any, now = Date.now()): UsageSnapshot {
   };
 }
 
+const SAME_WINDOW_MS = 10 * 60_000;
+
+/**
+ * Guards against degraded reads (seen right after a network change): within a window usage only
+ * goes up, and a window doesn't vanish before its reset. A read that breaks either rule keeps the
+ * previous numbers for that window and is flagged `stale`.
+ */
+export function reconcileUsage(prev: UsageSnapshot | undefined, next: UsageSnapshot, now = Date.now()): UsageSnapshot {
+  if (!prev?.available) return next;
+  if (!next.available) return { ...prev, stale: true, error: next.error };
+  let stale = false;
+  const windows = next.windows.map((w) => {
+    const old = prev.windows.find((p) => p.key === w.key);
+    if (!old || old.resetsAt == null || old.resetsAt <= now) return w;
+    const sameWindow = w.resetsAt == null || Math.abs(w.resetsAt - old.resetsAt) < SAME_WINDOW_MS;
+    if (sameWindow && w.usedPercent < old.usedPercent) {
+      stale = true;
+      return { ...w, usedPercent: old.usedPercent, resetsAt: old.resetsAt };
+    }
+    return w;
+  });
+  for (const old of prev.windows) {
+    if (old.resetsAt != null && old.resetsAt > now && !windows.some((w) => w.key === old.key)) {
+      stale = true;
+      windows.push(old);
+    }
+  }
+  return { ...next, windows, stale: stale || undefined };
+}
+
 export class UsageTracker {
   private cache?: UsageSnapshot;
   private inflight?: Promise<UsageSnapshot>;
@@ -67,16 +99,32 @@ export class UsageTracker {
   private async fetch(): Promise<UsageSnapshot> {
     let snap: UsageSnapshot;
     try {
-      const live = this.liveQuery();
-      const raw = live ? await withTimeout(usageOf(live)({ skipBehaviors: true })) : await idleUsage();
-      snap = normalizeUsage(raw);
+      snap = await this.read();
     } catch (e) {
       snap = { available: false, windows: [], fetchedAt: Date.now(), error: (e as Error).message };
-      if (this.cache?.available) return this.cache; // keep showing the last good numbers
+      if (this.cache?.available) return this.cache; // keep showing the last good numbers (fetchedAt stays old)
     }
     this.cache = snap;
     this.onUpdate(snap);
     return snap;
+  }
+
+  /**
+   * Asks a running session's Claude Code first (no extra process). That process outlives network
+   * changes and can hang on dead connections or answer from stale state, so a slow or degraded
+   * answer is retried once in a fresh process before falling back to the last good numbers.
+   */
+  private async read(): Promise<UsageSnapshot> {
+    const live = this.liveQuery();
+    if (live) {
+      try {
+        const snap = reconcileUsage(this.cache, normalizeUsage(await withTimeout(usageOf(live)({ skipBehaviors: true }), 15_000)));
+        if (!snap.stale) return snap;
+      } catch {
+        /* retry in a fresh process */
+      }
+    }
+    return reconcileUsage(this.cache, normalizeUsage(await idleUsage()));
   }
 }
 

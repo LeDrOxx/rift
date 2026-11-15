@@ -134,8 +134,8 @@ class _StartTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListTile(
         dense: true,
-        leading: Icon(icon, color: RiftColors.accent),
-        title: Text(label, style: const TextStyle(color: RiftColors.accent, fontSize: 15)),
+        leading: Icon(icon, color: RiftColors.accentText),
+        title: Text(label, style: const TextStyle(color: RiftColors.accentText, fontSize: 15)),
         onTap: onTap,
       );
 }

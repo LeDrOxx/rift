@@ -6,7 +6,10 @@ import { randomBytes } from 'node:crypto';
 export const RIFT_DIR = process.env.RIFT_HOME ?? join(homedir(), '.rift');
 export const PROTOCOL_VERSION = 1;
 
-export type PermissionModeSetting = 'default' | 'acceptEdits' | 'plan';
+export type PermissionModeSetting = 'default' | 'acceptEdits' | 'auto' | 'plan';
+export const PERMISSION_MODES: readonly PermissionModeSetting[] = ['default', 'acceptEdits', 'auto', 'plan'];
+export type EffortSetting = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export const EFFORT_LEVELS: readonly EffortSetting[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 export interface RiftConfig {
   /** Port the agent listens on, bound to 127.0.0.1 only. */
@@ -18,6 +21,10 @@ export interface RiftConfig {
   ntfyServer: string;
   notifications: boolean;
   permissionMode: PermissionModeSetting;
+  /** Model for new sessions (last one picked in the app or VS Code). Unset = Claude Code's default. */
+  model?: string;
+  /** Effort level for new sessions. Unset = the model's default. */
+  effort?: EffortSetting;
   autoHotReload: boolean;
   /** Optional: require the Tailscale-User-Login header from `tailscale serve` to match. */
   tailscaleLogin?: string;

@@ -181,7 +181,9 @@ class _UsageSheetState extends ConsumerState<UsageSheet> {
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
-                'Updated ${updated.inMinutes < 1 ? 'just now' : '${updated.inMinutes}m ago'} · shared with Claude Code, VS Code and claude.ai',
+                u!.stale
+                    ? 'Some numbers may be out of date — the last reading looked incomplete (network change?). Tap refresh to retry.'
+                    : 'Updated ${updated.inMinutes < 1 ? 'just now' : '${updated.inMinutes}m ago'} · shared with Claude Code, VS Code and claude.ai',
                 style: const TextStyle(fontSize: 11, color: RiftColors.textDim),
               ),
             ),

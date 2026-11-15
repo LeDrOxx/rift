@@ -141,6 +141,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
       title: 'Rift',
       debugShowCheckedModeBanner: false,
       theme: riftTheme(),
+      scrollBehavior: const _DismissKeyboardOnScroll(),
       routerConfig: router,
       builder: (context, child) => Stack(
         children: [
@@ -162,4 +163,11 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+/// Dragging any scroll view (chat, lists, sheets) closes the keyboard, like Messages.
+class _DismissKeyboardOnScroll extends MaterialScrollBehavior {
+  const _DismissKeyboardOnScroll();
+  @override
+  ScrollViewKeyboardDismissBehavior getKeyboardDismissBehavior(BuildContext context) => ScrollViewKeyboardDismissBehavior.onDrag;
 }

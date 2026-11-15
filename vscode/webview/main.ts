@@ -48,26 +48,79 @@ const S = {
   slash: [] as string[],
   loading: false,
   followHint: undefined as { sessionId: string } | undefined,
+  // composer: model / effort / mode pickers and attachments
+  settings: { permissionMode: 'default' } as Settings,
+  models: [] as ModelInfo[],
+  files: [] as Attachment[],
+  images: [] as PastedImage[],
+  editorFile: undefined as Attachment | undefined,
+  includeEditor: true,
+  menu: undefined as undefined | 'mode' | 'model' | 'mention' | 'slash',
+  mention: { items: [] as Attachment[], index: 0, gen: 0 },
+  commands: { forSession: undefined as string | undefined, all: [] as Command[], items: [] as Command[], index: 0 },
 };
+
+interface Settings { model?: string; activeModel?: string; effort?: string; permissionMode: string }
+interface ModelInfo { value: string; resolvedModel?: string; displayName: string; description: string; supportedEffortLevels?: string[] }
+interface PastedImage { mediaType: string; data: string; url: string }
+interface Command { name: string; description: string; argumentHint: string }
+interface Attachment { path: string; dir?: boolean; startLine?: number; endLine?: number }
+
+const MODES = ['default', 'acceptEdits', 'auto', 'plan'] as const;
+const MODE_LABEL: Record<string, string> = { default: 'Ask before edits', acceptEdits: 'Edit automatically', auto: 'Auto mode', plan: 'Plan mode' };
+const MODE_DESC: Record<string, string> = {
+  default: 'Claude asks before editing files or running commands.',
+  acceptEdits: 'Claude edits files without asking. Commands still need approval.',
+  auto: 'Claude runs actions a safety check approves and pauses for your OK on anything risky.',
+  plan: 'Claude explores and proposes a plan without changing anything.',
+};
+const effortLabel = (e?: string) => (!e ? 'Auto' : e === 'xhigh' ? 'Extra high' : e[0].toUpperCase() + e.slice(1));
 
 // ---------------------------------------------------------------------------------------------
 // DOM skeleton
+
+const ICON_SEND = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_STOP = '<svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>';
+const ICON_PLUS = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 2.5v11M2.5 8h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+const ICON_SLASH = '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M9.5 4.8 6.5 11.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+const ICON_FILE = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 1.5h5L12.5 5v9.5h-8.5z M9 1.5V5h3.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+const ICON_FOLDER = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+const MODE_ICON: Record<string, string> = {
+  default: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M5 8V3.5a1 1 0 0 1 2 0V7m0-4.5v-.5a1 1 0 0 1 2 0V7m0-4a1 1 0 0 1 2 0v4m0-2.5a1 1 0 0 1 2 0V10a5 5 0 0 1-5 5 4.6 4.6 0 0 1-3.8-2L2.5 9.8a1 1 0 0 1 1.6-1.2L5 9.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  acceptEdits: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M9 1.5 3 9h4.5L7 14.5 13 7H8.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+  auto: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 1.5 2.5 3.5v4c0 3.4 2.3 6 5.5 7 3.2-1 5.5-3.6 5.5-7v-4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="m5.5 8 1.8 1.8L10.5 6.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  plan: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M5.5 2.5 1.5 4v9.5l4-1.5 5 1.5 4-1.5V2.5l-4 1.5zM5.5 2.5V12M10.5 4v9.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+};
 
 const app = document.getElementById('app')!;
 app.innerHTML = `
   <div class="banner" id="conn"></div>
   <div class="banner warn" id="quota"></div>
   <div class="banner info" id="follow"></div>
-  <div class="header"><span class="title" id="title"></span><span class="state" id="state"></span></div>
-  <div class="messages" id="messages"></div>
-  <div class="composer">
-    <div class="slash" id="slash"></div>
-    <textarea id="input" rows="1" placeholder="Ask Claude… (Enter to send, Shift+Enter for a new line)"></textarea>
-    <div class="row">
-      <span class="hint" id="hint"></span>
-      <button class="secondary" id="stop" title="Stop">Stop</button>
-      <button id="send" title="Send">Send</button>
+  <div class="header"><span class="title" id="title"></span></div>
+  <div class="stage">
+    <div class="messages" id="messages"></div>
+    <div class="welcome" id="welcome"></div>
+    <button class="jump" id="jump" title="Jump to latest">${ICON_SEND.replace('M8 13V3M3.5 7.5 8 3l4.5 4.5', 'M8 3v10M3.5 8.5 8 13l4.5-4.5')}</button>
+  </div>
+  <div class="working" id="working"><span class="spark">✻</span><span id="state"></span></div>
+  <div class="composer" id="composer">
+    <div class="menu" id="menu"></div>
+    <div class="box">
+      <div class="attachments" id="attachments"></div>
+      <textarea id="input" rows="1" placeholder="Ask Claude…  @ to attach files, / for commands"></textarea>
+      <div class="toolbar">
+        <button class="tb icon" id="attachBtn" title="Attach files">${ICON_PLUS}</button>
+        <button class="tb icon" id="slashBtn" title="Slash commands">${ICON_SLASH}</button>
+        <button class="tb hidden" id="usageBtn"></button>
+        <button class="pill" id="modelBtn" title="Model and effort"></button>
+        <span class="spacer"></span>
+        <button class="tb" id="modeBtn" title="Mode (Shift+Tab to cycle)"></button>
+        <button class="sq stop" id="stop" title="Stop">${ICON_STOP}</button>
+        <button class="sq send" id="send" title="Send (Enter)">${ICON_SEND}</button>
+      </div>
     </div>
+    <div class="hint" id="hint"></div>
   </div>`;
 const $ = (id: string) => document.getElementById(id)!;
 const messages = $('messages');
@@ -92,8 +145,78 @@ function nearBottom(): boolean {
 }
 
 function scrollToBottom(force = false): void {
-  if (force || nearBottom()) requestAnimationFrame(() => (messages.scrollTop = messages.scrollHeight));
+  if (force || nearBottom()) requestAnimationFrame(() => {
+    messages.scrollTop = messages.scrollHeight;
+    updateJump();
+  });
 }
+
+function updateJump(): void {
+  $('jump').classList.toggle('on', !nearBottom() && S.items.length > 0);
+}
+messages.addEventListener('scroll', updateJump, { passive: true });
+
+// ---- empty chat: what Rift can do, with starter prompts
+
+const STARTERS = [
+  'Give me a quick tour of this project',
+  'Review my uncommitted changes',
+  'Find and fix a bug in the file I have open',
+];
+
+function renderWelcome(): void {
+  const w = $('welcome');
+  const show = !!S.sessionId && !S.loading && S.items.length === 0;
+  w.classList.toggle('on', show);
+  if (!show || w.dataset.project === S.project) return;
+  w.dataset.project = S.project ?? '';
+  w.innerHTML = '';
+  w.append(el('div', 'wtitle', S.projectName ? `What should we build in ${S.projectName}?` : 'What should we build?'));
+  const list = el('div', 'starters');
+  for (const s of STARTERS) {
+    const b = el('button', 'starter', s);
+    b.onclick = () => {
+      input.value = s;
+      autosize();
+      updateSend();
+      input.focus();
+    };
+    list.append(b);
+  }
+  w.append(list);
+  const keys = el('div', 'wkeys');
+  keys.innerHTML = '<span><kbd>@</kbd> attach files</span><span><kbd>/</kbd> commands</span><span><kbd>⇧</kbd><kbd>Tab</kbd> switch mode</span>';
+  w.append(keys);
+}
+
+// ---- copy buttons (clipboard goes through the extension host)
+
+function copyButton(text: () => string, cls = 'copy'): HTMLButtonElement {
+  const b = el('button', cls, 'Copy');
+  b.title = 'Copy';
+  b.onclick = (e) => {
+    e.stopPropagation();
+    host.postMessage({ t: 'copy', text: text() });
+    b.textContent = 'Copied';
+    setTimeout(() => (b.textContent = 'Copy'), 1200);
+  };
+  return b;
+}
+
+// ---- elapsed time on the working line
+
+let busySince: number | undefined;
+function renderWorking(): void {
+  const busy = isBusy();
+  const waitingForUser = S.sessionState === 'waiting';
+  if (busy && busySince === undefined) busySince = Date.now();
+  if (!busy) busySince = undefined;
+  const secs = busySince ? Math.floor((Date.now() - busySince) / 1000) : 0;
+  const t = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`;
+  $('state').textContent = waitingForUser ? 'Waiting for you…' : `Working… ${t}`;
+  $('working').className = `working${busy ? ' on' : ''}${waitingForUser ? ' waiting' : ''}`;
+}
+setInterval(() => isBusy() && renderWorking(), 1000);
 
 function renderChrome(): void {
   const conn = $('conn');
@@ -122,13 +245,441 @@ function renderChrome(): void {
 
   $('title').textContent = S.project ? `${S.projectName}${S.title ? ' — ' + S.title : ''}` : 'Open a folder to use Rift';
   const busy = isBusy();
-  $('state').textContent = S.sessionState === 'waiting' ? 'waiting for you' : busy ? 'working…' : '';
-  $('state').className = `state ${busy ? 'busy' : ''}`;
+  renderWorking();
+  renderWelcome();
   ($('stop') as HTMLButtonElement).style.display = busy ? '' : 'none';
   const blocked = S.quota.status === 'exhausted' || S.conn !== 'connected' || !S.sessionId;
   input.disabled = blocked;
-  ($('send') as HTMLButtonElement).disabled = blocked;
-  $('hint').textContent = S.quota.status === 'exhausted' ? 'Quota reached' : '';
+  updateSend();
+  $('hint').textContent = S.quota.status === 'exhausted' ? 'Quota reached — prompting paused' : '';
+  renderToolbar();
+}
+
+// ---------------------------------------------------------------------------------------------
+// composer: mode / model pickers, attachments, @-mentions
+
+function currentModel(): ModelInfo | undefined {
+  const want = S.settings.model ?? 'default';
+  return S.models.find((m) => m.value === want) ?? S.models.find((m) => S.settings.activeModel && m.resolvedModel === S.settings.activeModel);
+}
+
+function modelLabel(): string {
+  const m = currentModel();
+  if (m) return m.displayName.replace(' (recommended)', '');
+  const v = S.settings.model;
+  return v ? v[0].toUpperCase() + v.slice(1) : 'Default';
+}
+
+function renderToolbar(): void {
+  const mode = S.settings.permissionMode;
+  const modeBtn = $('modeBtn');
+  modeBtn.innerHTML = MODE_ICON[mode] ?? MODE_ICON.default;
+  modeBtn.title = `${MODE_LABEL[mode] ?? mode} (Shift+Tab to cycle)`;
+  modeBtn.setAttribute('aria-label', MODE_LABEL[mode] ?? mode);
+  modeBtn.className = `tb icon${mode !== 'default' ? ' on' : ''}`;
+  const modelBtn = $('modelBtn');
+  modelBtn.innerHTML = '';
+  modelBtn.append(el('span', 'model-name', modelLabel()), el('span', 'effort', effortLabel(S.settings.effort)));
+  const disabled = !S.sessionId || S.conn !== 'connected';
+  for (const b of [modeBtn, modelBtn, $('attachBtn'), $('slashBtn')] as HTMLButtonElement[]) b.disabled = disabled;
+  renderUsage();
+  renderAttachments();
+}
+
+// ---------------------------------------------------------------------------------------------
+// plan usage: a ring for the 5-hour session window (details in the tooltip)
+
+interface UsageWindow { key: string; label: string; usedPercent: number; resetsAt?: number }
+let usage: { available: boolean; windows: UsageWindow[]; fetchedAt: number; stale?: boolean } | undefined;
+
+/** Small usage ring: track plus an arc for the used share, starting at 12 o'clock. */
+function usageRing(usedPercent: number): string {
+  const r = 6;
+  const c = 2 * Math.PI * r;
+  const used = Math.max(0, Math.min(100, usedPercent));
+  return `<svg class="ring" viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="${r}" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="2.2"/><circle cx="8" cy="8" r="${r}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="${((used / 100) * c).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 8 8)"/></svg>`;
+}
+
+function renderUsage(): void {
+  const b = $('usageBtn');
+  const w = usage?.available ? usage.windows.find((x) => x.key === 'five_hour') : undefined;
+  if (!usage?.available) {
+    b.className = 'tb hidden';
+    return;
+  }
+  // No live 5-hour window means nothing used in it yet.
+  const live = w?.resetsAt && w.resetsAt > Date.now() ? w : undefined;
+  const used = S.quota.status === 'exhausted' ? 100 : (live?.usedPercent ?? 0);
+  b.className = `tb icon usage${used >= 90 ? ' err' : used >= 70 ? ' warn' : ''}`;
+  b.innerHTML = usageRing(used);
+  const reset = live?.resetsAt ? ` · resets ${new Date(live.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+  b.title = `Plan usage (5-hour window): ${used}% used${reset}${usage.stale ? ' · may be out of date' : ''}. Click to refresh.`;
+}
+
+function acceptUsage(u: any): void {
+  if (!u || (usage && u.fetchedAt < usage.fetchedAt)) return;
+  usage = u;
+  renderUsage();
+}
+
+async function loadUsage(force = false): Promise<void> {
+  try {
+    acceptUsage(await rpc('usage.get', { force }));
+  } catch {
+    /* usage is best-effort */
+  }
+}
+setInterval(renderUsage, 30_000);
+
+function openSlash(): void {
+  if (!input.value.startsWith('/')) input.value = '/' + input.value;
+  input.focus();
+  input.setSelectionRange(1, 1);
+  input.dispatchEvent(new Event('input'));
+}
+
+function fileLabel(a: Attachment): string {
+  const name = a.path.split('/').pop() || a.path;
+  return a.startLine ? `${name}:${a.startLine}${a.endLine && a.endLine !== a.startLine ? `-${a.endLine}` : ''}` : name;
+}
+
+const sameFile = (a: Attachment, b: Attachment) => a.path === b.path && a.startLine === b.startLine && a.endLine === b.endLine;
+
+function fileChip(a: Attachment, opts: { onRemove?: () => void; onToggle?: () => void; off?: boolean; title?: string } = {}): HTMLElement {
+  const c = el('span', `fchip${opts.off ? ' off' : ''}${opts.onToggle ? ' editor' : ''}`);
+  c.title = opts.title ?? a.path + (a.startLine ? ` (lines ${a.startLine}-${a.endLine ?? a.startLine})` : '');
+  c.insertAdjacentHTML('beforeend', a.dir ? ICON_FOLDER : ICON_FILE);
+  c.append(el('span', 'fname', fileLabel(a)));
+  c.onclick = (e) => {
+    if ((e.target as HTMLElement).closest('.x')) return;
+    if (opts.onToggle) opts.onToggle();
+    else host.postMessage({ t: 'openFile', path: a.path });
+  };
+  if (opts.onRemove) {
+    const x = el('span', 'x', '×');
+    x.title = 'Remove';
+    x.onclick = opts.onRemove;
+    c.append(x);
+  }
+  return c;
+}
+
+function renderAttachments(): void {
+  const box = $('attachments');
+  box.innerHTML = '';
+  const ed = S.editorFile;
+  if (ed && !S.files.some((f) => sameFile(f, ed))) {
+    box.append(fileChip(ed, {
+      off: !S.includeEditor,
+      title: S.includeEditor ? `${ed.path} is shared with Claude — click to stop sharing` : `Click to share ${ed.path} with Claude`,
+      onToggle: () => {
+        S.includeEditor = !S.includeEditor;
+        renderAttachments();
+      },
+    }));
+  }
+  for (const f of S.files) box.append(fileChip(f, { onRemove: () => { S.files = S.files.filter((x) => x !== f); renderAttachments(); } }));
+  for (const img of S.images) {
+    const t = el('span', 'ithumb');
+    const i = el('img');
+    i.src = img.url;
+    const x = el('span', 'x', '×');
+    x.title = 'Remove';
+    x.onclick = () => {
+      S.images = S.images.filter((y) => y !== img);
+      renderAttachments();
+      updateSend();
+    };
+    t.append(i, x);
+    box.append(t);
+  }
+  box.style.display = box.childElementCount ? '' : 'none';
+}
+
+// ---- pasted images (sent as base64; the agent takes up to 4 per message in a 16 MB frame)
+
+const MAX_IMAGES = 4;
+const MAX_IMAGE_B64 = 3_500_000;
+const MAX_IMAGE_EDGE = 2000;
+
+const readDataUrl = (b: Blob) => new Promise<string>((res, rej) => {
+  const r = new FileReader();
+  r.onload = () => res(String(r.result));
+  r.onerror = () => rej(new Error('Could not read the pasted image'));
+  r.readAsDataURL(b);
+});
+
+const loadImage = (url: string) => new Promise<HTMLImageElement>((res, rej) => {
+  const i = new Image();
+  i.onload = () => res(i);
+  i.onerror = () => rej(new Error('Unsupported image'));
+  i.src = url;
+});
+
+async function encodeImage(f: Blob): Promise<PastedImage> {
+  let url = await readDataUrl(f);
+  const img = await loadImage(url);
+  const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
+  if (scale < 1 || url.length > MAX_IMAGE_B64 || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(f.type)) {
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    url = c.toDataURL('image/png');
+    if (url.length > MAX_IMAGE_B64) url = c.toDataURL('image/jpeg', 0.85);
+  }
+  const m = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+  if (!m || url.length > MAX_IMAGE_B64) throw new Error('Image is too large to send');
+  return { mediaType: m[1], data: m[2], url };
+}
+
+async function addImages(blobs: Blob[]): Promise<void> {
+  for (const b of blobs) {
+    if (S.images.length >= MAX_IMAGES) return notify(`Up to ${MAX_IMAGES} images per message`);
+    try {
+      S.images.push(await encodeImage(b));
+    } catch (e: any) {
+      notify(e.message);
+    }
+    renderAttachments();
+    updateSend();
+  }
+}
+
+function addFiles(files: Attachment[]): void {
+  for (const f of files) if (!S.files.some((x) => sameFile(x, f)) && S.files.length < 10) S.files.push(f);
+  renderAttachments();
+  input.focus();
+}
+
+/** Files sent with the next prompt: explicit attachments plus the editor's file/selection if shared. */
+function outgoingFiles(): Attachment[] {
+  const out = [...S.files];
+  if (S.includeEditor && S.editorFile && !out.some((f) => sameFile(f, S.editorFile!))) out.unshift(S.editorFile);
+  return out.map(({ path, startLine, endLine }) => ({ path, startLine, endLine }));
+}
+
+async function configure(p: Record<string, unknown>): Promise<void> {
+  if (!S.sessionId) return;
+  try {
+    S.settings = await rpc('session.configure', { id: S.sessionId, ...p });
+    renderToolbar();
+  } catch (e: any) {
+    notify(e.message);
+  }
+}
+
+function closeMenu(): void {
+  S.menu = undefined;
+  const m = $('menu');
+  m.className = 'menu';
+  m.innerHTML = '';
+}
+
+function openMenu(kind: 'mode' | 'model' | 'mention' | 'slash'): HTMLElement {
+  S.menu = kind;
+  const m = $('menu');
+  m.innerHTML = '';
+  m.className = `menu open ${kind}`;
+  return m;
+}
+
+function menuRow(title: string, desc: string, selected: boolean, onPick: () => void, icon?: string): HTMLElement {
+  const r = el('button', `mrow${selected ? ' sel' : ''}`);
+  if (icon) r.insertAdjacentHTML('beforeend', `<span class="mic">${icon}</span>`);
+  const t = el('span', 'mtext');
+  t.append(el('span', 'mtitle', title));
+  if (desc) t.append(el('span', 'mdesc', desc));
+  r.append(t);
+  if (selected) r.append(el('span', 'check', '✓'));
+  r.onclick = (e) => {
+    e.stopPropagation();
+    onPick();
+  };
+  return r;
+}
+
+function showModeMenu(): void {
+  if (S.menu === 'mode') return closeMenu();
+  const m = openMenu('mode');
+  m.append(el('div', 'mhead', 'Mode'));
+  for (const mode of MODES) {
+    m.append(menuRow(MODE_LABEL[mode], MODE_DESC[mode], S.settings.permissionMode === mode, () => {
+      closeMenu();
+      void configure({ permissionMode: mode });
+    }, MODE_ICON[mode]));
+  }
+  m.append(el('div', 'mfoot', 'Shift+Tab cycles modes'));
+}
+
+async function showModelMenu(): Promise<void> {
+  if (S.menu === 'model') return closeMenu();
+  const m = openMenu('model');
+  m.append(el('div', 'mhead', 'Model'));
+  if (!S.models.length) {
+    m.append(el('div', 'mdesc pad', 'Loading models…'));
+    try {
+      S.models = await rpc('session.models', { id: S.sessionId });
+    } catch (e: any) {
+      m.lastElementChild!.textContent = `Could not load models: ${e.message}`;
+      return;
+    }
+    if ((S.menu as string | undefined) !== 'model') return; // closed while loading
+  }
+  renderModelMenu();
+  renderToolbar();
+}
+
+function renderModelMenu(): void {
+  const m = openMenu('model');
+  m.append(el('div', 'mhead', 'Model'));
+  const list = el('div', 'mlist');
+  const cur = currentModel();
+  for (const mi of S.models) {
+    list.append(menuRow(mi.displayName, mi.description, mi === cur, async () => {
+      await configure({ model: mi.value });
+      renderModelMenu();
+    }));
+  }
+  m.append(list);
+  const efforts = cur?.supportedEffortLevels ?? [];
+  if (efforts.length) {
+    m.append(el('div', 'mhead', 'Effort'));
+    const seg = el('div', 'seg');
+    for (const e of [undefined, ...efforts]) {
+      const b = el('button', `segb${S.settings.effort === e ? ' on' : ''}`, effortLabel(e));
+      b.onclick = async (ev) => {
+        ev.stopPropagation();
+        await configure({ effort: e ?? null });
+        renderModelMenu();
+      };
+      seg.append(b);
+    }
+    m.append(seg, el('div', 'mfoot', 'Higher effort thinks longer and uses more of your plan. Auto uses the model default.'));
+  }
+}
+
+/** `@query` right before the cursor. */
+function mentionAt(): { start: number; query: string } | undefined {
+  const upto = input.value.slice(0, input.selectionStart ?? input.value.length);
+  const m = /(^|\s)@([^\s@]*)$/.exec(upto);
+  return m ? { start: m.index + m[1].length, query: m[2] } : undefined;
+}
+
+async function updateMention(): Promise<void> {
+  const at = mentionAt();
+  if (!at || !S.project) {
+    if (S.menu === 'mention') closeMenu();
+    return;
+  }
+  const gen = ++S.mention.gen;
+  let items: Attachment[];
+  try {
+    items = await rpc('fs.search', { project: S.project, query: at.query, limit: 12 });
+  } catch {
+    return;
+  }
+  if (gen !== S.mention.gen || !mentionAt()) return;
+  S.mention.items = items;
+  S.mention.index = 0;
+  renderMentionMenu();
+}
+
+function renderMentionMenu(): void {
+  const m = openMenu('mention');
+  if (!S.mention.items.length) {
+    m.append(el('div', 'mdesc pad', 'No matching files'));
+    return;
+  }
+  S.mention.items.forEach((a, i) => {
+    const r = el('button', `frow${i === S.mention.index ? ' active' : ''}`);
+    r.insertAdjacentHTML('beforeend', a.dir ? ICON_FOLDER : ICON_FILE);
+    const slash = a.path.lastIndexOf('/');
+    r.append(el('span', 'fname', a.path.slice(slash + 1)), el('span', 'fdir', slash > 0 ? a.path.slice(0, slash) : ''));
+    r.onmousedown = (e) => {
+      e.preventDefault(); // keep focus in the textarea
+      pickMention(a);
+    };
+    m.append(r);
+  });
+}
+
+function pickMention(a: Attachment): void {
+  const at = mentionAt();
+  if (at) {
+    const end = input.selectionStart ?? input.value.length;
+    input.value = input.value.slice(0, at.start) + input.value.slice(end);
+    input.setSelectionRange(at.start, at.start);
+  }
+  closeMenu();
+  addFiles([a]);
+  autosize();
+  updateSend();
+}
+
+// ---------------------------------------------------------------------------------------------
+// slash commands: real list from Claude Code (built-ins, skills, plugins), filtered as you type
+
+async function updateSlash(): Promise<void> {
+  const t = input.value;
+  if (!t.startsWith('/') || /\s/.test(t) || !S.sessionId) {
+    if (S.menu === 'slash') closeMenu();
+    return;
+  }
+  const C = S.commands;
+  if (C.forSession !== S.sessionId || !C.all.length) {
+    try {
+      C.all = await rpc('session.commands', { id: S.sessionId });
+      C.forSession = S.sessionId;
+    } catch {
+      C.all = S.slash.map((name) => ({ name, description: '', argumentHint: '' }));
+    }
+    if (!input.value.startsWith('/')) return;
+  }
+  const q = input.value.slice(1).toLowerCase();
+  const starts = C.all.filter((c) => c.name.toLowerCase().startsWith(q) || c.name.toLowerCase().split(':').pop()!.startsWith(q));
+  const contains = C.all.filter((c) => !starts.includes(c) && c.name.toLowerCase().includes(q));
+  C.items = [...starts, ...contains].slice(0, 60);
+  C.index = 0;
+  renderSlashMenu();
+}
+
+function renderSlashMenu(): void {
+  const m = openMenu('slash');
+  const C = S.commands;
+  if (!C.items.length) {
+    m.append(el('div', 'mdesc pad', 'No matching commands'));
+    return;
+  }
+  C.items.forEach((c, i) => {
+    const r = el('button', `crow${i === C.index ? ' active' : ''}`);
+    const name = el('span', 'cname', `/${c.name}`);
+    if (c.argumentHint) name.append(el('span', 'chint', ` ${c.argumentHint}`));
+    r.append(name, el('span', 'cdesc', c.description));
+    r.title = c.description;
+    r.onmousedown = (e) => {
+      e.preventDefault();
+      pickSlash(c);
+    };
+    m.append(r);
+  });
+  m.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+}
+
+function pickSlash(c: Command): void {
+  input.value = `/${c.name} `;
+  input.setSelectionRange(input.value.length, input.value.length);
+  closeMenu();
+  autosize();
+  updateSend();
+  input.focus();
+}
+
+function updateSend(): void {
+  const send = $('send') as HTMLButtonElement;
+  const empty = !input.value.trim() && !S.images.length;
+  send.disabled = input.disabled || empty;
+  send.style.display = isBusy() && empty ? 'none' : '';
 }
 
 const isBusy = () => ['running', 'waiting', 'starting'].includes(S.sessionState);
@@ -144,13 +695,35 @@ function renderItem(it: Item): HTMLElement {
 
 function buildItem(it: Item): HTMLElement {
   switch (it.kind) {
-    case 'user':
-      return el('div', 'msg user', it.text);
+    case 'user': {
+      const d = el('div', 'msg user');
+      const files: string[] = it.data?.files ?? [];
+      if (files.length) {
+        const row = el('div', 'ufiles');
+        for (const f of files) {
+          const m = /^(.*)#(\d+)-(\d+)$/.exec(f);
+          row.append(fileChip(m ? { path: m[1], startLine: +m[2], endLine: +m[3] } : { path: f.replace(/\/$/, ''), dir: f.endsWith('/') }));
+        }
+        d.append(row);
+      }
+      const nImages: number = it.data?.images ?? 0;
+      if (nImages) d.append(el('div', 'uimages', nImages === 1 ? '1 image attached' : `${nImages} images attached`));
+      d.append(document.createTextNode(it.text));
+      return d;
+    }
     case 'assistant': {
       const d = el('div', `msg assistant${it.streaming ? ' streaming' : ''}`);
       d.innerHTML = md(it.text);
       linkify(d);
-      return d;
+      if (!it.streaming) {
+        d.querySelectorAll('pre').forEach((pre) => {
+          const code = pre.querySelector('code') ?? pre;
+          pre.append(copyButton(() => code.textContent ?? '', 'copy code-copy'));
+        });
+      }
+      const row = bulleted(d, 'dot');
+      if (!it.streaming && it.text.trim()) row.append(copyButton(() => it.text, 'copy msg-copy'));
+      return row;
     }
     case 'tool':
       return toolCard(it);
@@ -166,7 +739,7 @@ function buildItem(it: Item): HTMLElement {
     case 'changes': {
       const files: any[] = it.data.files ?? [];
       const d = el('div', 'card changes');
-      d.append(el('div', 'card-title', `${files.length} file${files.length === 1 ? '' : 's'} changed in this prompt`));
+      d.append(el('div', 'card-title', `${files.length} file${files.length === 1 ? '' : 's'} changed`));
       for (const f of files) {
         const row = el('a', 'file');
         row.innerHTML = '';
@@ -179,8 +752,15 @@ function buildItem(it: Item): HTMLElement {
       return d;
     }
     case 'error':
-      return el('div', 'msg error', it.text);
+      return bulleted(el('div', 'msg error', it.text), 'dot err');
   }
+}
+
+/** Timeline row: status dot + content, like Claude Code's transcript. */
+function bulleted(content: HTMLElement, dotCls: string): HTMLElement {
+  const row = el('div', 'bullet');
+  row.append(el('span', dotCls), content);
+  return row;
 }
 
 /** Relative file paths in markdown links open in the editor. */
@@ -211,11 +791,10 @@ function toolSummary(name: string, input: any): string {
 }
 
 function toolCard(it: Item): HTMLElement {
-  const d = el('details', `card tool${it.isError ? ' error' : ''}`);
+  const d = el('details', `tool${it.isError ? ' error' : ''}`);
   const sum = el('summary');
   const name = it.text.startsWith('mcp__') ? 'Rift' : it.text;
-  sum.append(el('span', 'tool-name', name), el('span', 'tool-sum', toolSummary(it.text, it.data)));
-  if (!it.done) sum.append(el('span', 'spinner'));
+  sum.append(el('span', `dot ${!it.done ? 'run' : it.isError ? 'err' : 'ok'}`), el('span', 'tool-name', name), el('span', 'tool-sum', toolSummary(it.text, it.data)));
   const path = it.data?.file_path;
   if (path) {
     const open = el('a', 'link small', 'open');
@@ -225,21 +804,26 @@ function toolCard(it: Item): HTMLElement {
     };
     sum.append(open);
   }
+  sum.append(el('span', 'chev'));
   d.append(sum);
+  const body = el('div', 'tool-body');
   if (it.text === 'TodoWrite' && Array.isArray(it.data?.todos)) {
     const ul = el('ul', 'todos');
     for (const t of it.data.todos) ul.append(el('li', `todo ${t.status}`, t.content));
     d.open = true;
     d.append(ul);
-  } else if (it.text === 'Edit' && it.data?.old_string !== undefined) {
+    return d;
+  }
+  if (it.text === 'Edit' && it.data?.old_string !== undefined) {
     const pre = el('pre', 'diff');
     for (const l of String(it.data.old_string).split('\n')) pre.append(el('div', 'del', `- ${l}`));
     for (const l of String(it.data.new_string ?? '').split('\n')) pre.append(el('div', 'add', `+ ${l}`));
-    d.append(pre);
+    body.append(pre);
   } else {
-    d.append(el('pre', 'mono', JSON.stringify(it.data, null, 2)));
+    body.append(el('pre', 'mono', JSON.stringify(it.data, null, 2)));
   }
-  if (it.output) d.append(el('pre', `mono out${it.isError ? ' error' : ''}`, it.output));
+  if (it.output) body.append(el('pre', `mono out${it.isError ? ' error' : ''}`, it.output));
+  d.append(body);
   return d;
 }
 
@@ -259,7 +843,7 @@ function permissionCard(it: Item): HTMLElement {
     if (d.decisionReason) c.append(el('div', 'dim', d.decisionReason));
   }
   if (!it.resolution) {
-    const row = el('div', 'actions');
+    const row = el('div', 'choices');
     const respond = async (decision: string, message?: string) => {
       row.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = true));
       try {
@@ -273,13 +857,12 @@ function permissionCard(it: Item): HTMLElement {
     };
     if (isPlan) {
       const fb = el('textarea', 'feedback') as HTMLTextAreaElement;
-      fb.placeholder = 'What should change? (for Revise)';
-      c.append(fb);
-      row.append(button('Revise', 'secondary', () => respond('deny', fb.value.trim() || 'Please revise the plan.')), button('Approve', '', () => respond('allow')));
+      fb.placeholder = 'What should change? (for option 2)';
+      row.append(choice(1, 'Approve plan', true, () => respond('allow')), fb, choice(2, 'No, keep planning…', false, () => respond('deny', fb.value.trim() || 'Please revise the plan.')));
     } else {
-      row.append(button('Deny', 'secondary', () => respond('deny')));
-      if (d.canAlways) row.append(button('Always allow', 'secondary', () => respond('always')));
-      row.append(button('Allow', '', () => respond('allow')));
+      row.append(choice(1, 'Yes', true, () => respond('allow')));
+      if (d.canAlways) row.append(choice(2, "Yes, and don't ask again", false, () => respond('always')));
+      row.append(choice(d.canAlways ? 3 : 2, 'No', false, () => respond('deny')));
     }
     c.append(row);
   }
@@ -341,6 +924,14 @@ function questionCard(it: Item): HTMLElement {
   return c;
 }
 
+/** Numbered full-width option, like Claude Code's permission menu. */
+function choice(n: number, label: string, primary: boolean, onClick: () => void): HTMLButtonElement {
+  const b = el('button', `choice${primary ? ' primary' : ''}`);
+  b.append(el('span', 'n', String(n)), el('span', 'label', label));
+  b.onclick = onClick;
+  return b;
+}
+
 function button(label: string, cls: string, onClick: () => void): HTMLButtonElement {
   const b = el('button', cls, label);
   b.onclick = onClick;
@@ -357,6 +948,7 @@ function add(it: Item): void {
   }
   S.items.push(it);
   renderItem(it);
+  renderWelcome();
 }
 
 function apply(ev: any): void {
@@ -373,8 +965,11 @@ function apply(ev: any): void {
     case 'session.init':
       S.slash = d.slashCommands ?? [];
       break;
+    case 'session.settings':
+      S.settings = d;
+      break;
     case 'user.message':
-      add({ kind: 'user', text: d.text ?? '', data: {} });
+      add({ kind: 'user', text: d.text ?? '', data: { files: d.files, images: d.images } });
       scrollToBottom(true);
       break;
     case 'assistant.delta':
@@ -443,6 +1038,8 @@ function resetChat(): void {
   S.byId.clear();
   S.streaming = undefined;
   messages.innerHTML = '';
+  renderWelcome();
+  updateJump();
 }
 
 /** Loads a session: full conversation from Claude Code's transcript, then pending requests. */
@@ -451,6 +1048,7 @@ async function loadSession(summary: any): Promise<void> {
   S.sessionId = summary.id;
   S.title = summary.title ?? '';
   S.sessionState = summary.state ?? 'idle';
+  if (summary.settings) S.settings = summary.settings;
   S.followHint = undefined;
   S.loading = true;
   renderChrome();
@@ -459,7 +1057,7 @@ async function loadSession(summary: any): Promise<void> {
     if (t.length) {
       for (const m of t) {
         if (m.kind === 'tool') add({ kind: 'tool', id: m.id, text: m.name, data: m.input ?? {}, output: m.output, isError: m.isError, done: true });
-        else add({ kind: m.kind, text: m.text ?? '', data: {} });
+        else add({ kind: m.kind, text: m.text ?? '', data: { files: m.files } });
       }
     } else {
       const h: any[] = await rpc('session.history', { id: summary.id, limit: 300 });
@@ -511,13 +1109,26 @@ async function newSession(): Promise<void> {
 
 async function send(): Promise<void> {
   const text = input.value.trim();
-  if (!text || !S.sessionId) return;
+  if ((!text && !S.images.length) || !S.sessionId) return;
+  const files = outgoingFiles();
+  const kept = S.files;
+  const keptImages = S.images;
+  const images = S.images.map(({ mediaType, data }) => ({ mediaType, data }));
   input.value = '';
+  S.files = [];
+  S.images = [];
+  closeMenu();
   autosize();
+  updateSend();
+  renderAttachments();
   try {
-    await rpc('session.send', { id: S.sessionId, text });
+    await rpc('session.send', { id: S.sessionId, text, images: images.length ? images : undefined, files: files.length ? files : undefined });
   } catch (e: any) {
+    S.files = kept;
+    S.images = keptImages;
+    renderAttachments();
     input.value = text;
+    updateSend();
     notify(e.message);
   }
 }
@@ -532,26 +1143,90 @@ function autosize(): void {
 
 input.addEventListener('input', () => {
   autosize();
-  const t = input.value;
-  const box = $('slash');
-  box.innerHTML = '';
-  if (t.startsWith('/') && !t.includes(' ')) {
-    for (const c of S.slash.filter((c) => `/${c}`.startsWith(t)).slice(0, 8)) {
-      box.append(button(`/${c}`, 'chip', () => {
-        input.value = `/${c} `;
-        box.innerHTML = '';
-        input.focus();
-      }));
-    }
-  }
+  updateSend();
+  void updateMention();
+  void updateSlash();
 });
 input.addEventListener('keydown', (e) => {
+  if (S.menu === 'slash' && S.commands.items.length) {
+    const C = S.commands;
+    const n = C.items.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      C.index = (C.index + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      renderSlashMenu();
+      return;
+    }
+    if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+      e.preventDefault();
+      pickSlash(C.items[C.index]);
+      return;
+    }
+  }
+  if (S.menu === 'mention' && S.mention.items.length) {
+    const n = S.mention.items.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      S.mention.index = (S.mention.index + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      renderMentionMenu();
+      return;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      pickMention(S.mention.items[S.mention.index]);
+      return;
+    }
+  }
+  if (e.key === 'Escape' && S.menu) {
+    e.preventDefault();
+    closeMenu();
+    return;
+  }
+  if (e.key === 'Tab' && e.shiftKey) {
+    // Shift+Tab cycles modes, like Claude Code.
+    e.preventDefault();
+    const i = MODES.indexOf(S.settings.permissionMode as any);
+    void configure({ permissionMode: MODES[(i + 1) % MODES.length] });
+    return;
+  }
+  if (e.key === 'Backspace' && !input.value && (S.files.length || S.images.length)) {
+    if (S.images.length) S.images.pop();
+    else S.files.pop();
+    renderAttachments();
+    updateSend();
+    return;
+  }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     void send();
   }
 });
 $('send').onclick = () => void send();
+// Text pastes natively; screenshots and copied images become attachments.
+input.addEventListener('paste', (e) => {
+  const blobs = [...(e.clipboardData?.items ?? [])]
+    .filter((i) => i.kind === 'file' && i.type.startsWith('image/'))
+    .map((i) => i.getAsFile())
+    .filter((f): f is File => !!f);
+  if (!blobs.length) return;
+  e.preventDefault();
+  void addImages(blobs);
+});
+$('attachBtn').onclick = () => host.postMessage({ t: 'pickFiles' });
+$('slashBtn').onclick = openSlash;
+$('usageBtn').onclick = () => void loadUsage(true);
+$('modeBtn').onclick = (e) => {
+  e.stopPropagation();
+  showModeMenu();
+};
+$('modelBtn').onclick = (e) => {
+  e.stopPropagation();
+  void showModelMenu();
+};
+$('menu').onclick = (e) => e.stopPropagation();
+document.addEventListener('click', () => S.menu && S.menu !== 'mention' && S.menu !== 'slash' && closeMenu());
+input.addEventListener('blur', () => (S.menu === 'mention' || S.menu === 'slash') && setTimeout(closeMenu, 100));
+$('jump').onclick = () => scrollToBottom(true);
 $('stop').onclick = () => S.sessionId && rpc('session.interrupt', { id: S.sessionId }).catch((e) => notify(e.message));
 
 // ---------------------------------------------------------------------------------------------
@@ -578,6 +1253,7 @@ window.addEventListener('message', (e) => {
       if (m.hello?.quota) S.quota = m.hello.quota;
       renderChrome();
       if (S.conn === 'connected' && (projectChanged || reconnected || !S.sessionId)) void openProject();
+      if (reconnected) void loadUsage();
       return;
     }
     case 'event': {
@@ -585,6 +1261,10 @@ window.addEventListener('message', (e) => {
       if (ev.type === 'quota.state') {
         S.quota = ev.data;
         renderChrome();
+        return;
+      }
+      if (ev.type === 'usage.updated') {
+        acceptUsage(ev.data);
         return;
       }
       if (ev.type === 'session.focus' && ev.project === S.project && ev.data?.sessionId !== S.sessionId) {
@@ -599,6 +1279,13 @@ window.addEventListener('message', (e) => {
       if (ev.sessionId && ev.sessionId === S.sessionId) apply(ev);
       return;
     }
+    case 'editor':
+      S.editorFile = m.file ?? undefined;
+      renderAttachments();
+      return;
+    case 'attach':
+      addFiles(m.files ?? []);
+      return;
     case 'action':
       if (m.name === 'newSession') void newSession();
       if (m.name === 'openSession') void openSession(m.session);

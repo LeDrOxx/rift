@@ -94,7 +94,7 @@ class UsageNotifier extends Notifier<UsageSnapshot?> {
     final c = ref.watch(clientProvider);
     final conn = ref.watch(connStateProvider);
     if (c == null || conn != ConnState.connected) return stateOrNull;
-    final sub = c.events.where((e) => e.type == 'usage.updated').listen((e) => state = UsageSnapshot.fromJson(e.map));
+    final sub = c.events.where((e) => e.type == 'usage.updated').listen((e) => _accept(UsageSnapshot.fromJson(e.map)));
     final timer = Timer.periodic(const Duration(minutes: 2), (_) => refresh());
     ref.onDispose(() {
       sub.cancel();
@@ -109,8 +109,16 @@ class UsageNotifier extends Notifier<UsageSnapshot?> {
     if (c == null || !c.connected) return;
     try {
       final r = await c.call('usage.get', {'force': force});
-      state = UsageSnapshot.fromJson(Map<String, dynamic>.from(r as Map));
+      _accept(UsageSnapshot.fromJson(Map<String, dynamic>.from(r as Map)));
     } catch (_) {}
+  }
+
+  /// Pushes and `usage.get` replies can arrive out of order (e.g. around a reconnect): never let an
+  /// older reading replace a newer one.
+  void _accept(UsageSnapshot next) {
+    final cur = stateOrNull;
+    if (cur != null && cur.available && next.fetchedAt < cur.fetchedAt) return;
+    state = next;
   }
 }
 

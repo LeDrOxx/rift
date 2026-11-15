@@ -21,8 +21,8 @@ Five failed attempts from one address cause a 60-second lockout. Mismatched vers
 |---|---|
 | status | `status.get`, `app.visibility {foreground}` (notifications are suppressed while a phone is in the foreground) |
 | projects | `projects.list`, `projects.browse {path?}`, `projects.open {path}`, `projects.createFlutter {root,name}`, `projects.clone {root,url,name?}` |
-| files | `fs.list {project,path?}`, `fs.read {project,path}` |
-| sessions | `session.list {project}`, `session.start {project,resumeSdkId?}`, `session.resumeLast {project}`, `session.open {id}`, `session.send {id,text,images?}`, `session.interrupt {id}`, `session.history {id,beforeSeq?,limit?}`, `session.close {id}` |
+| files | `fs.list {project,path?}`, `fs.read {project,path}`, `fs.search {project,query,limit?}` → `[{path,dir}]` (for @-mentions) |
+| sessions | `session.list {project}`, `session.start {project,resumeSdkId?}`, `session.resumeLast {project}`, `session.open {id}`, `session.send {id,text,images?,files?}`, `session.configure {id,model?,effort?,permissionMode?}` → settings, `session.commands {id}` → `[{name,description,argumentHint}]`, `session.models {id}` → `[{value,resolvedModel?,displayName,description,supportedEffortLevels?}]`, `session.interrupt {id}`, `session.history {id,beforeSeq?,limit?}`, `session.close {id}` |
 | interactive | `permission.respond {sessionId,id,decision: allow\|always\|deny,message?}`, `question.answer {sessionId,id,answers}` |
 | changes | `changes.get`, `changes.between {from,to}`, `changes.diff {file,from?,to?}`, `changes.discard {file}` → `{undo}`, `changes.undoDiscard {tree,file}`, `changes.commit {message,files?}`, `changes.push`, `changes.init` (all take `project`) |
 | devices | `devices.list`, `devices.boot {id,headless?}`, `devices.shutdown {id}` |
@@ -36,7 +36,11 @@ Five failed attempts from one address cause a 60-second lockout. Mismatched vers
   - `tool.start`, `tool.result`
   - `permission.request {id,kind: permission|plan,toolName,input,canAlways}`, `question.request {id,questions}`, `permission.resolved`
   - `turn.result`, `turn.changes {before,after,files}`
-  - `session.init`, `session.state` (transient), `session.error`
+  - `session.init`, `session.state` (transient), `session.settings {model?,activeModel?,effort?,permissionMode}` (transient), `session.error`
+
+### Composer settings & attachments
+- `session.open`, `session.start` and `session.resumeLast` return `settings` (same shape as `session.settings`). `model` is the picked alias (`opus`, `sonnet`…; unset = Claude Code's default), `activeModel` the concrete id Claude Code reported. Model and effort picked with `session.configure` become the defaults for new sessions. `permissionMode` is `default` (ask before edits), `acceptEdits`, `auto` (Claude Code's classifier approves safe tool calls; anything it won't auto-approve arrives as a normal `permission.request`) or `plan`. Claude can change it itself (approving a plan), which publishes `session.settings`.
+- `files` in `session.send` is `[{path, startLine?, endLine?}]`, at most 10, relative to the project. The agent reads them (folders become a listing) and sends them with the prompt. `user.message` then carries `files: ["path" | "path#start-end"]`, and so do transcript `user` items.
 - **Quota:** `quota.state {status: ok|warning|exhausted, resetsAt?}` (transient). The current state is also returned by `hello` and `quota.get`.
 - **Workspace:**
   - `changes.updated {files}`, `devices.changed`

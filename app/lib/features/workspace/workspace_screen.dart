@@ -55,7 +55,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         s = await c.call('session.resumeLast', {'project': _info!.path}) as Map;
       }
       _chat?.dispose();
-      _chat = ChatController(c, s['id'] as String);
+      _chat = ChatController(c, s['id'] as String, project: _info!.path);
       await _chat!.start();
       _nav?.cancel();
       _nav = c.events.where((e) => e.type == 'ui.navigate' && e.project == _info!.path).listen((e) {
@@ -88,7 +88,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       builder: (c) => FractionallySizedBox(
         heightFactor: 0.7,
         child: ListView(children: [
-          ListTile(leading: const Icon(Icons.add, color: RiftColors.accent), title: const Text('New session', style: TextStyle(color: RiftColors.accent)), onTap: () => Navigator.pop(c, 'new')),
+          ListTile(leading: const Icon(Icons.add, color: RiftColors.accentText), title: const Text('New session', style: TextStyle(color: RiftColors.accentText)), onTap: () => Navigator.pop(c, 'new')),
           const Divider(),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -96,13 +96,13 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           ),
           for (final s in list)
             ListTile(
-              leading: Icon(s.origin == 'desk' ? Icons.desktop_mac_outlined : Icons.phone_iphone, size: 20, color: s.id == _chat?.sessionId ? RiftColors.accent : RiftColors.textDim),
+              leading: Icon(s.origin == 'desk' ? Icons.desktop_mac_outlined : Icons.phone_iphone, size: 20, color: s.id == _chat?.sessionId ? RiftColors.accentText : RiftColors.textDim),
               title: Text(s.title ?? 'Untitled', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: s.id == _chat?.sessionId ? FontWeight.w600 : null)),
               subtitle: Text(
                 '${_ago(s.updatedAt)} · ${s.origin == 'desk' ? 'Mac (VS Code / terminal)' : 'Rift'}${s.state == 'running' || s.state == 'waiting' ? ' · running' : ''}',
                 style: const TextStyle(fontSize: 12, color: RiftColors.textDim),
               ),
-              trailing: s.state == 'running' || s.state == 'waiting' ? const Icon(Icons.circle, size: 8, color: RiftColors.claude) : null,
+              trailing: s.state == 'running' || s.state == 'waiting' ? const Icon(Icons.circle, size: 8, color: RiftColors.accentText) : null,
               onTap: () => Navigator.pop(c, s),
             ),
         ]),
