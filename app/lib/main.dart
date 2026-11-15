@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'core/providers.dart';
 import 'core/storage.dart';
@@ -66,6 +67,8 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Keep the iPhone from dimming/locking while Rift is open (iOS only honours this in the foreground).
+    WakelockPlus.enable();
     _unlock();
     _links.getInitialLink().then((u) => u != null ? _openLink(u) : null);
     _linkSub = _links.uriLinkStream.listen(_openLink);
@@ -99,6 +102,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
       _backgroundedAt = DateTime.now();
       client?.setForeground(false);
     } else if (s == AppLifecycleState.resumed) {
+      WakelockPlus.enable();
       client?.setForeground(true);
       final away = _backgroundedAt == null ? Duration.zero : DateTime.now().difference(_backgroundedAt!);
       if (away > const Duration(seconds: 60)) {

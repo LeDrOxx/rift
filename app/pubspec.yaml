@@ -46,6 +46,7 @@ dependencies:
   re_highlight: ^0.0.3
   flutter_markdown_plus: ^1.0.12
   url_launcher: ^6.3.3
+  wakelock_plus: ^1.8.2
 
 dev_dependencies:
   flutter_test:

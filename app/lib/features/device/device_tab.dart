@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../../core/models.dart';
 import '../../core/providers.dart';
@@ -11,6 +10,7 @@ import '../../core/rpc_client.dart';
 import '../../core/storage.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import 'mirror_view.dart';
 import 'video_client.dart';
 
 /// Live simulator/emulator + run controls. Buttons here never use Claude quota.
@@ -33,7 +33,6 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
   final _logs = <({String line, bool error})>[];
   late final VideoClient _video;
   final List<StreamSubscription> _subs = [];
-  final _pointerIds = <int, int>{};
 
   @override
   bool get wantKeepAlive => true;
@@ -137,20 +136,6 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
           await _video.connect();
         }
       });
-
-  void _sendTouch(PointerEvent e, String action, Size box) {
-    final w = _video.width, h = _video.height;
-    if (w == 0 || h == 0) return;
-    // Map from the widget box (video letterboxed with BoxFit.contain) to 0..1 video coords.
-    final scale = (box.width / w < box.height / h) ? box.width / w : box.height / h;
-    final vw = w * scale, vh = h * scale;
-    final ox = (box.width - vw) / 2, oy = (box.height - vh) / 2;
-    final x = (e.localPosition.dx - ox) / vw, y = (e.localPosition.dy - oy) / vh;
-    if (action == 'down' && (x < 0 || x > 1 || y < 0 || y > 1)) return;
-    final id = _pointerIds.putIfAbsent(e.pointer, () => _pointerIds.length);
-    if (action == 'up' || action == 'cancel') _pointerIds.remove(e.pointer);
-    _video.input({'type': 'touch', 'action': action, 'x': x.clamp(0.0, 1.0), 'y': y.clamp(0.0, 1.0), 'pointer': id});
-  }
 
   void _button(String b) {
     HapticFeedback.selectionClick();
@@ -298,36 +283,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                 ]),
               );
             }
-            return LayoutBuilder(builder: (context, box) {
-              final size = Size(box.maxWidth, box.maxHeight);
-              return Stack(children: [
-                Positioned.fill(
-                  child: Listener(
-                    onPointerDown: (e) => _sendTouch(e, 'down', size),
-                    onPointerMove: (e) => _sendTouch(e, 'move', size),
-                    onPointerUp: (e) => _sendTouch(e, 'up', size),
-                    onPointerCancel: (e) => _sendTouch(e, 'cancel', size),
-                    child: RTCVideoView(_video.renderer, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain),
-                  ),
-                ),
-                if (_video.state != 'connected')
-                  Positioned(
-                    top: 8,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: Chip(
-                        label: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: size.width - 80),
-                          child: Text(_video.state == 'failed' ? (_video.error ?? 'Video failed') : 'Connecting video…', maxLines: 3),
-                        ),
-                        onDeleted: _video.state == 'failed' ? () => _video.connect(force: true).catchError((_) {}) : null,
-                        deleteIcon: const Icon(Icons.refresh, size: 16),
-                      ),
-                    ),
-                  ),
-              ]);
-            });
+            return MirrorSurface(video: _video);
           },
         ),
       ),
@@ -343,6 +299,14 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
               IconButton(tooltip: 'Rotate', icon: const Icon(Icons.screen_rotation), onPressed: () => _button('rotate')),
               IconButton(tooltip: 'Type', icon: const Icon(Icons.keyboard_outlined), onPressed: _type),
               IconButton(tooltip: 'Lock', icon: const Icon(Icons.lock_outline), onPressed: () => _button('lock')),
+              IconButton(
+                tooltip: 'Full screen',
+                icon: const Icon(Icons.fullscreen),
+                onPressed: () => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(
+                  fullscreenDialog: true,
+                  builder: (_) => FullscreenMirror(video: _video, platform: d.platform, onType: (_) => _type()),
+                )),
+              ),
             ]),
           ),
         ),
