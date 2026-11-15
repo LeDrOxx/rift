@@ -11,3 +11,5 @@ app/ios/Pods/
 app/ios/.symlinks/
 app/android/.gradle/
 app/android/local.properties
+vscode/dist/
+vscode/*.vsix

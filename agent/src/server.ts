@@ -27,6 +27,8 @@ const MAX_WATCHERS = 5;
 interface Conn {
   id: string;
   ws: WebSocket;
+  /** 'phone' (Rift iOS app) or 'vscode' (Rift extension on the Mac). */
+  client: 'phone' | 'vscode';
   deviceId?: string;
   deviceName?: string;
   foreground: boolean;
@@ -63,7 +65,9 @@ export class RiftServer {
     this.sessions.mcpServer = riftMcpServer({ devices: this.devices, runner: this.runner, streams: this.streams, bus: this.bus });
     this.sessions.hooks.onTurnEnd = (s, changed) => this.autoReload(s.project, changed);
     this.devices.on('change', () => void this.devices.list().then((d) => this.bus.publish('devices.changed', d)));
-    notifier.phoneActive = () => [...this.conns.values()].some((c) => c.deviceId && c.foreground);
+    // Pushes are for when you're away from the desk: only an iPhone with Rift on screen suppresses
+    // them (VS Code being open on the Mac says nothing about where you are).
+    notifier.phoneActive = () => [...this.conns.values()].some((c) => c.deviceId && c.client === 'phone' && c.foreground);
     this.bus.on('event', (ev: RiftEvent) => this.fanout(ev));
     this.handlers = this.buildHandlers();
   }
@@ -121,7 +125,7 @@ export class RiftServer {
   // connections
 
   private onConnection(ws: WebSocket, req: IncomingMessage): void {
-    const conn: Conn = { id: randomUUID(), ws, foreground: true, alive: true };
+    const conn: Conn = { id: randomUUID(), ws, client: 'phone', foreground: true, alive: true };
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? 'local');
     this.conns.set(conn.id, conn);
     ws.on('pong', () => (conn.alive = true));
@@ -178,6 +182,7 @@ export class RiftServer {
     }
     conn.deviceId = dev.id;
     conn.deviceName = dev.name;
+    conn.client = p.client === 'vscode' ? 'vscode' : 'phone';
     // Replay what this phone missed while disconnected (durable events only).
     const missed = typeof p.lastSeq === 'number' && p.lastSeq >= 0 ? this.bus.since(p.lastSeq, 2000) : [];
     setImmediate(() => missed.forEach((ev) => this.send(conn, { jsonrpc: '2.0', method: 'event', params: ev })));
@@ -312,10 +317,10 @@ export class RiftServer {
 
       // sessions
       'session.list': (p) => this.sessions.list(this.project(p)),
-      'session.start': (p) => {
+      'session.start': (p, conn) => {
         const project = this.project(p);
         const s = this.sessions.start(project, p.resumeSdkId ? String(p.resumeSdkId) : undefined);
-        this.projects.setLastSession(project, s.id);
+        this.focus(project, s.id, conn);
         return s.summary();
       },
       /** Opens the project's last session (or a new one) — used when entering a workspace. */
@@ -332,9 +337,9 @@ export class RiftServer {
         this.projects.setLastSession(project, s.id);
         return { ...s.summary(), pending: this.pendingOf(s.id) };
       },
-      'session.open': (p) => {
+      'session.open': (p, conn) => {
         const s = this.sessions.ensure(String(p.id));
-        this.projects.setLastSession(s.project, s.id);
+        this.focus(s.project, s.id, conn);
         return { ...s.summary(), pending: this.pendingOf(s.id) };
       },
       'session.send': async (p) => {
@@ -457,6 +462,13 @@ export class RiftServer {
       'devices.paired': () => this.auth.list(),
       'devices.revoke': (p) => ({ revoked: this.auth.revoke(String(p.id)) }),
     };
+  }
+
+  /** The project's current session changed on one screen: remember it and tell the other screens. */
+  private focus(project: string, sessionId: string, conn: Conn): void {
+    if (this.projects.lastSession(project) === sessionId) return;
+    this.projects.setLastSession(project, sessionId);
+    this.bus.publish('session.focus', { sessionId, by: conn.client }, { project });
   }
 
   private pendingOf(sessionId: string) {

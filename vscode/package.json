@@ -1,0 +1,96 @@
+{
+  "name": "rift",
+  "displayName": "Rift",
+  "description": "Claude Code chat shared live with the Rift iPhone app — same session on your Mac and your phone.",
+  "version": "0.1.0",
+  "publisher": "rift-local",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "rift",
+          "title": "Rift",
+          "icon": "media/rift.svg"
+        }
+      ]
+    },
+    "views": {
+      "rift": [
+        {
+          "type": "webview",
+          "id": "rift.chat",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "rift.newSession",
+        "title": "Rift: New Session",
+        "icon": "$(add)"
+      },
+      {
+        "command": "rift.pickSession",
+        "title": "Rift: Switch Session",
+        "icon": "$(history)"
+      },
+      {
+        "command": "rift.reconnect",
+        "title": "Rift: Reconnect to Agent"
+      },
+      {
+        "command": "rift.repair",
+        "title": "Rift: Re-pair this VS Code"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "rift.pickSession",
+          "when": "view == rift.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rift.newSession",
+          "when": "view == rift.chat",
+          "group": "navigation@2"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc -p . --noEmit",
+    "package": "node build.mjs && vsce package --no-dependencies --allow-missing-repository --skip-license -o rift.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/vscode": "^1.146.0",
+    "@types/ws": "^8.18.2",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "dompurify": "^3.4.18",
+    "marked": "^18.2.0",
+    "ws": "^8.23.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}
