@@ -30,16 +30,48 @@ String resetIn(int? resetsAt) {
   return 'resets in $dur ($when)';
 }
 
-/// Compact "% left" ring for the chat app bar. Shows the window that will stop you first.
-class UsageGauge extends ConsumerWidget {
+String resetRemaining(int? resetsAt) {
+  if (resetsAt == null) return '5-hour';
+  final at = DateTime.fromMillisecondsSinceEpoch(resetsAt);
+  final left = at.difference(DateTime.now());
+  if (left.isNegative) return 'resetting…';
+  if (left.inDays > 0) return '${left.inDays}d ${left.inHours % 24}h';
+  if (left.inHours > 0) return '${left.inHours}h ${left.inMinutes % 60}m';
+  if (left.inMinutes > 0) return '${left.inMinutes}m';
+  return '< 1m';
+}
+
+/// Compact "% left" ring for the chat app bar. Shows the 5-hour session window; tap for all windows.
+class UsageGauge extends ConsumerStatefulWidget {
   const UsageGauge({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<UsageGauge> createState() => _UsageGaugeState();
+}
+
+class _UsageGaugeState extends ConsumerState<UsageGauge> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 30), (_) => mounted ? setState(() {}) : null);
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final u = ref.watch(usageProvider);
     final quota = ref.watch(quotaProvider);
-    final w = u?.tightest;
-    if (u == null || !u.available || w == null) {
+    // Always preview the 5-hour session window; weekly and others live in the details sheet.
+    // No five_hour entry means no active session window, i.e. nothing used yet.
+    final w = u?.windows.where((w) => w.key == 'five_hour').firstOrNull ?? UsageWindow(key: 'five_hour', label: 'Session (5-hour)', usedPercent: 0);
+    if (u == null || !u.available) {
       return IconButton(tooltip: 'Plan usage', icon: const Icon(Icons.data_usage, color: RiftColors.textDim), onPressed: () => _open(context));
     }
     final used = quota.exhausted ? 100 : w.usedPercent;
@@ -58,7 +90,7 @@ class UsageGauge extends ConsumerWidget {
           const SizedBox(width: 6),
           Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('${100 - used}% left', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
-            Text(w.key == 'five_hour' ? '5-hour' : w.key == 'seven_day' ? 'weekly' : w.label, style: const TextStyle(fontSize: 9.5, color: RiftColors.textDim)),
+            Text(w.key == 'five_hour' ? resetRemaining(w.resetsAt) : w.key == 'seven_day' ? 'weekly' : w.label, style: const TextStyle(fontSize: 9.5, color: RiftColors.textDim)),
           ]),
         ]),
       ),
