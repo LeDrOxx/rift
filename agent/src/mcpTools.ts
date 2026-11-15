@@ -20,7 +20,7 @@ export function riftMcpServer(deps: { devices: Devices; runner: FlutterRunner; s
       version: '0.1.0',
       tools: [
         tool('list_devices', 'List iOS simulators and Android emulators on this Mac with their state.', {}, async () => {
-          const list = await deps.devices.list();
+          const list = await deps.devices.list({ all: true });
           return text(list.map((d) => `${d.id}\t${d.platform}\t${d.name}\t${d.os ?? ''}\t${d.state}`).join('\n') || 'No devices');
         }),
         tool(

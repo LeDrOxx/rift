@@ -57,6 +57,10 @@ export const NAMED_KEYS: Record<string, number> = {
   up: 82,
 };
 const ORIENTATIONS = ['PORTRAIT', 'LANDSCAPE_LEFT', 'PORTRAIT_UPSIDE_DOWN', 'LANDSCAPE_RIGHT'];
+/** idb sends ~fps frames even for a static screen, so this long without data means the stream is stuck. */
+const STALL_MS = 5000;
+/** Minimum gap between automatic recoveries, so a broken simulator doesn't respawn the companion in a loop. */
+const RECOVER_GAP_MS = 10_000;
 
 /**
  * iOS Simulator via idb_companion: H.264 straight from the simulator framebuffer (works with the
@@ -68,35 +72,71 @@ export class IdbSource extends StreamSource {
   private client: any;
   private video: any;
   private hid: any;
-  private sock: string;
+  private sock = '';
+  private spawns = 0;
   private points = { w: 0, h: 0 };
   private orientation = 0;
   private quality: Quality = 'balanced';
   private stopped = false;
+  private lastData = 0;
+  private lastRecover = 0;
+  private recovering = false;
+  private watchdog?: NodeJS.Timeout;
 
   constructor(readonly udid: string) {
     super();
-    this.sock = join(tmpdir(), `rift-idb-${udid.slice(0, 8)}.sock`);
   }
 
   async start(quality: Quality): Promise<void> {
     this.quality = quality;
     this.stopped = false;
+    await this.connect();
+    clearInterval(this.watchdog);
+    this.watchdog = setInterval(() => {
+      if (Date.now() - this.lastData > STALL_MS) void this.recover('no video for 5 s');
+    }, 1000);
+  }
+
+  private async connect(): Promise<void> {
     await this.ensureCompanion();
     const desc: any = await new Promise((res, rej) => this.client.describe({}, (e: any, r: any) => (e ? rej(e) : res(r))));
     const sd = desc.target_description.screen_dimensions;
     this.points = { w: sd.width_points, h: sd.height_points };
-    const p = PRESETS[quality];
+    const p = PRESETS[this.quality];
     this.setSize(Math.round(sd.width * p.scale), Math.round(sd.height * p.scale));
     this.startVideo();
   }
 
+  /**
+   * A companion bound to the simulator display keeps running but goes silent once that display
+   * changes (e.g. while an app is being installed and launched). Replace it with a fresh one.
+   */
+  private async recover(reason: string): Promise<void> {
+    if (this.stopped || this.recovering || Date.now() - this.lastRecover < RECOVER_GAP_MS) return;
+    this.recovering = true;
+    this.lastRecover = Date.now();
+    console.error(`[idb] restarting video (${reason})`);
+    try {
+      this.teardown();
+      await this.connect();
+    } catch (e) {
+      if (!this.stopped) this.emit('error', new Error(`video restart failed: ${(e as Error).message}`));
+    } finally {
+      this.recovering = false;
+      this.lastData = Date.now(); // give the new stream (or the next attempt) a full stall window
+    }
+  }
+
   private async ensureCompanion(): Promise<void> {
     if (this.client) return;
+    // A fresh path per companion: a replaced companion may unlink its socket as it exits.
+    this.sock = join(tmpdir(), `rift-idb-${this.udid.slice(0, 8)}-${this.spawns++ % 10}.sock`);
     if (existsSync(this.sock)) rmSync(this.sock);
-    this.companion = spawn(TOOLS.idbCompanion, ['--udid', this.udid, '--grpc-domain-sock', this.sock], { env: toolEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
-    this.companion.on('exit', (code) => {
-      if (!this.stopped) this.emit('error', new Error(`idb_companion exited (${code})`));
+    const proc = spawn(TOOLS.idbCompanion, ['--udid', this.udid, '--grpc-domain-sock', this.sock], { env: toolEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    this.companion = proc;
+    proc.on('exit', (code) => {
+      // Ignore companions we replaced or stopped on purpose.
+      if (!this.stopped && this.companion === proc) this.emit('error', new Error(`idb_companion exited (${code})`));
     });
     for (let i = 0; i < 100 && !existsSync(this.sock); i++) await new Promise((r) => setTimeout(r, 100));
     if (!existsSync(this.sock)) throw new Error('idb_companion did not start');
@@ -109,15 +149,20 @@ export class IdbSource extends StreamSource {
   private startVideo(): void {
     const p = PRESETS[this.quality];
     const splitter = new AnnexBSplitter((frame, key) => this.emit('frame', frame, key));
-    this.video = this.client.video_stream();
-    this.video.on('data', (m: any) => {
-      if (m.payload?.data?.length) splitter.push(m.payload.data);
+    const video = this.client.video_stream();
+    this.video = video;
+    this.lastData = Date.now();
+    const current = () => !this.stopped && this.video === video;
+    video.on('data', (m: any) => {
+      if (!m.payload?.data?.length) return;
+      this.lastData = Date.now();
+      splitter.push(m.payload.data);
     });
-    this.video.on('error', (e: any) => {
-      if (!this.stopped && e.code !== grpc.status.CANCELLED) this.emit('error', new Error(`video: ${e.details ?? e.message}`));
+    video.on('error', (e: any) => {
+      if (current() && e.code !== grpc.status.CANCELLED) this.emit('error', new Error(`video: ${e.details ?? e.message}`));
     });
-    this.video.on('end', () => !this.stopped && this.emit('end'));
-    this.video.write({
+    video.on('end', () => current() && !this.recovering && this.emit('end'));
+    video.write({
       start: { fps: p.fps, format: 'H264', scale_factor: p.scale, avg_bitrate: p.bitrate, key_frame_rate: 1, compression_quality: 0.2 },
     });
   }
@@ -129,10 +174,14 @@ export class IdbSource extends StreamSource {
 
   private hidStream(): any {
     if (!this.hid) {
-      this.hid = this.client.hid((e: any) => {
-        if (e && !this.stopped) console.error('[idb] hid:', e.details ?? e.message);
-        this.hid = undefined;
+      const hid = this.client.hid((e: any) => {
+        if (this.hid === hid) this.hid = undefined;
+        if (!e || this.stopped) return;
+        const msg = String(e.details ?? e.message);
+        console.error('[idb] hid:', msg);
+        if (/display changed/i.test(msg)) void this.recover('simulator display changed');
       });
+      this.hid = hid;
     }
     return this.hid;
   }
@@ -194,20 +243,28 @@ export class IdbSource extends StreamSource {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    clearInterval(this.watchdog);
+    this.teardown();
+  }
+
+  /** Closes the streams, client and companion (stop() and recover() both use this). */
+  private teardown(): void {
+    const video = this.video, hid = this.hid, companion = this.companion;
+    this.video = this.hid = this.companion = undefined;
     try {
-      this.video?.write({ stop: {} });
-      this.video?.end();
+      video?.write({ stop: {} });
+      video?.end();
     } catch {
       /* already closed */
     }
     try {
-      this.hid?.end();
+      hid?.end();
     } catch {
       /* already closed */
     }
     this.client?.close();
     this.client = undefined;
-    this.companion?.kill('SIGTERM');
-    if (existsSync(this.sock)) rmSync(this.sock, { force: true });
+    companion?.kill('SIGTERM');
+    if (this.sock && existsSync(this.sock)) rmSync(this.sock, { force: true });
   }
 }

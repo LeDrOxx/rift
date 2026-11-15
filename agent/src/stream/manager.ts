@@ -41,9 +41,11 @@ export class StreamManager {
     return { device: this.device, quality: this.quality, width: this.source?.width ?? 0, height: this.source?.height ?? 0, viewers: this.peers.size };
   }
 
-  async start(device: Device, quality: Quality = this.quality): Promise<void> {
+  /** `restart` replaces a running source even when nothing changed (the phone's "Refresh video"). */
+  async start(device: Device, quality: Quality = this.quality, restart = false): Promise<void> {
     if (device.state !== 'booted') throw new RpcError('NOT_BOOTED', 'Boot the device first');
-    if (this.source && this.device?.id === device.id && this.quality === quality) return;
+    if (!restart && this.source && this.device?.id === device.id && this.quality === quality) return;
+    if (restart) console.error(`[stream] restarting video for ${device.name}`);
     await this.stopSource();
     this.quality = quality;
     this.device = device;

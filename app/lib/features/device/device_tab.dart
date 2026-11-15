@@ -27,6 +27,8 @@ class DeviceTab extends ConsumerStatefulWidget {
 class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveClientMixin {
   List<DeviceInfo> _devices = [];
   String? _selected;
+  /// A device picked from "Show all devices" that isn't in the short list (yet: it joins it once booted).
+  DeviceInfo? _picked;
   String _quality = 'balanced';
   RunningApp? _app;
   /// Launch configurations from the project's .vscode/launch.json (shared with VS Code).
@@ -54,7 +56,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
       _c.events.listen((e) {
         switch (e.type) {
           case 'devices.changed':
-            setState(() => _devices = ((e.data as List?) ?? []).map((d) => DeviceInfo.fromJson(Map<String, dynamic>.from(d as Map))).toList());
+            setState(() => _setDevices((e.data as List?) ?? const []));
           case 'app.state' when e.project == widget.project:
             setState(() => _app = RunningApp.fromJson(e.map));
           case 'app.log' when e.project == widget.project:
@@ -103,13 +105,13 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
       final stream = await _c.call('stream.get') as Map;
       final cfg = widget.isFlutter ? await _c.call('app.configs', {'project': widget.project}).catchError((_) => null) as Map? : null;
       setState(() {
-        _devices = r.map((d) => DeviceInfo.fromJson(Map<String, dynamic>.from(d as Map))).toList();
         _app = app == null ? null : RunningApp.fromJson(Map<String, dynamic>.from(app as Map));
         _streamingId = (stream['device'] as Map?)?['id'] as String?;
         _configs = [for (final c in (cfg?['configs'] as List?) ?? const []) (c as Map)['name'] as String];
         _config = _configs.contains(_config) ? _config : cfg?['selected'] as String?;
         _video.knownSize((stream['width'] as num?)?.toInt() ?? 0, (stream['height'] as num?)?.toInt() ?? 0);
-        _selected ??= widget.preferDeviceId ?? _streamingId ?? _devices.where((d) => d.booted).firstOrNull?.id ?? _devices.firstOrNull?.id;
+        _selected ??= widget.preferDeviceId;
+        _setDevices(r);
       });
       if (_streamingId != null && _video.state == 'idle') await _video.connect();
     } catch (e) {
@@ -117,7 +119,18 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
     }
   }
 
-  DeviceInfo? get _device => _devices.where((d) => d.id == _selected || d.avd == _selected || d.serial == _selected).firstOrNull;
+  /// Takes a new device list (call inside setState). The agent sends a short list that changes as
+  /// simulators and emulators start and stop, so a selection that dropped out of it falls back to the
+  /// streaming device, then a running one, then the first (the most recently used).
+  void _setDevices(List raw) {
+    _devices = _parseDevices(raw);
+    if (_picked != null && _devices.any((d) => d.id == _picked!.id)) _picked = null;
+    if (_device == null) _selected = _streamingId ?? _devices.where((d) => d.booted).firstOrNull?.id ?? _devices.firstOrNull?.id;
+  }
+
+  DeviceInfo? get _device => [..._devices, ?_picked].where((d) => d.id == _selected || d.avd == _selected || d.serial == _selected).firstOrNull;
+
+  List<DeviceInfo> _parseDevices(List raw) => raw.map((d) => DeviceInfo.fromJson(Map<String, dynamic>.from(d as Map))).toList();
 
   Future<void> _guard(Future<void> Function() fn) async {
     setState(() => _busy = true);
@@ -153,6 +166,75 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
     }
   });
 
+  /// Fresh capture on the Mac (new idb/scrcpy session) plus a new WebRTC connection: the fix for a
+  /// frozen or black picture.
+  Future<void> _refreshVideo() => _guard(() async {
+    final id = _streamingId;
+    if (id == null) return;
+    HapticFeedback.selectionClick();
+    await _c.call('stream.start', {'deviceId': id, 'quality': _quality, 'restart': true}, const Duration(seconds: 90));
+    await _video.connect(force: true);
+  });
+
+  Future<void> _setQuality(String q) async {
+    setState(() => _quality = q);
+    await Prefs.setQuality(q);
+    if (_streamingId != null) await _guard(() async => _c.call('stream.start', {'deviceId': _streamingId, 'quality': q}));
+  }
+
+  Future<void> _shutDown(DeviceInfo d) => _guard(() async {
+    await _video.disconnect();
+    await _c.call('devices.shutdown', {'id': d.id});
+    await _refresh();
+  });
+
+  /// Device extras that don't need to be one tap away: video quality and shutting the device down.
+  Widget _deviceMenu(DeviceInfo? d) => PopupMenuButton<String>(
+        tooltip: 'More',
+        icon: const Icon(Icons.more_vert),
+        onSelected: (v) {
+          if (v == 'shutdown' && d != null) {
+            _shutDown(d);
+          } else if (v.startsWith('q:')) {
+            _setQuality(v.substring(2));
+          }
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem(enabled: false, height: 32, child: Text('Video quality', style: TextStyle(fontSize: 12, color: RiftColors.textDim))),
+          for (final (q, label) in const [('low', 'Low (cellular)'), ('balanced', 'Balanced'), ('sharp', 'Sharp')])
+            CheckedPopupMenuItem(value: 'q:$q', checked: _quality == q, child: Text(label)),
+          if (d != null && d.booted) ...[
+            const PopupMenuDivider(),
+            PopupMenuItem(
+              value: 'shutdown',
+              enabled: !_busy,
+              child: const ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.power_settings_new), title: Text('Shut down device')),
+            ),
+          ],
+        ],
+      );
+
+  /// Run when idle; while the app is up the same button stops it and shows what it's doing.
+  Widget _runButton(DeviceInfo? d) {
+    final state = _app?.state;
+    final active = _app?.active == true;
+    final (Widget icon, String label, Color color) = switch (state) {
+      'starting' => (_Spinner(RiftColors.warning), 'Building…', RiftColors.warning),
+      'reloading' => (_Spinner(RiftColors.warning), 'Reloading…', RiftColors.warning),
+      'running' => (const Icon(Icons.stop, color: RiftColors.error), 'Stop', RiftColors.error),
+      'failed' => (const Icon(Icons.replay, color: RiftColors.error), 'Retry', RiftColors.error),
+      _ => (const Icon(Icons.play_arrow, color: RiftColors.added), 'Run', RiftColors.added),
+    };
+    return Tooltip(
+      message: active ? 'Stop the app' : (state == 'failed' ? 'Last run failed. Run again' : 'Run the app'),
+      child: TextButton.icon(
+        onPressed: _busy || d == null || !d.booted ? null : (active ? () => _guard(() async => _c.call('app.stop', {'project': widget.project})) : _run),
+        icon: icon,
+        label: Text(label, style: TextStyle(color: active || state == 'failed' ? color : null)),
+      ),
+    );
+  }
+
   /// Picks the launch.json configuration Run uses. Changing it while the app runs restarts with it.
   Widget _configPicker(bool appActive) => PopupMenuButton<String>(
         tooltip: 'Launch configuration',
@@ -183,14 +265,24 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
   void _toggleKeyboard() => setState(() => _keyboardOpen = !_keyboardOpen);
 
   Future<void> _pickDevice() async {
-    final picked = await showModalBottomSheet<String>(
+    final picked = await showModalBottomSheet<DeviceInfo>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
       backgroundColor: RiftColors.sidebar,
-      builder: (_) => _DeviceSheet(devices: _devices, selected: _device?.id, streamingId: _streamingId),
+      builder: (_) => _DeviceSheet(
+        devices: _devices,
+        selected: _device?.id,
+        streamingId: _streamingId,
+        loadAll: () async => _parseDevices(await _c.call('devices.list', {'all': true}) as List),
+      ),
     );
-    if (picked != null) setState(() => _selected = picked);
+    if (picked != null) {
+      setState(() {
+        _selected = picked.id;
+        _picked = _devices.any((d) => d.id == picked.id) ? null : picked;
+      });
+    }
   }
 
   void _showLogs() {
@@ -275,33 +367,8 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                 Expanded(
                   child: _DeviceButton(device: d, streaming: streamingThis, onTap: _devices.isEmpty ? null : _pickDevice),
                 ),
-                PopupMenuButton<String>(
-                  tooltip: 'Quality',
-                  icon: const Icon(Icons.high_quality_outlined),
-                  initialValue: _quality,
-                  onSelected: (q) async {
-                    setState(() => _quality = q);
-                    await Prefs.setQuality(q);
-                    if (_streamingId != null) await _guard(() async => _c.call('stream.start', {'deviceId': _streamingId, 'quality': q}));
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'low', child: Text('Low (cellular)')),
-                    PopupMenuItem(value: 'balanced', child: Text('Balanced')),
-                    PopupMenuItem(value: 'sharp', child: Text('Sharp')),
-                  ],
-                ),
-                if (d != null && d.booted)
-                  IconButton(
-                    tooltip: 'Shut down',
-                    icon: const Icon(Icons.power_settings_new),
-                    onPressed: _busy
-                        ? null
-                        : () => _guard(() async {
-                            await _video.disconnect();
-                            await _c.call('devices.shutdown', {'id': d.id});
-                            await _refresh();
-                          }),
-                  ),
+                if (streamingThis) IconButton(tooltip: 'Refresh video', icon: const Icon(Icons.refresh), onPressed: _busy ? null : _refreshVideo),
+                _deviceMenu(d),
               ],
             ),
           ),
@@ -312,11 +379,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
             child: Row(
               children: [
                 const SizedBox(width: 4),
-                TextButton.icon(
-                  onPressed: _busy || d == null || !d.booted ? null : (appActive ? () => _guard(() async => _c.call('app.stop', {'project': widget.project})) : _run),
-                  icon: Icon(appActive ? Icons.stop : Icons.play_arrow, color: appActive ? RiftColors.error : RiftColors.added),
-                  label: Text(appActive ? 'Stop' : 'Run'),
-                ),
+                _runButton(d),
                 IconButton(
                   tooltip: 'Hot reload',
                   icon: const Icon(Icons.bolt, color: RiftColors.warning),
@@ -327,7 +390,6 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                   icon: const Icon(Icons.restart_alt),
                   onPressed: _app?.state == 'running' ? () => _guard(() async => _c.call('app.reload', {'project': widget.project, 'full': true})) : null,
                 ),
-                if (_app != null) _AppStatePill(state: _app!.state),
                 if (_configs.isNotEmpty) Flexible(child: _configPicker(appActive)),
                 const Spacer(),
                 IconButton(
@@ -383,7 +445,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                     onPressed: () => Navigator.of(context, rootNavigator: true).push(
                       MaterialPageRoute(
                         fullscreenDialog: true,
-                        builder: (_) => FullscreenMirror(video: _video, platform: d.platform),
+                        builder: (_) => FullscreenMirror(video: _video, platform: d.platform, onRefresh: _refreshVideo),
                       ),
                     ),
                   ),
@@ -473,15 +535,47 @@ class _DeviceButton extends StatelessWidget {
   }
 }
 
-class _DeviceSheet extends StatelessWidget {
-  const _DeviceSheet({required this.devices, required this.selected, required this.streamingId});
+/// Device picker. Shows the agent's short list (running devices, else the most recent per platform);
+/// "Show all devices" fetches every simulator and emulator.
+class _DeviceSheet extends StatefulWidget {
+  const _DeviceSheet({required this.devices, required this.selected, required this.streamingId, required this.loadAll});
   final List<DeviceInfo> devices;
   final String? selected;
   final String? streamingId;
+  final Future<List<DeviceInfo>> Function() loadAll;
+  @override
+  State<_DeviceSheet> createState() => _DeviceSheetState();
+}
+
+class _DeviceSheetState extends State<_DeviceSheet> {
+  List<DeviceInfo>? _all;
+  bool _showAll = false;
+  bool _loading = false;
+  String? _error;
+
+  Future<void> _toggleAll(bool on) async {
+    setState(() {
+      _showAll = on;
+      _error = null;
+    });
+    if (!on || _all != null) return;
+    setState(() => _loading = true);
+    try {
+      final all = await widget.loadAll();
+      if (mounted) setState(() => _all = all);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Couldn\'t load devices');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final selected = widget.selected, streamingId = widget.streamingId;
+    final source = _showAll && _all != null ? _all! : widget.devices;
     // Running devices first, then by platform and name.
-    final sorted = [...devices]
+    final sorted = [...source]
       ..sort((a, b) {
         final r = (b.booted ? 1 : 0) - (a.booted ? 1 : 0);
         if (r != 0) return r;
@@ -504,7 +598,6 @@ class _DeviceSheet extends StatelessWidget {
           Flexible(
             child: ListView(
               shrinkWrap: true,
-              padding: const EdgeInsets.only(bottom: 16),
               children: [
                 for (final d in sorted)
                   ListTile(
@@ -522,9 +615,40 @@ class _DeviceSheet extends StatelessWidget {
                     trailing: d.id == selected ? const Icon(Icons.check_rounded, color: RiftColors.accentText) : null,
                     selected: d.id == selected,
                     selectedTileColor: RiftColors.accentSoft,
-                    onTap: () => Navigator.pop(context, d.id),
+                    onTap: () => Navigator.pop(context, d),
                   ),
               ],
+            ),
+          ),
+          const Divider(height: 1),
+          if (!_showAll)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline, size: 16, color: RiftColors.textDim),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Showing running devices, or your most recent one per platform. Turn on "Show all devices" to pick any '
+                      'simulator or emulator; anything you start on your Mac shows up here too.',
+                      style: TextStyle(fontSize: 12.5, color: RiftColors.textDim, height: 1.35),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          SafeArea(
+            top: false,
+            child: SwitchListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+              title: const Text('Show all devices'),
+              subtitle: _error != null ? Text(_error!, style: const TextStyle(color: RiftColors.error)) : null,
+              secondary: _loading ? const _Spinner(RiftColors.textDim) : null,
+              value: _showAll,
+              onChanged: _loading ? null : _toggleAll,
             ),
           ),
         ],
@@ -533,34 +657,11 @@ class _DeviceSheet extends StatelessWidget {
   }
 }
 
-class _AppStatePill extends StatelessWidget {
-  const _AppStatePill({required this.state});
-  final String state;
+class _Spinner extends StatelessWidget {
+  const _Spinner(this.color);
+  final Color color;
   @override
-  Widget build(BuildContext context) {
-    final (label, color, spin) = switch (state) {
-      'starting' => ('Building…', RiftColors.warning, true),
-      'reloading' => ('Reloading…', RiftColors.warning, true),
-      'running' => ('Running', RiftColors.added, false),
-      'failed' => ('Failed', RiftColors.error, false),
-      _ => ('Stopped', RiftColors.textDim, false),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (spin) SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.6, color: color)) else _StatusDot(color),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8, color: color));
 }
 
 /// Shown until the selected device is streaming: what it is, and one clear action.

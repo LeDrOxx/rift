@@ -74,12 +74,24 @@ export class RiftServer {
     });
     this.sessions.mcpServer = riftMcpServer({ devices: this.devices, runner: this.runner, streams: this.streams, bus: this.bus });
     this.sessions.hooks.onTurnEnd = (s, changed) => this.autoReload(s.project, changed);
-    this.devices.on('change', () => void this.devices.list().then((d) => this.bus.publish('devices.changed', d)));
+    this.devices.on('change', () => void this.publishDevices(true));
     // Pushes are for when you're away from the desk: only an iPhone with Rift on screen suppresses
     // them (VS Code being open on the Mac says nothing about where you are).
     notifier.phoneActive = () => [...this.conns.values()].some((c) => c.deviceId && c.client === 'phone' && !c.deviceName?.startsWith('VS Code') && c.foreground);
     this.bus.on('event', (ev: RiftEvent) => this.fanout(ev));
     this.handlers = this.buildHandlers();
+  }
+
+  private lastDevices = '';
+
+  /** Publishes `devices.changed` when the list differs from the last one sent (always if `force`). */
+  private async publishDevices(force = false): Promise<void> {
+    const list = await this.devices.list().catch(() => undefined);
+    if (!list) return;
+    const key = JSON.stringify(list);
+    if (!force && key === this.lastDevices) return;
+    this.lastDevices = key;
+    this.bus.publish('devices.changed', list);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -106,6 +118,10 @@ export class RiftServer {
     // Bound to loopback only: reachable from the phone solely through `tailscale serve`.
     await new Promise<void>((res) => this.http!.listen(this.cfg.port, '127.0.0.1', res));
     setInterval(() => this.heartbeat(), 20_000).unref();
+    // Simulators booted or shut down outside Rift (Xcode, VS Code, Simulator.app) show up on their own.
+    setInterval(() => {
+      if (this.conns.size) void this.publishDevices();
+    }, 5_000).unref();
     await this.listenAdmin();
     if (process.env.RIFT_SKIP_ACCOUNT !== '1') void readAccount(process.cwd()).then((a) => {
       this.account = a;
@@ -417,7 +433,7 @@ export class RiftServer {
       },
 
       // devices & app
-      'devices.list': () => this.devices.list(),
+      'devices.list': (p) => this.devices.list({ all: p.all === true }),
       'devices.boot': async (p) => {
         const d = await this.devices.boot(String(p.id), { headless: p.headless !== false });
         return d;
@@ -444,7 +460,7 @@ export class RiftServer {
       // stream
       'stream.start': async (p) => {
         const d = await this.devices.find(String(p.deviceId));
-        await this.streams.start(d, (p.quality ?? 'balanced') as Quality);
+        await this.streams.start(d, (p.quality ?? 'balanced') as Quality, p.restart === true);
         return this.streams.current();
       },
       'stream.stop': async () => {

@@ -14,6 +14,7 @@ import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, trans
 import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
 import { KEYCODES } from '../src/stream/scrcpySource.js';
+import { pickerDevices, type Device } from '../src/devices.js';
 import { NAMED_KEYS } from '../src/stream/idbSource.js';
 import { launchArgs, readLaunchConfigs, stripJsonc } from '../src/launchConfigs.js';
 import { isKeyframeRequest } from '../src/stream/webrtc.js';
@@ -432,5 +433,26 @@ describe('device keyboard input keycodes', () => {
     expect(NAMED_KEYS.down).toBe(81);
     expect(NAMED_KEYS.left).toBe(80);
     expect(NAMED_KEYS.right).toBe(79);
+  });
+});
+
+describe('device picker short list', () => {
+  const ios = (id: string, name: string, state: Device['state'] = 'shutdown'): Device => ({ id, name, state, platform: 'ios', os: 'iOS 27.0' });
+  const avd = (id: string, state: Device['state'] = 'shutdown'): Device => ({ id, avd: id, name: id, state, platform: 'android' });
+
+  it('shows only running devices for a platform that has some', () => {
+    const all = [ios('a', 'iPhone 18 Pro', 'booted'), ios('b', 'iPhone Duo'), ios('c', 'iPad Air'), avd('emulator-5554', 'booted'), avd('Tablet')];
+    expect(pickerDevices(all).map((d) => d.id)).toEqual(['a', 'emulator-5554']);
+  });
+
+  it('falls back to the most recently used device per platform when none runs', () => {
+    // Input is sorted most recent first, as listIos/listAndroid return it.
+    const all = [ios('c', 'iPad Air'), ios('a', 'iPhone 18 Pro'), ios('b', 'iPhone Duo'), avd('Pixel_9'), avd('Tablet')];
+    expect(pickerDevices(all).map((d) => d.id)).toEqual(['a', 'Pixel_9']);
+  });
+
+  it('keeps booting devices and handles a platform with no devices', () => {
+    expect(pickerDevices([ios('a', 'iPhone 17', 'booting'), ios('b', 'iPhone Duo')]).map((d) => d.id)).toEqual(['a']);
+    expect(pickerDevices([avd('Pixel_9', 'booting'), avd('Tablet')]).map((d) => d.id)).toEqual(['Pixel_9']);
   });
 });

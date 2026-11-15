@@ -85,9 +85,11 @@ class _MirrorSurfaceState extends State<MirrorSurface> {
 
 /// Edge-to-edge mirror with system bars hidden and auto-hiding floating controls.
 class FullscreenMirror extends StatefulWidget {
-  const FullscreenMirror({super.key, required this.video, required this.platform});
+  const FullscreenMirror({super.key, required this.video, required this.platform, this.onRefresh});
   final VideoClient video;
   final String platform;
+  /// Restarts the capture on the Mac and reconnects (frozen or black picture).
+  final Future<void> Function()? onRefresh;
   @override
   State<FullscreenMirror> createState() => _FullscreenMirrorState();
 }
@@ -151,6 +153,11 @@ class _FullscreenMirrorState extends State<FullscreenMirror> {
                 _Btn(Icons.circle_outlined, 'Home', () => _button('home')),
                 _Btn(Icons.layers_outlined, 'App switcher', () => _button('appSwitch')),
                 _Btn(Icons.screen_rotation, 'Rotate', () => _button('rotate')),
+                if (widget.onRefresh != null)
+                  _Btn(Icons.refresh, 'Refresh video', () {
+                    widget.onRefresh!();
+                    _scheduleHide();
+                  }),
                 _Btn(_keyboardOpen ? Icons.keyboard : Icons.keyboard_outlined, 'Keyboard', () {
                   setState(() => _keyboardOpen = !_keyboardOpen);
                   _scheduleHide();

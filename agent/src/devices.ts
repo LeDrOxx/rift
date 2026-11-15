@@ -1,5 +1,8 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { run, runOk, TOOLS, toolEnv } from './proc.js';
 import { RpcError } from './rpcError.js';
 
@@ -15,6 +18,27 @@ export interface Device {
   /** For Android when running: adb serial (emulator-5554). */
   serial?: string;
 }
+
+function mtime(path: string): number {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/** When an iOS simulator last booted or shut down: CoreSimulator rewrites its device.plist. */
+const iosLastUsed = (udid: string) => mtime(join(homedir(), 'Library/Developer/CoreSimulator/Devices', udid, 'device.plist'));
+
+/** When an Android emulator last ran: the emulator rewrites emulator-user.ini in the AVD folder. */
+function androidLastUsed(avd: string): number {
+  const dir = join(process.env.ANDROID_AVD_HOME || join(homedir(), '.android/avd'), `${avd}.avd`);
+  return mtime(join(dir, 'emulator-user.ini')) || mtime(dir);
+}
+
+const running = (d: Device) => d.state !== 'shutdown';
+/** Running first, then most recently used. */
+const byRecency = (used: Map<string, number>) => (a: Device, b: Device) => Number(running(b)) - Number(running(a)) || (used.get(b.id) ?? 0) - (used.get(a.id) ?? 0);
 
 export async function listIos(): Promise<Device[]> {
   const out = await run(TOOLS.xcrun, ['simctl', 'list', 'devices', 'available', '-j']);
@@ -34,10 +58,27 @@ export async function listIos(): Promise<Device[]> {
       });
     }
   }
-  // Booted first, then newest OS, then iPhones before iPads.
-  return res.sort((a, b) =>
-    a.state !== b.state ? (a.state === 'booted' ? -1 : 1) : (b.os ?? '').localeCompare(a.os ?? '', undefined, { numeric: true }) || Number(b.name.startsWith('iPhone')) - Number(a.name.startsWith('iPhone')),
-  );
+  return res.sort(byRecency(new Map(res.map((d) => [d.id, iosLastUsed(d.id)]))));
+}
+
+/**
+ * The short list for the device picker, the same rule for every platform: the devices that are
+ * running, or, when none of that platform is, just the one used most recently (for iOS, the most
+ * recent iPhone), so starting your usual device stays one tap away. Expects each platform's
+ * devices sorted running-first, then most recently used (as listIos/listAndroid return them).
+ */
+export function pickerDevices(all: Device[]): Device[] {
+  const res: Device[] = [];
+  for (const platform of ['ios', 'android'] as const) {
+    const mine = all.filter((d) => d.platform === platform);
+    const live = mine.filter(running);
+    if (live.length) res.push(...live);
+    else {
+      const usual = (platform === 'ios' && mine.find((d) => d.name.startsWith('iPhone'))) || mine[0];
+      if (usual) res.push(usual);
+    }
+  }
+  return res;
 }
 
 /** Serial -> AVD name for running emulators. */
@@ -60,28 +101,31 @@ async function runningEmulators(): Promise<Map<string, string>> {
 }
 
 export async function listAndroid(): Promise<Device[]> {
-  const [avds, running] = await Promise.all([run(TOOLS.emulator, ['-list-avds']), runningEmulators()]);
+  const [avds, live] = await Promise.all([run(TOOLS.emulator, ['-list-avds']), runningEmulators()]);
   const names = avds.stdout.split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('INFO'));
-  const bySerial = [...running.entries()];
-  return names.map((avd) => {
+  const bySerial = [...live.entries()];
+  const res: Device[] = names.map((avd) => {
     const r = bySerial.find(([, n]) => n === avd);
     return r
       ? { id: r[0], serial: r[0], avd, platform: 'android' as const, name: avd.replace(/_/g, ' '), state: 'booted' as const }
       : { id: avd, avd, platform: 'android' as const, name: avd.replace(/_/g, ' '), state: 'shutdown' as const };
   });
+  return res.sort(byRecency(new Map(res.map((d) => [d.id, androidLastUsed(d.avd!)]))));
 }
 
 /** Lists, boots and shuts down simulators/emulators. Emits `change` after state transitions. */
 export class Devices extends EventEmitter {
   private booting = new Set<string>();
 
-  async list(): Promise<Device[]> {
+  /** Short list by default (see [pickerDevices]); `all` lists every simulator and emulator. */
+  async list(opts: { all?: boolean } = {}): Promise<Device[]> {
     const [ios, android] = await Promise.all([listIos().catch(() => []), listAndroid().catch(() => [])]);
-    return [...ios, ...android].map((d) => (this.booting.has(d.id) && d.state !== 'booted' ? { ...d, state: 'booting' as const } : d));
+    const res = [...ios, ...android].map((d) => (this.booting.has(d.id) && d.state !== 'booted' ? { ...d, state: 'booting' as const } : d));
+    return opts.all ? res : pickerDevices(res);
   }
 
   async find(id: string): Promise<Device> {
-    const d = (await this.list()).find((x) => x.id === id || x.avd === id || x.serial === id);
+    const d = (await this.list({ all: true })).find((x) => x.id === id || x.avd === id || x.serial === id);
     if (!d) throw new RpcError('NOT_FOUND', `No device ${id}`);
     return d;
   }
