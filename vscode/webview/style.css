@@ -204,6 +204,22 @@ button.pill:disabled { opacity: .5; }
 .ithumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ithumb .x { position: absolute; top: 1px; right: 1px; width: 15px; height: 15px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer;
   font-size: 12px; line-height: 1; background: rgba(0,0,0,.65); color: #fff; }
+.ithumb.sent { width: 64px; height: 64px; cursor: zoom-in; background: var(--rift-soft); }
+.ithumb.sent.loading img, .ithumb.sent.broken img { visibility: hidden; }
+.ithumb.sent.broken { cursor: default; opacity: .5; }
+.fchip.upload { color: var(--vscode-foreground); background: transparent; border-color: var(--rift-border); }
+.lightbox {
+  position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 36px 40px 16px; background: rgba(0,0,0,.82); outline: none;
+}
+.lightbox img { max-width: 100%; max-height: calc(100% - 28px); object-fit: contain; border-radius: 4px; box-shadow: 0 4px 24px rgba(0,0,0,.5); }
+.lightbox .lb-cap { color: #ddd; font-size: 12px; }
+.lightbox button { position: absolute; border: 0; cursor: pointer; color: #fff; background: rgba(255,255,255,.12); border-radius: 50%; font-size: 20px; line-height: 1; }
+.lightbox button:hover { background: rgba(255,255,255,.25); }
+.lightbox .lb-close { top: 8px; right: 8px; width: 28px; height: 28px; }
+.lightbox .lb-nav { top: 50%; transform: translateY(-50%); width: 30px; height: 30px; }
+.lightbox .prev { left: 6px; }
+.lightbox .next { right: 6px; }
 .msg.user .uimages { font-size: 11.5px; color: var(--vscode-descriptionForeground); margin-bottom: 6px; white-space: normal; }
 .fchip {
   display: inline-flex; align-items: center; gap: 5px; max-width: 220px; padding: 2px 7px; border-radius: 6px; cursor: pointer;

@@ -15,7 +15,7 @@ import type { NtfyNotifier } from './notify.js';
 import { Projects } from './projects.js';
 import { QuotaGuard } from './quota.js';
 import { RpcError } from './rpcError.js';
-import { SessionManager } from './sessions.js';
+import { SessionManager, attachmentRef } from './sessions.js';
 import { StreamManager, tailscaleIp } from './stream/manager.js';
 import { UsageTracker } from './usage.js';
 import type { InputEvent, Quality } from './stream/source.js';
@@ -372,7 +372,9 @@ export class RiftServer {
       },
       'session.send': async (p) => {
         const s = this.sessions.ensure(String(p.id));
-        const images = Array.isArray(p.images) ? p.images.slice(0, 4).map((i: any) => ({ mediaType: String(i.mediaType), data: String(i.data) })) : [];
+        const upload = (i: any) => ({ name: i?.name == null ? undefined : String(i.name), mediaType: String(i?.mediaType ?? ''), data: String(i?.data ?? '') });
+        const images = Array.isArray(p.images) ? p.images.map(upload) : [];
+        const uploads = Array.isArray(p.uploads) ? p.uploads.map(upload) : [];
         const files = Array.isArray(p.files)
           ? p.files.map((f: any) => ({
               path: String(f?.path ?? f),
@@ -380,8 +382,13 @@ export class RiftServer {
               endLine: Number.isInteger(f?.endLine) ? f.endLine : undefined,
             }))
           : [];
-        await s.send(String(p.text ?? ''), images, files);
+        await s.send(String(p.text ?? ''), images, files, uploads);
         return { ok: true };
+      },
+      /** Bytes of an image or file sent with a prompt (`attachments[].ref` on user messages). */
+      'session.attachment': async (p) => {
+        const a = await this.sessions.attachment(String(p.id), String(p.ref));
+        return { ...attachmentRef(a), data: a.data };
       },
       'session.interrupt': async (p) => {
         await this.sessions.get(String(p.id)).interrupt();

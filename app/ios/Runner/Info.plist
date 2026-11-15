@@ -44,9 +44,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Rift uses the camera to scan the pairing QR code shown on your Mac.</string>
+	<string>Rift uses the camera to scan the pairing QR code shown on your Mac and to take photos you attach to messages.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Rift can run code on your Mac, so it locks with Face ID.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Rift lets you attach photos and screenshots to your messages to Claude.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

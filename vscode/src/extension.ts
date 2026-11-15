@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
-import { join, relative, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { RiftClient, RpcError } from './client';
 
@@ -13,7 +15,8 @@ type FromView =
   | { t: 'openChange'; path: string }
   | { t: 'notify'; level: 'info' | 'error'; text: string }
   | { t: 'pickFiles' }
-  | { t: 'copy'; text: string };
+  | { t: 'copy'; text: string }
+  | { t: 'openAttachment'; session: string; ref: string; name: string; kind: string };
 
 export function activate(ctx: vscode.ExtensionContext): void {
   const client = new RiftClient({
@@ -241,11 +244,31 @@ class ChatPanel {
         if (uris?.length) await this.attachUris(uris);
         return;
       }
+      case 'openAttachment':
+        await this.openAttachment(m).catch((e: Error) => vscode.window.showErrorMessage(`Could not open ${m.name}: ${e.message}`));
+        return;
       case 'notify':
         if (m.level === 'error') void vscode.window.showErrorMessage(m.text);
         else void vscode.window.showInformationMessage(m.text);
         return;
     }
+  }
+
+  /**
+   * A text file or PDF sent from the phone: written to a temp folder, then text opens in an editor
+   * tab and PDFs in the system viewer (VS Code has none built in).
+   */
+  private async openAttachment(m: { session: string; ref: string; name: string; kind: string }): Promise<void> {
+    if (!/^[0-9a-f]{8,64}$/.test(m.ref)) throw new Error('bad reference');
+    const r = (await this.client.call('session.attachment', { id: m.session, ref: m.ref })) as { name: string; data: string };
+    const name = basename(String(r.name || m.name)).replace(/[\u0000-\u001f:\\/]/g, '_') || 'attachment';
+    const dir = join(tmpdir(), 'rift-attachments', m.ref);
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, name);
+    await writeFile(file, Buffer.from(r.data, 'base64'));
+    const uri = vscode.Uri.file(file);
+    if (m.kind === 'pdf') await vscode.env.openExternal(uri);
+    else await vscode.commands.executeCommand('vscode.open', uri, { preview: true });
   }
 
   private resolve(p: string): vscode.Uri | undefined {

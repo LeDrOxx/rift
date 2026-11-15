@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -53,6 +54,20 @@ class Attachment {
   int get hashCode => Object.hash(path, startLine, endLine);
 }
 
+/// A file from the phone itself (photo, camera shot, Files pick or clipboard paste), sent inline.
+class Upload {
+  Upload(this.name, this.mediaType, this.bytes);
+  final String name;
+  final String mediaType;
+  final Uint8List bytes;
+  bool get isImage => imageTypes.contains(mediaType);
+  static const imageTypes = {'image/png', 'image/jpeg', 'image/gif', 'image/webp'};
+  Map<String, dynamic> toJson() => {'name': name, 'mediaType': mediaType, 'data': base64Encode(bytes)};
+}
+
+/// The attachment fields of a user message (live `user.message` or a transcript item).
+Map<String, dynamic> userAttachments(Map m) => {'files': ?m['files'], 'uploads': ?m['uploads'], 'images': ?m['images'], 'attachments': ?m['attachments']};
+
 class SlashCommand {
   const SlashCommand(this.name, {this.description = '', this.argumentHint = ''});
   SlashCommand.fromJson(Map<String, dynamic> j)
@@ -94,6 +109,25 @@ class ChatController extends ChangeNotifier {
   StreamSubscription<RiftEvent>? _sub;
   final _seen = <int>{};
 
+  /// Bytes of images and files sent with prompts, by ref; the most recent few are kept.
+  final _blobs = <String, Future<Uint8List>>{};
+  static const _maxBlobs = 40;
+
+  Future<Uint8List> attachmentBytes(String ref) {
+    final hit = _blobs.remove(ref);
+    final f = hit ?? client.call('session.attachment', {'id': sessionId, 'ref': ref}).then((r) => base64Decode((r as Map)['data'] as String));
+    _blobs[ref] = f;
+    // A failed fetch isn't cached, so reopening retries.
+    f.catchError((Object _) {
+      if (identical(_blobs[ref], f)) _blobs.remove(ref);
+      return Uint8List(0);
+    });
+    while (_blobs.length > _maxBlobs) {
+      _blobs.remove(_blobs.keys.first);
+    }
+    return f;
+  }
+
   Future<void> start() async {
     _sub = client.events.where((e) => e.sessionId == sessionId).listen((e) {
       _apply(e);
@@ -130,7 +164,7 @@ class ChatController extends ChangeNotifier {
         final m = Map<String, dynamic>.from(raw as Map);
         switch (m['kind']) {
           case 'user':
-            items.add(ChatItem(ItemKind.user, text: m['text'] as String? ?? '', data: {'files': ?m['files']}));
+            items.add(ChatItem(ItemKind.user, text: m['text'] as String? ?? '', data: userAttachments(m)));
           case 'assistant':
             items.add(ChatItem(ItemKind.assistant, text: m['text'] as String? ?? ''));
           case 'tool':
@@ -189,7 +223,7 @@ class ChatController extends ChangeNotifier {
         model = d['model'] as String?;
         slashCommands = ((d['slashCommands'] as List?) ?? []).cast<String>();
       case 'user.message':
-        items.add(ChatItem(ItemKind.user, text: d['text'] as String? ?? '', data: {'files': ?d['files']}));
+        items.add(ChatItem(ItemKind.user, text: d['text'] as String? ?? '', data: userAttachments(d)));
       case 'session.settings':
         _applySettings(d);
       case 'assistant.delta':
@@ -321,8 +355,17 @@ class ChatController extends ChangeNotifier {
     return r.map((e) => Attachment((e as Map)['path'] as String, dir: e['dir'] == true)).toList();
   }
 
-  Future<void> send(String text, {List<Attachment> files = const []}) =>
-      client.call('session.send', {'id': sessionId, 'text': text, if (files.isNotEmpty) 'files': files.map((f) => f.toJson()).toList()});
+  Future<void> send(String text, {List<Attachment> files = const [], List<Upload> uploads = const []}) {
+    final images = uploads.where((u) => u.isImage).toList();
+    final others = uploads.where((u) => !u.isImage).toList();
+    return client.call('session.send', {
+      'id': sessionId,
+      'text': text,
+      if (files.isNotEmpty) 'files': files.map((f) => f.toJson()).toList(),
+      if (images.isNotEmpty) 'images': images.map((u) => u.toJson()).toList(),
+      if (others.isNotEmpty) 'uploads': others.map((u) => u.toJson()).toList(),
+    });
+  }
 
   Future<void> interrupt() => client.call('session.interrupt', {'id': sessionId});
 

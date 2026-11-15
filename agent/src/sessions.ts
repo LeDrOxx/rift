@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
@@ -237,23 +237,29 @@ export class Session {
     }
   }
 
-  async send(text: string, images: Array<{ mediaType: string; data: string }> = [], files: git.Attachment[] = []): Promise<void> {
+  async send(text: string, images: Upload[] = [], files: git.Attachment[] = [], uploads: Upload[] = []): Promise<void> {
     if (this.state === 'closed') throw new RpcError('SESSION_CLOSED', 'Session closed');
     this.mgr.quota.assertCanSend();
-    // Read attachments up front so a bad path fails the send instead of reaching Claude.
+    // Read attachments up front so a bad path or upload fails the send instead of reaching Claude.
     const attached = files.slice(0, MAX_ATTACHMENTS).map((f) => git.readAttachment(this.project, f));
+    const phone = uploadBlocks(images, uploads);
     if (this.state !== 'running' && this.state !== 'waiting') {
       this.beforeTree = await git.snapshot(this.project).catch(() => undefined);
     }
-    const content: any[] = images.map((img) => ({
-      type: 'image',
-      source: { type: 'base64', media_type: img.mediaType, data: img.data },
-    }));
+    const content: any[] = [...phone.blocks];
     if (attached.length) content.push({ type: 'text', text: attached.map(attachmentText).join('\n\n') });
-    // An image-only message has no text; the API rejects empty text blocks.
+    // An attachment-only message has no text; the API rejects empty text blocks.
     if (text.trim() || !content.length) content.push({ type: 'text', text });
     const fileLabels = attached.map((a) => (a.lines ? `${a.path}#${a.lines}` : a.path));
-    this.publish('user.message', { text, images: images.length, files: fileLabels.length ? fileLabels : undefined });
+    const atts = blockAttachments(content);
+    for (const a of atts) this.mgr.attachments.put(a);
+    this.publish('user.message', {
+      text,
+      images: phone.images,
+      files: fileLabels.length ? fileLabels : undefined,
+      uploads: phone.names.length ? phone.names : undefined,
+      attachments: atts.length ? atts.map(attachmentRef) : undefined,
+    });
     this.mgr.touch(this, text);
     this.setState('running');
     this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null } as SDKUserMessage);
@@ -551,6 +557,8 @@ function truncateInput(input: unknown): unknown {
 
 export class SessionManager {
   private live = new Map<string, Session>();
+  /** Images and files sent with prompts, by ref, for previews. Rebuilt from transcripts on a miss. */
+  readonly attachments = new AttachmentStore();
   private modelCache?: { at: number; models: ModelInfo[] };
   mcpServer?: (s: Session) => McpSdkServerConfigWithInstance;
   hooks: TurnHooks = {};
@@ -667,7 +675,14 @@ export class SessionManager {
     const sdkId: string | undefined = id.startsWith('desk:') ? id.slice(5) : (row?.sdk_session_id ?? this.live.get(id)?.sdkSessionId);
     if (!sdkId) return [];
     const msgs = await getSessionMessages(sdkId, { dir: row?.project }).catch(() => []);
-    return transcriptItems(msgs as any[]);
+    return transcriptItems(msgs as any[], (a) => this.attachments.put(a));
+  }
+
+  /** An image or file sent with a prompt in this session (for previews). */
+  async attachment(id: string, ref: string): Promise<AttachmentData> {
+    const hit = this.attachments.get(ref) ?? (await this.transcript(id), this.attachments.get(ref));
+    if (!hit) throw new RpcError('NOT_FOUND', 'Attachment not found');
+    return hit;
   }
 
   liveSessions(): Session[] {
@@ -689,6 +704,12 @@ export interface TranscriptItem {
   text?: string;
   /** Files attached to a user message. */
   files?: string[];
+  /** Names of non-image files sent from the phone. */
+  uploads?: string[];
+  /** Number of images sent with a user message. */
+  images?: number;
+  /** Images and phone files sent with a user message, fetched with `session.attachment`. */
+  attachments?: AttachmentRef[];
   id?: string;
   name?: string;
   input?: unknown;
@@ -699,7 +720,10 @@ export interface TranscriptItem {
 const MAX_TRANSCRIPT_ITEMS = 600;
 
 /** Converts SDK SessionMessages into flat chat items (text, tool calls with their results). */
-export function transcriptItems(msgs: Array<{ type: string; message: any; parent_tool_use_id: string | null }>): TranscriptItem[] {
+export function transcriptItems(
+  msgs: Array<{ type: string; message: any; parent_tool_use_id: string | null }>,
+  onAttachment?: (a: AttachmentData) => void,
+): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   const tools = new Map<string, TranscriptItem>();
   for (const m of msgs) {
@@ -708,11 +732,35 @@ export function transcriptItems(msgs: Array<{ type: string; message: any; parent
     if (m.type === 'user') {
       const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [];
       const files: string[] = [];
+      const uploads: string[] = [];
+      const atts: AttachmentRef[] = [];
+      let images = 0;
+      const flush = (text: string) => {
+        items.push({
+          kind: 'user',
+          text,
+          files: files.length ? files.splice(0) : undefined,
+          uploads: uploads.length ? uploads.splice(0) : undefined,
+          images: images ? images : undefined,
+          attachments: atts.length ? atts.splice(0) : undefined,
+        });
+        images = 0;
+      };
+      const found = blockAttachments(blocks);
+      for (const a of found) onAttachment?.(a);
+      const byBlock = new Map<any, AttachmentData[]>();
+      for (const a of found) byBlock.set(a.block, [...(byBlock.get(a.block) ?? []), a]);
       for (const b of blocks) {
-        if (b.type === 'text') {
+        atts.push(...(byBlock.get(b) ?? []).map(attachmentRef));
+        if (b.type === 'image') {
+          images++;
+        } else if (b.type === 'document') {
+          uploads.push(String(b.title ?? 'document'));
+        } else if (b.type === 'text') {
           files.push(...attachedPaths(b.text ?? ''));
+          uploads.push(...uploadedNames(b.text ?? ''));
           const t = cleanUserText(b.text ?? '');
-          if (t) items.push({ kind: 'user', text: t, files: files.length ? files.splice(0) : undefined });
+          if (t) flush(t);
         } else if (b.type === 'tool_result') {
           const tool = tools.get(b.tool_use_id);
           if (!tool) continue;
@@ -721,6 +769,8 @@ export function transcriptItems(msgs: Array<{ type: string; message: any; parent
           tool.isError = !!b.is_error;
         }
       }
+      // A message with attachments but no text.
+      if (files.length || uploads.length || images || atts.length) flush('');
     } else if (m.type === 'assistant') {
       for (const b of Array.isArray(content) ? content : []) {
         if (b.type === 'text' && b.text?.trim()) items.push({ kind: 'assistant', text: b.text });
@@ -739,6 +789,7 @@ export function transcriptItems(msgs: Array<{ type: string; message: any; parent
 function cleanUserText(t: string): string {
   const stripped = t
     .replace(/<rift-attachment[^>]*>[\s\S]*?<\/rift-attachment>/g, '')
+    .replace(/<rift-upload[^>]*>[\s\S]*?<\/rift-upload>/g, '')
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
     .replace(/<local-command-(stdout|stderr|caveat)>[\s\S]*?<\/local-command-\1>/g, '')
     .trim();
@@ -749,6 +800,176 @@ function cleanUserText(t: string): string {
   }
   if (/^<[a-z-]+>[\s\S]*<\/[a-z-]+>$/.test(stripped)) return ''; // other wrapped harness content
   return stripped;
+}
+
+/** A file sent from the phone (picked, photographed or pasted), base64-encoded. */
+export interface Upload {
+  name?: string;
+  mediaType: string;
+  data: string;
+}
+
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const MAX_IMAGES = 8;
+const MAX_UPLOADS = 5;
+/** The API's per-image limit applies to the base64 payload. */
+const MAX_IMAGE_B64 = 5 * 1024 * 1024;
+const MAX_UPLOAD_TEXT = 256 * 1024;
+
+function uploadName(n: unknown, fallback: string): string {
+  const name = basename(String(n ?? '')).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120);
+  return name || fallback;
+}
+
+function base64Of(u: Upload, name: string): string {
+  const data = String(u.data ?? '').replace(/\s/g, '');
+  if (!data || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) throw new RpcError('BAD_UPLOAD', `Could not read ${name}`);
+  return data;
+}
+
+/**
+ * Prompt blocks for files sent from the phone: images as image blocks, PDFs as document blocks,
+ * UTF-8 text inline (stripped back out of the chat by `cleanUserText`). Other binaries are refused.
+ */
+export function uploadBlocks(images: Upload[], uploads: Upload[]): { blocks: any[]; images: number; names: string[] } {
+  const all = [...images, ...uploads];
+  const imgs = all.filter((u) => IMAGE_TYPES.includes(String(u.mediaType)));
+  const rest = all.filter((u) => !IMAGE_TYPES.includes(String(u.mediaType)));
+  if (imgs.length > MAX_IMAGES) throw new RpcError('BAD_UPLOAD', `At most ${MAX_IMAGES} images per message`);
+  if (rest.length > MAX_UPLOADS) throw new RpcError('BAD_UPLOAD', `At most ${MAX_UPLOADS} files per message`);
+  const blocks: any[] = [];
+  for (const [i, u] of imgs.entries()) {
+    const name = uploadName(u.name, `image ${i + 1}`);
+    const data = base64Of(u, name);
+    if (data.length > MAX_IMAGE_B64) throw new RpcError('BAD_UPLOAD', `${name} is too large (images must be under 5 MB)`);
+    blocks.push({ type: 'image', source: { type: 'base64', media_type: u.mediaType, data } });
+  }
+  const names: string[] = [];
+  const texts: string[] = [];
+  for (const [i, u] of rest.entries()) {
+    const name = uploadName(u.name, `file ${i + 1}`);
+    const data = base64Of(u, name);
+    names.push(name);
+    if (String(u.mediaType) === 'application/pdf') {
+      blocks.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data }, title: name });
+      continue;
+    }
+    let body: string;
+    try {
+      body = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(data, 'base64'));
+    } catch {
+      body = '\u0000';
+    }
+    if (body.includes('\u0000')) throw new RpcError('BAD_UPLOAD', `Can't attach ${name}: only images, PDFs and text files are supported`);
+    if (body.length > MAX_UPLOAD_TEXT) body = body.slice(0, MAX_UPLOAD_TEXT) + '\n… (truncated)';
+    texts.push(uploadText(name, body));
+  }
+  if (texts.length) blocks.push({ type: 'text', text: texts.join('\n\n') });
+  return { blocks, images: imgs.length, names };
+}
+
+function xmlAttr(v: string): string {
+  return v.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function unXmlAttr(v: string): string {
+  return v.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+}
+
+function uploadText(name: string, body: string): string {
+  return `<rift-upload name="${xmlAttr(name)}">\nThe user attached ${name} from their phone:\n${body}\n</rift-upload>`;
+}
+
+/** An image or file sent with a prompt, as listed on user messages (data comes from `session.attachment`). */
+export interface AttachmentRef {
+  ref: string;
+  kind: 'image' | 'pdf' | 'text';
+  name: string;
+  mediaType: string;
+  /** Decoded size in bytes. */
+  size: number;
+}
+
+export interface AttachmentData extends AttachmentRef {
+  /** Base64. */
+  data: string;
+  /** The content block it came from (not serialized). */
+  block?: unknown;
+}
+
+export function attachmentRef(a: AttachmentData): AttachmentRef {
+  return { ref: a.ref, kind: a.kind, name: a.name, mediaType: a.mediaType, size: a.size };
+}
+
+function b64Size(b64: string): number {
+  return Math.floor((b64.length * 3) / 4) - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0);
+}
+
+function refOf(mediaType: string, data: string): string {
+  return createHash('sha256').update(mediaType).update('\0').update(data).digest('hex').slice(0, 24);
+}
+
+/**
+ * Images, PDFs and phone text files inside a user message's content blocks. Used for live messages
+ * and transcripts alike, so refs match. Covers images pasted in the terminal or VS Code too.
+ */
+export function blockAttachments(blocks: any[]): AttachmentData[] {
+  const out: AttachmentData[] = [];
+  let images = 0;
+  for (const b of blocks) {
+    const src = b?.source;
+    if (b?.type === 'image' && src?.type === 'base64' && typeof src.data === 'string') {
+      const mediaType = String(src.media_type ?? 'image/png');
+      out.push({ ref: refOf(mediaType, src.data), kind: 'image', name: `Image ${++images}`, mediaType, size: b64Size(src.data), data: src.data, block: b });
+    } else if (b?.type === 'document' && src?.type === 'base64' && typeof src.data === 'string') {
+      const mediaType = String(src.media_type ?? 'application/pdf');
+      out.push({ ref: refOf(mediaType, src.data), kind: 'pdf', name: String(b.title ?? 'document.pdf'), mediaType, size: b64Size(src.data), data: src.data, block: b });
+    } else if (b?.type === 'text' && typeof b.text === 'string') {
+      for (const m of b.text.matchAll(/<rift-upload name="([^"]*)">\n[^\n]*\n([\s\S]*?)\n<\/rift-upload>/g)) {
+        const data = Buffer.from(m[2], 'utf8').toString('base64');
+        out.push({ ref: refOf('text/plain', data), kind: 'text', name: unXmlAttr(m[1]), mediaType: 'text/plain', size: Buffer.byteLength(m[2]), data, block: b });
+      }
+    }
+  }
+  return out;
+}
+
+/** Bounded by total size; least recently used entries go first. */
+export class AttachmentStore {
+  private map = new Map<string, AttachmentData>();
+  private bytes = 0;
+  constructor(private readonly maxBytes = 96 * 1024 * 1024) {}
+
+  put(a: AttachmentData): void {
+    const { block: _, ...entry } = a;
+    this.delete(a.ref);
+    this.map.set(a.ref, entry);
+    this.bytes += entry.data.length;
+    for (const k of this.map.keys()) {
+      if (this.bytes <= this.maxBytes || k === a.ref) break;
+      this.delete(k);
+    }
+  }
+
+  get(ref: string): AttachmentData | undefined {
+    const v = this.map.get(ref);
+    if (v) {
+      this.map.delete(ref);
+      this.map.set(ref, v);
+    }
+    return v;
+  }
+
+  private delete(ref: string): void {
+    const v = this.map.get(ref);
+    if (!v) return;
+    this.bytes -= v.data.length;
+    this.map.delete(ref);
+  }
+}
+
+function uploadedNames(t: string): string[] {
+  return [...t.matchAll(/<rift-upload name="([^"]*)">/g)].map((m) => unXmlAttr(m[1]));
 }
 
 /** One attached file as a prompt block; stripped back out of the chat by `cleanUserText`. */

@@ -1,20 +1,23 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'chat_controller.dart';
+import 'device_files.dart';
 
 /// Claude Code–style composer: attachments, text, then a toolbar with attach, mode, model/effort
-/// and send. Typing `@name` searches project files and attaches the pick.
+/// and send. Typing `@name` searches project files and attaches the pick. The attach menu also
+/// takes photos, camera shots and files from the phone, and clipboard images can be pasted.
 class Composer extends StatefulWidget {
   const Composer({super.key, required this.chat, required this.controller, required this.busy, required this.sending, required this.onSend, required this.onStop, this.disabledReason});
   final ChatController chat;
   final TextEditingController controller;
   final bool busy;
   final bool sending;
-  final Future<bool> Function(List<Attachment> files) onSend;
+  final Future<bool> Function(List<Attachment> files, List<Upload> uploads) onSend;
   final VoidCallback onStop;
   final String? disabledReason;
 
@@ -24,27 +27,103 @@ class Composer extends StatefulWidget {
 
 final _mentionRe = RegExp(r'(^|\s)@([^\s@]*)$');
 
-class _ComposerState extends State<Composer> {
+class _ComposerState extends State<Composer> with WidgetsBindingObserver {
   final _focus = FocusNode();
   final _files = <Attachment>[];
+  final _uploads = <Upload>[];
   List<Attachment> _suggest = const [];
   Timer? _debounce;
   int _searchGen = 0;
+  bool _clipHasImage = false;
 
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() => setState(() {}));
+    WidgetsBinding.instance.addObserver(this);
+    _focus.addListener(() {
+      setState(() {});
+      if (_focus.hasFocus) _checkClipboard();
+    });
     widget.controller.addListener(_onText);
+    _checkClipboard();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onText);
     _debounce?.cancel();
     _focus.dispose();
     super.dispose();
   }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Coming back from another app is when the clipboard usually changed.
+    if (state == AppLifecycleState.resumed) _checkClipboard();
+  }
+
+  Future<void> _checkClipboard() async {
+    final has = await clipboardHasImage();
+    if (mounted && has != _clipHasImage) setState(() => _clipHasImage = has);
+  }
+
+  /// Adds phone files, enforcing the per-message limits; reports what didn't fit.
+  void _addUploads(Iterable<Upload> ups) {
+    var bytes = _uploads.fold<int>(0, (a, u) => a + u.bytes.length);
+    String? problem;
+    for (final u in ups) {
+      final images = _uploads.where((x) => x.isImage).length;
+      final others = _uploads.length - images;
+      if (u.isImage && images >= maxImages) {
+        problem = 'At most $maxImages images per message';
+      } else if (!u.isImage && others >= maxOtherUploads) {
+        problem = 'At most $maxOtherUploads files per message';
+      } else if (bytes + u.bytes.length > maxMessageBytes) {
+        problem = 'Attachments are limited to 11 MB per message';
+      } else {
+        _uploads.add(u);
+        bytes += u.bytes.length;
+      }
+    }
+    setState(() {});
+    if (problem != null) showError(context, problem);
+  }
+
+  /// Runs a picker and attaches what it returns; cancelling is silent, failures show a snackbar.
+  Future<void> _pick(Future<List<Upload>> Function() pick) async {
+    try {
+      final ups = await pick();
+      if (mounted && ups.isNotEmpty) _addUploads(ups);
+    } on PlatformException catch (e) {
+      if (mounted) showError(context, _pickerError(e));
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  static String _pickerError(PlatformException e) {
+    final code = e.code.toLowerCase();
+    if (code.contains('camera_access') || code.contains('photo_access') || code.contains('denied')) {
+      return 'Rift needs permission for this. You can allow it in Settings.';
+    }
+    if (code.contains('no_available_camera')) return 'No camera available';
+    return e.message ?? 'Could not attach the file';
+  }
+
+  Future<void> _pasteImage() async {
+    await _pick(() async {
+      final u = await pasteImage();
+      if (u == null) throw UploadError('No image on the clipboard');
+      return [u];
+    });
+    _checkClipboard();
+  }
+
+  Future<void> _onKeyboardContent(KeyboardInsertedContent c) => _pick(() async {
+    final u = await fromKeyboard(c);
+    return [?u];
+  });
 
   /// The `@query` right before the cursor, if any.
   RegExpMatch? _mention() {
@@ -91,7 +170,61 @@ class _ComposerState extends State<Composer> {
   }
 
   Future<void> _send() async {
-    if (await widget.onSend(List.of(_files)) && mounted) setState(_files.clear);
+    if (await widget.onSend(List.of(_files), List.of(_uploads)) && mounted) {
+      setState(() {
+        _files.clear();
+        _uploads.clear();
+      });
+    }
+  }
+
+  Future<void> _openAttachMenu() async {
+    await _checkClipboard();
+    if (!mounted) return;
+    final choice = await showModalBottomSheet<_AttachSource>(
+      context: context,
+      useSafeArea: true,
+      builder: (_) => _AttachSheet(clipHasImage: _clipHasImage),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case _AttachSource.project:
+        await _openFilePicker();
+      case _AttachSource.photos:
+        final room = maxImages - _uploads.where((u) => u.isImage).length;
+        if (room <= 0) {
+          showError(context, 'At most $maxImages images per message');
+          return;
+        }
+        await _pick(() => pickPhotos(limit: room));
+      case _AttachSource.camera:
+        await _pick(() async => [?await takePhoto()]);
+      case _AttachSource.files:
+        await _pick(pickDeviceFiles);
+      case _AttachSource.paste:
+        await _pasteImage();
+      case null:
+        break;
+    }
+  }
+
+  /// The text field's long-press menu, plus "Paste image" when the clipboard holds one.
+  Widget _contextMenu(BuildContext context, EditableTextState state) {
+    final items = state.contextMenuButtonItems;
+    if (_clipHasImage && widget.disabledReason == null) {
+      final at = items.indexWhere((i) => i.type == ContextMenuButtonType.paste);
+      items.insert(
+        at < 0 ? items.length : at + 1,
+        ContextMenuButtonItem(
+          label: 'Paste image',
+          onPressed: () {
+            state.hideToolbar();
+            _pasteImage();
+          },
+        ),
+      );
+    }
+    return AdaptiveTextSelectionToolbar.buttonItems(anchors: state.contextMenuAnchors, buttonItems: items);
   }
 
   Future<void> _openFilePicker() async {
@@ -174,13 +307,17 @@ class _ComposerState extends State<Composer> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_files.isNotEmpty)
+                    if (_files.isNotEmpty || _uploads.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
                         child: Wrap(
                           spacing: 6,
                           runSpacing: 6,
-                          children: [for (final f in _files) FileChip(file: f, onRemove: () => setState(() => _files.remove(f)))],
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            for (final u in _uploads) UploadChip(upload: u, onRemove: () => setState(() => _uploads.remove(u))),
+                            for (final f in _files) FileChip(file: f, onRemove: () => setState(() => _files.remove(f))),
+                          ],
                         ),
                       ),
                     TextField(
@@ -192,6 +329,9 @@ class _ComposerState extends State<Composer> {
                       style: const TextStyle(fontSize: 15.5, height: 1.4),
                       textCapitalization: TextCapitalization.sentences,
                       onTapOutside: (_) => _focus.unfocus(),
+                      onTap: _checkClipboard,
+                      contextMenuBuilder: _contextMenu,
+                      contentInsertionConfiguration: ContentInsertionConfiguration(allowedMimeTypes: keyboardMimeTypes, onContentInserted: _onKeyboardContent),
                       decoration: InputDecoration(
                         hintText: w.disabledReason ?? 'Ask Claude… @ to attach files',
                         hintStyle: const TextStyle(color: RiftColors.textDim),
@@ -207,13 +347,13 @@ class _ComposerState extends State<Composer> {
                     ListenableBuilder(
                       listenable: Listenable.merge([w.controller, w.chat]),
                       builder: (context, _) {
-                        final hasText = w.controller.text.trim().isNotEmpty;
+                        final hasText = w.controller.text.trim().isNotEmpty || _uploads.isNotEmpty || _files.isNotEmpty;
                         final canSend = hasText && enabled && !w.sending;
                         return Padding(
                           padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
                           child: Row(
                             children: [
-                              _ToolbarIcon(icon: Icons.add_rounded, tooltip: 'Attach files', onTap: enabled ? _openFilePicker : null),
+                              _ToolbarIcon(icon: Icons.add_rounded, tooltip: 'Attach', onTap: enabled ? _openAttachMenu : null),
                               _ToolbarIcon(icon: Icons.add_rounded, glyph: const _SlashGlyph(), tooltip: 'Slash commands', onTap: enabled ? _openCommands : null),
                               const SizedBox(width: 4),
                               Expanded(
@@ -411,6 +551,102 @@ class FileChip extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// A file from the phone: a thumbnail for images, a name pill otherwise.
+class UploadChip extends StatelessWidget {
+  const UploadChip({super.key, required this.upload, this.onRemove});
+  final Upload upload;
+  final VoidCallback? onRemove;
+  @override
+  Widget build(BuildContext context) {
+    final remove = onRemove == null
+        ? null
+        : InkWell(
+            onTap: onRemove,
+            customBorder: const CircleBorder(),
+            child: const Padding(
+              padding: EdgeInsets.all(2),
+              child: Icon(Icons.close_rounded, size: 14, color: RiftColors.textDim),
+            ),
+          );
+    if (upload.isImage) {
+      return Stack(
+        clipBehavior: Clip.none,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(7),
+            child: Image.memory(upload.bytes, width: 52, height: 52, fit: BoxFit.cover, cacheWidth: 156, semanticLabel: upload.name, gaplessPlayback: true),
+          ),
+          if (remove != null)
+            Positioned(
+              top: -6,
+              right: -6,
+              child: Material(color: RiftColors.panel, shape: const CircleBorder(side: BorderSide(color: RiftColors.border)), child: remove),
+            ),
+        ],
+      );
+    }
+    return AttachmentPill(icon: upload.mediaType == 'application/pdf' ? Icons.picture_as_pdf_outlined : Icons.insert_drive_file_outlined, label: upload.name, trailing: remove);
+  }
+}
+
+/// Read-only pill for things attached to a sent message (phone files, an image count).
+class AttachmentPill extends StatelessWidget {
+  const AttachmentPill({super.key, required this.icon, required this.label, this.trailing});
+  final IconData icon;
+  final String label;
+  final Widget? trailing;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: EdgeInsets.fromLTRB(8, 4, trailing == null ? 9 : 4, 4),
+    decoration: BoxDecoration(
+      color: RiftColors.border.withValues(alpha: 0.5),
+      borderRadius: BorderRadius.circular(7),
+      border: Border.all(color: RiftColors.border),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: RiftColors.textDim),
+        const SizedBox(width: 5),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 200),
+          child: Text(label, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: RiftColors.text)),
+        ),
+        ?trailing,
+      ],
+    ),
+  );
+}
+
+enum _AttachSource { project, photos, camera, files, paste }
+
+class _AttachSheet extends StatelessWidget {
+  const _AttachSheet({required this.clipHasImage});
+  final bool clipHasImage;
+  @override
+  Widget build(BuildContext context) {
+    Widget tile(_AttachSource s, IconData icon, String title, String subtitle) => ListTile(
+      leading: Icon(icon, color: RiftColors.textDim),
+      title: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+      subtitle: Text(subtitle, style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim)),
+      onTap: () => Navigator.pop(context, s),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _SheetTitle('ATTACH'),
+        tile(_AttachSource.project, Icons.folder_outlined, 'Project files', 'Files and folders on your Mac'),
+        tile(_AttachSource.photos, Icons.photo_library_outlined, 'Photos', 'Screenshots and pictures from this phone'),
+        tile(_AttachSource.camera, Icons.photo_camera_outlined, 'Camera', 'Take a photo'),
+        tile(_AttachSource.files, Icons.upload_file_outlined, 'Files on this phone', 'Images, PDFs and text files'),
+        if (clipHasImage) tile(_AttachSource.paste, Icons.content_paste_rounded, 'Paste image', 'The image on your clipboard'),
+        const SizedBox(height: 12),
+      ],
+    );
+  }
 }
 
 // ---- suggestions ----------------------------------------------------------------------------

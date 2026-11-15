@@ -444,6 +444,100 @@ function fileChip(a: Attachment, opts: { onRemove?: () => void; onToggle?: () =>
   return c;
 }
 
+// ---- previews of images and phone files sent with a prompt (fetched by ref from the agent)
+
+interface SentAttachment {
+  ref: string;
+  kind: 'image' | 'pdf' | 'text';
+  name: string;
+  mediaType: string;
+  size: number;
+}
+
+const sentData = new Map<string, Promise<string>>();
+
+/** `data:` URL of a sent image; the last few are cached. */
+function sentImageUrl(a: SentAttachment): Promise<string> {
+  const key = `${S.sessionId}:${a.ref}`;
+  let p = sentData.get(key);
+  if (!p) {
+    p = rpc<{ mediaType: string; data: string }>('session.attachment', { id: S.sessionId, ref: a.ref }).then((r) => `data:${r.mediaType};base64,${r.data}`);
+    p.catch(() => sentData.delete(key));
+    sentData.set(key, p);
+    while (sentData.size > 40) sentData.delete(sentData.keys().next().value!);
+  }
+  return p;
+}
+
+function sentThumb(a: SentAttachment, onOpen: () => void): HTMLElement {
+  const t = el('span', 'ithumb sent loading');
+  t.title = a.name;
+  const img = el('img');
+  img.alt = a.name;
+  t.append(img);
+  t.onclick = onOpen;
+  sentImageUrl(a).then(
+    (url) => {
+      img.src = url;
+      t.classList.remove('loading');
+    },
+    () => {
+      t.classList.replace('loading', 'broken');
+      t.title = `${a.name} (unavailable)`;
+    },
+  );
+  return t;
+}
+
+/** PDFs and text files from the phone; the extension opens them (editor tab / system viewer). */
+function uploadChip(a: SentAttachment): HTMLElement {
+  const c = el('span', 'fchip upload');
+  c.title = `Open ${a.name}`;
+  c.insertAdjacentHTML('beforeend', ICON_FILE);
+  c.append(el('span', 'fname', a.name));
+  c.onclick = () => host.postMessage({ t: 'openAttachment', session: S.sessionId, ref: a.ref, name: a.name, kind: a.kind });
+  return c;
+}
+
+function openLightbox(images: SentAttachment[], start: number): void {
+  let i = start;
+  const box = el('div', 'lightbox');
+  box.tabIndex = -1;
+  const img = el('img');
+  const cap = el('div', 'lb-cap');
+  const prev = el('button', 'lb-nav prev', '‹');
+  const next = el('button', 'lb-nav next', '›');
+  const close = el('button', 'lb-close', '×');
+  close.title = 'Close (Esc)';
+  const show = () => {
+    img.removeAttribute('src');
+    cap.textContent = images.length > 1 ? `${images[i].name} · ${i + 1} of ${images.length}` : images[i].name;
+    const want = i;
+    sentImageUrl(images[i]).then((u) => { if (want === i) img.src = u; }, () => { cap.textContent = `${images[i].name} (unavailable)`; });
+    prev.style.visibility = i > 0 ? '' : 'hidden';
+    next.style.visibility = i < images.length - 1 ? '' : 'hidden';
+  };
+  const done = () => {
+    box.remove();
+    input.focus();
+  };
+  prev.onclick = (e) => { e.stopPropagation(); if (i > 0) { i--; show(); } };
+  next.onclick = (e) => { e.stopPropagation(); if (i < images.length - 1) { i++; show(); } };
+  close.onclick = done;
+  box.onclick = (e) => { if (e.target === box) done(); };
+  box.onkeydown = (e) => {
+    if (e.key === 'Escape') done();
+    else if (e.key === 'ArrowLeft') prev.click();
+    else if (e.key === 'ArrowRight') next.click();
+    else return;
+    e.preventDefault();
+  };
+  box.append(img, cap, prev, next, close);
+  document.body.append(box);
+  box.focus();
+  show();
+}
+
 function renderAttachments(): void {
   const box = $('attachments');
   box.innerHTML = '';
@@ -480,9 +574,9 @@ function renderAttachments(): void {
   box.style.display = box.childElementCount ? '' : 'none';
 }
 
-// ---- pasted images (sent as base64; the agent takes up to 4 per message in a 16 MB frame)
+// ---- pasted images (sent as base64; the agent takes up to 8 per message in a 16 MB frame)
 
-const MAX_IMAGES = 4;
+const MAX_IMAGES = 8;
 const MAX_IMAGE_B64 = 3_500_000;
 const MAX_IMAGE_EDGE = 2000;
 
@@ -782,16 +876,25 @@ function buildItem(it: Item): HTMLElement {
     case 'user': {
       const d = el('div', 'msg user');
       const files: string[] = it.data?.files ?? [];
-      if (files.length) {
+      const atts: SentAttachment[] = it.data?.attachments ?? [];
+      if (files.length || atts.length) {
         const row = el('div', 'ufiles');
+        const images = atts.filter((a) => a.kind === 'image');
+        images.forEach((a, i) => row.append(sentThumb(a, () => openLightbox(images, i))));
+        for (const a of atts) if (a.kind !== 'image') row.append(uploadChip(a));
         for (const f of files) {
           const m = /^(.*)#(\d+)-(\d+)$/.exec(f);
           row.append(fileChip(m ? { path: m[1], startLine: +m[2], endLine: +m[3] } : { path: f.replace(/\/$/, ''), dir: f.endsWith('/') }));
         }
         d.append(row);
       }
-      const nImages: number = it.data?.images ?? 0;
-      if (nImages) d.append(el('div', 'uimages', nImages === 1 ? '1 image attached' : `${nImages} images attached`));
+      // Older messages (before attachment refs) only know counts and names.
+      const nImages: number = atts.length ? 0 : (it.data?.images ?? 0);
+      const legacy: string[] = atts.length ? [] : (it.data?.uploads ?? []);
+      if (nImages || legacy.length) {
+        const parts = [...(nImages ? [nImages === 1 ? '1 image' : `${nImages} images`] : []), ...legacy];
+        d.append(el('div', 'uimages', `${parts.join(', ')} attached`));
+      }
       d.append(document.createTextNode(it.text));
       return d;
     }
@@ -1213,7 +1316,7 @@ function apply(ev: any): void {
       S.settings = d;
       break;
     case 'user.message':
-      add({ kind: 'user', text: d.text ?? '', data: { files: d.files, images: d.images } });
+      add({ kind: 'user', text: d.text ?? '', data: { files: d.files, images: d.images, uploads: d.uploads, attachments: d.attachments } });
       scrollToBottom(true);
       break;
     case 'assistant.delta':
@@ -1301,7 +1404,7 @@ async function loadSession(summary: any): Promise<void> {
     if (t.length) {
       for (const m of t) {
         if (m.kind === 'tool') add({ kind: 'tool', id: m.id, text: m.name, data: m.input ?? {}, output: m.output, isError: m.isError, done: true });
-        else add({ kind: m.kind, text: m.text ?? '', data: { files: m.files } });
+        else add({ kind: m.kind, text: m.text ?? '', data: { files: m.files, images: m.images, uploads: m.uploads, attachments: m.attachments } });
       }
     } else {
       const h: any[] = await rpc('session.history', { id: summary.id, limit: 300 });

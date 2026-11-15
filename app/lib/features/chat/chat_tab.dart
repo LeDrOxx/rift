@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import 'attachment_view.dart';
 import 'chat_controller.dart';
 import 'composer.dart';
 
@@ -47,12 +48,12 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
     super.dispose();
   }
 
-  Future<bool> _send(List<Attachment> files) async {
+  Future<bool> _send(List<Attachment> files, List<Upload> uploads) async {
     final text = _input.text.trim();
-    if (text.isEmpty || _sending) return false;
+    if ((text.isEmpty && files.isEmpty && uploads.isEmpty) || _sending) return false;
     setState(() => _sending = true);
     try {
-      await widget.controller.send(text, files: files);
+      await widget.controller.send(text, files: files, uploads: uploads);
       _input.clear();
       if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
       return true;
@@ -110,7 +111,14 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
   Widget _item(ChatItem it) {
     final c = widget.controller;
     return switch (it.kind) {
-      ItemKind.user => _UserMessage(text: it.text, files: ((it.data['files'] as List?) ?? const []).cast<String>()),
+      ItemKind.user => _UserMessage(
+        chat: widget.controller,
+        attachments: attachmentRefs(it.data['attachments']),
+        text: it.text,
+        files: ((it.data['files'] as List?) ?? const []).cast<String>(),
+        uploads: ((it.data['uploads'] as List?) ?? const []).cast<String>(),
+        images: (it.data['images'] as num?)?.toInt() ?? 0,
+      ),
       ItemKind.assistant => _Bulleted(dot: RiftColors.text, child: _Assistant(text: it.text, streaming: it.streaming)),
       ItemKind.tool => _ToolRow(item: it),
       ItemKind.permission => _PermissionCard(item: it, onDecision: (d, {message}) => c.respond(it, d, message: message).catchError(_err)),
@@ -231,9 +239,13 @@ class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
 }
 
 class _UserMessage extends StatelessWidget {
-  const _UserMessage({required this.text, this.files = const []});
+  const _UserMessage({required this.chat, required this.text, this.attachments = const [], this.files = const [], this.uploads = const [], this.images = 0});
+  final ChatController chat;
+  final List<AttachmentRef> attachments;
   final String text;
   final List<String> files;
+  final List<String> uploads;
+  final int images;
 
   /// "lib/a.dart#3-9" → attachment with a line range.
   static Attachment _parse(String f) {
@@ -252,11 +264,11 @@ class _UserMessage extends StatelessWidget {
           border: Border.all(color: RiftColors.border),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (files.isNotEmpty) ...[
-            Wrap(spacing: 6, runSpacing: 6, children: [for (final f in files) FileChip(file: _parse(f))]),
-            const SizedBox(height: 8),
+          if (attachments.isNotEmpty || files.isNotEmpty || uploads.isNotEmpty || images > 0) ...[
+            SentAttachments(chat: chat, refs: attachments, files: [for (final f in files) _parse(f)], legacyUploads: uploads, legacyImages: images),
+            if (text.isNotEmpty) const SizedBox(height: 8),
           ],
-          SelectableText(text, style: const TextStyle(fontSize: 15, height: 1.4, color: RiftColors.text)),
+          if (text.isNotEmpty) SelectableText(text, style: const TextStyle(fontSize: 15, height: 1.4, color: RiftColors.text)),
         ]),
       );
 }

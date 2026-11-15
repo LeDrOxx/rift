@@ -10,7 +10,7 @@ import { Projects } from '../src/projects.js';
 import * as git from '../src/git.js';
 import { QuotaGuard, parseResetFromText, looksLikeLimit, toPercent } from '../src/quota.js';
 import { NullNotifier } from '../src/notify.js';
-import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems } from '../src/sessions.js';
+import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems, uploadBlocks, blockAttachments, AttachmentStore } from '../src/sessions.js';
 import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
 import { KEYCODES } from '../src/stream/scrcpySource.js';
@@ -156,6 +156,75 @@ describe('transcript', () => {
       ] } },
     ]);
     expect(items).toEqual([{ kind: 'user', text: 'fix this', files: ['lib/a.dart#3-9'] }]);
+  });
+});
+
+describe('phone uploads', () => {
+  const b64 = (s: string | Buffer) => Buffer.from(s).toString('base64');
+
+  it('turns images, PDFs and text files into prompt blocks', () => {
+    const r = uploadBlocks(
+      [{ mediaType: 'image/png', data: b64('png') }],
+      [
+        { name: 'spec.pdf', mediaType: 'application/pdf', data: b64('%PDF') },
+        { name: '../notes.md', mediaType: 'text/markdown', data: b64('# hi') },
+      ],
+    );
+    expect(r.images).toBe(1);
+    expect(r.names).toEqual(['spec.pdf', 'notes.md']);
+    expect(r.blocks.map((b) => b.type)).toEqual(['image', 'document', 'text']);
+    expect(r.blocks[1].title).toBe('spec.pdf');
+    expect(r.blocks[2].text).toContain('<rift-upload name="notes.md">');
+    expect(r.blocks[2].text).toContain('# hi');
+  });
+
+  it('refuses binaries, bad image types and too many files', () => {
+    expect(() => uploadBlocks([], [{ name: 'a.zip', mediaType: 'application/zip', data: b64(Buffer.from([0x50, 0x4b, 0, 0xff])) }])).toThrow(/only images, PDFs and text/);
+    expect(() => uploadBlocks([], [{ name: 'x', mediaType: 'text/plain', data: 'not base64!' }])).toThrow(/Could not read/);
+    const many = Array.from({ length: 9 }, () => ({ mediaType: 'image/jpeg', data: b64('j') }));
+    expect(() => uploadBlocks(many, [])).toThrow(/At most 8 images/);
+  });
+
+  it('shows uploads and image counts in the transcript', () => {
+    const r = uploadBlocks([{ mediaType: 'image/png', data: b64('png') }], [{ name: 'log.txt', mediaType: 'text/plain', data: b64('boom') }]);
+    const items = transcriptItems([
+      { type: 'user', parent_tool_use_id: null, message: { content: [...r.blocks, { type: 'text', text: 'why?' }] } },
+      { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'image', source: {} }] } },
+    ]);
+    expect(items).toMatchObject([
+      { kind: 'user', text: 'why?', uploads: ['log.txt'], images: 1 },
+      { kind: 'user', text: '', images: 1 },
+    ]);
+    // The second image has no base64 source, so it can't be previewed.
+    expect(items[1].attachments).toBeUndefined();
+  });
+
+  it('gives attachments the same refs live and in the transcript, with their data', () => {
+    const r = uploadBlocks([{ mediaType: 'image/png', data: b64('png') }], [
+      { name: 'a.pdf', mediaType: 'application/pdf', data: b64('%PDF') },
+      { name: 'log.txt', mediaType: 'text/plain', data: b64('line1\nline2') },
+    ]);
+    const content = [...r.blocks, { type: 'text', text: 'look' }];
+    const live = blockAttachments(content);
+    expect(live.map((a) => [a.kind, a.name, a.size])).toEqual([['image', 'Image 1', 3], ['pdf', 'a.pdf', 4], ['text', 'log.txt', 11]]);
+    expect(Buffer.from(live[2].data, 'base64').toString()).toBe('line1\nline2');
+    const seen: string[] = [];
+    const items = transcriptItems([{ type: 'user', parent_tool_use_id: null, message: { content } }], (a) => seen.push(a.ref));
+    expect(items[0].attachments?.map((a) => a.ref)).toEqual(live.map((a) => a.ref));
+    expect(seen).toEqual(live.map((a) => a.ref));
+    expect(JSON.stringify(items)).not.toContain(live[0].data); // refs only, no bytes
+  });
+
+  it('evicts least recently used attachments past its size budget', () => {
+    const store = new AttachmentStore(10);
+    const a = (ref: string) => ({ ref, kind: 'image' as const, name: ref, mediaType: 'image/png', size: 3, data: 'AAAA' });
+    store.put(a('x'));
+    store.put(a('y'));
+    store.get('x');
+    store.put(a('z'));
+    expect(store.get('y')).toBeUndefined();
+    expect(store.get('x')?.ref).toBe('x');
+    expect(store.get('z')?.ref).toBe('z');
   });
 });
 
