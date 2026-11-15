@@ -44,6 +44,9 @@ export function openDb(path = join(RIFT_DIR, 'agent.db')): DatabaseSync {
     CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project, updated_at);
     CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
   `);
+  // v2: remember whether a Rift session continues a session started at the desk.
+  const cols = db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'resumed_from_desk')) db.exec('ALTER TABLE sessions ADD COLUMN resumed_from_desk INTEGER NOT NULL DEFAULT 0');
   return db;
 }
 

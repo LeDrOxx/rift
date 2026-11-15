@@ -89,11 +89,18 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         child: ListView(children: [
           ListTile(leading: const Icon(Icons.add, color: RiftColors.accent), title: const Text('New session', style: TextStyle(color: RiftColors.accent)), onTap: () => Navigator.pop(c, 'new')),
           const Divider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Text('All Claude Code sessions for ${_info!.name}', style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
+          ),
           for (final s in list)
             ListTile(
               leading: Icon(s.origin == 'desk' ? Icons.desktop_mac_outlined : Icons.phone_iphone, size: 20, color: s.id == _chat?.sessionId ? RiftColors.accent : RiftColors.textDim),
-              title: Text(s.title ?? 'Untitled session', maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text('${s.origin == 'desk' ? 'Started at your desk · ' : ''}${_ago(s.updatedAt)}', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
+              title: Text(s.title ?? 'Untitled', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: s.id == _chat?.sessionId ? FontWeight.w600 : null)),
+              subtitle: Text(
+                '${_ago(s.updatedAt)} · ${s.origin == 'desk' ? 'Mac (VS Code / terminal)' : 'Rift'}${s.state == 'running' || s.state == 'waiting' ? ' · running' : ''}',
+                style: const TextStyle(fontSize: 12, color: RiftColors.textDim),
+              ),
               trailing: s.state == 'running' || s.state == 'waiting' ? const Icon(Icons.circle, size: 8, color: RiftColors.claude) : null,
               onTap: () => Navigator.pop(c, s),
             ),

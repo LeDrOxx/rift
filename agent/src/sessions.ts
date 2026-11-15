@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   query,
   listSessions,
+  getSessionMessages,
   type CanUseTool,
   type McpSdkServerConfigWithInstance,
   type PermissionResult,
@@ -419,8 +420,8 @@ export class SessionManager {
     const s = new Session(this, project, opts);
     const now = Date.now();
     this.db
-      .prepare('INSERT INTO sessions(id, project, sdk_session_id, created_at, updated_at) VALUES(?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING')
-      .run(s.id, project, opts.resumeSdkId ?? null, now, now);
+      .prepare('INSERT INTO sessions(id, project, sdk_session_id, created_at, updated_at, resumed_from_desk) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING')
+      .run(s.id, project, opts.resumeSdkId ?? null, now, now, opts.resumeSdkId && !opts.id ? 1 : 0);
     this.live.set(s.id, s);
     s.start();
     return s;
@@ -439,38 +440,54 @@ export class SessionManager {
   }
 
   /** Rift sessions for the project plus sessions started at the desk (VS Code / CLI). */
+  /**
+   * One history per folder, the same one VS Code / the CLI see: Claude Code's own session store
+   * is the source of truth (with its titles). Rift-started sessions keep their Rift id and live
+   * state; sessions that have no transcript yet (just started) are added from Rift's DB.
+   */
   async list(project: string): Promise<SessionSummary[]> {
-    const rows = this.db.prepare('SELECT * FROM sessions WHERE project = ? ORDER BY updated_at DESC LIMIT 50').all(project) as any[];
-    const ours: SessionSummary[] = rows.map((r) => ({
-      id: r.id,
-      project: r.project,
-      sdkSessionId: r.sdk_session_id ?? undefined,
-      title: r.title ?? undefined,
-      state: this.live.get(r.id)?.state ?? 'closed',
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-      origin: 'rift',
-    }));
-    const known = new Set(ours.map((s) => s.sdkSessionId).filter(Boolean));
-    let desk: SessionSummary[] = [];
+    const rows = this.db.prepare('SELECT * FROM sessions WHERE project = ? ORDER BY updated_at DESC LIMIT 100').all(project) as any[];
+    const bySdk = new Map(rows.filter((r) => r.sdk_session_id).map((r) => [r.sdk_session_id as string, r]));
+    let infos: Awaited<ReturnType<typeof listSessions>> = [];
     try {
-      const infos = await listSessions({ dir: project, limit: 30 });
-      desk = infos
-        .filter((i) => !known.has(i.sessionId))
-        .map((i) => ({
-          id: `desk:${i.sessionId}`,
-          project,
-          sdkSessionId: i.sessionId,
-          title: i.customTitle ?? i.summary ?? i.firstPrompt,
-          state: 'closed' as const,
-          createdAt: i.lastModified,
-          updatedAt: i.lastModified,
-          origin: 'desk' as const,
-        }));
+      infos = await listSessions({ dir: project, limit: 50 });
     } catch {
-      /* best effort */
+      /* best effort: fall back to Rift's own list */
     }
-    return [...ours, ...desk].sort((a, b) => b.updatedAt - a.updatedAt);
+    const seen = new Set<string>();
+    const out: SessionSummary[] = infos.map((i) => {
+      const r = bySdk.get(i.sessionId);
+      if (r) seen.add(r.id);
+      return {
+        id: r?.id ?? `desk:${i.sessionId}`,
+        project,
+        sdkSessionId: i.sessionId,
+        title: i.customTitle ?? i.summary ?? i.firstPrompt ?? r?.title ?? undefined,
+        state: (r && this.live.get(r.id)?.state) || 'closed',
+        createdAt: r?.created_at ?? i.lastModified,
+        updatedAt: Math.max(i.lastModified, r?.updated_at ?? 0),
+        origin: r && !rowIsDeskResume(r) ? 'rift' : 'desk',
+      };
+    });
+    for (const r of rows) {
+      if (seen.has(r.id) || (r.sdk_session_id && infos.some((i) => i.sessionId === r.sdk_session_id))) continue;
+      const live = this.live.get(r.id);
+      if (!live && !r.title) continue; // never used: hide
+      out.push({ id: r.id, project, sdkSessionId: r.sdk_session_id ?? undefined, title: r.title ?? undefined, state: live?.state ?? 'closed', createdAt: r.created_at, updatedAt: r.updated_at, origin: 'rift' });
+    }
+    return out.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /**
+   * The conversation so far, read from Claude Code's transcript (so turns typed in VS Code or the
+   * terminal show up too), flattened into chat items for the phone.
+   */
+  async transcript(id: string): Promise<TranscriptItem[]> {
+    const row = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as any;
+    const sdkId: string | undefined = id.startsWith('desk:') ? id.slice(5) : (row?.sdk_session_id ?? this.live.get(id)?.sdkSessionId);
+    if (!sdkId) return [];
+    const msgs = await getSessionMessages(sdkId, { dir: row?.project }).catch(() => []);
+    return transcriptItems(msgs as any[]);
   }
 
   liveSessions(): Session[] {
@@ -480,4 +497,75 @@ export class SessionManager {
   closeAll(): void {
     for (const s of this.live.values()) s.close('shutdown');
   }
+}
+
+/** A Rift row created by resuming a desk session (sdk id known at creation) counts as a desk session. */
+function rowIsDeskResume(r: any): boolean {
+  return !!r.resumed_from_desk;
+}
+
+export interface TranscriptItem {
+  kind: 'user' | 'assistant' | 'tool';
+  text?: string;
+  id?: string;
+  name?: string;
+  input?: unknown;
+  output?: string;
+  isError?: boolean;
+}
+
+const MAX_TRANSCRIPT_ITEMS = 600;
+
+/** Converts SDK SessionMessages into flat chat items (text, tool calls with their results). */
+export function transcriptItems(msgs: Array<{ type: string; message: any; parent_tool_use_id: string | null }>): TranscriptItem[] {
+  const items: TranscriptItem[] = [];
+  const tools = new Map<string, TranscriptItem>();
+  for (const m of msgs) {
+    if (m.parent_tool_use_id) continue; // subagent internals
+    const content = m.message?.content;
+    if (m.type === 'user') {
+      if (typeof content === 'string') {
+        const t = cleanUserText(content);
+        if (t) items.push({ kind: 'user', text: t });
+        continue;
+      }
+      for (const b of Array.isArray(content) ? content : []) {
+        if (b.type === 'text') {
+          const t = cleanUserText(b.text ?? '');
+          if (t) items.push({ kind: 'user', text: t });
+        } else if (b.type === 'tool_result') {
+          const tool = tools.get(b.tool_use_id);
+          if (!tool) continue;
+          const out = Array.isArray(b.content) ? b.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n') : String(b.content ?? '');
+          tool.output = out.slice(0, MAX_TOOL_OUTPUT);
+          tool.isError = !!b.is_error;
+        }
+      }
+    } else if (m.type === 'assistant') {
+      for (const b of Array.isArray(content) ? content : []) {
+        if (b.type === 'text' && b.text?.trim()) items.push({ kind: 'assistant', text: b.text });
+        if (b.type === 'tool_use') {
+          const it: TranscriptItem = { kind: 'tool', id: b.id, name: b.name, input: truncateInput(b.input) };
+          tools.set(b.id, it);
+          items.push(it);
+        }
+      }
+    }
+  }
+  return items.slice(-MAX_TRANSCRIPT_ITEMS);
+}
+
+/** Drops harness-injected content (system reminders, local command echoes) from user text. */
+function cleanUserText(t: string): string {
+  const stripped = t
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
+    .replace(/<local-command-(stdout|stderr|caveat)>[\s\S]*?<\/local-command-\1>/g, '')
+    .trim();
+  const cmd = /<command-name>([^<]*)<\/command-name>/.exec(stripped);
+  if (cmd) {
+    const args = /<command-args>([^<]*)<\/command-args>/.exec(stripped)?.[1]?.trim();
+    return `${cmd[1].trim()}${args ? ' ' + args : ''}`;
+  }
+  if (/^<[a-z-]+>[\s\S]*<\/[a-z-]+>$/.test(stripped)) return ''; // other wrapped harness content
+  return stripped;
 }

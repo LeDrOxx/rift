@@ -347,6 +347,7 @@ export class RiftServer {
         await this.sessions.get(String(p.id)).interrupt();
         return { ok: true };
       },
+      'session.transcript': (p) => this.sessions.transcript(String(p.id)),
       'session.history': (p) => this.bus.history(String(p.id), p.beforeSeq ?? undefined, Math.min(Number(p.limit ?? 200), 500)),
       'session.close': (p) => {
         this.sessions.get(String(p.id)).close('user');

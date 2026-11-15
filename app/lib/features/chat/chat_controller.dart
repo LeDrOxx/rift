@@ -45,7 +45,7 @@ class ChatController extends ChangeNotifier {
       _apply(e);
       notifyListeners();
     });
-    await loadMore();
+    await _loadTranscript();
     try {
       final s = await client.call('session.open', {'id': sessionId}) as Map;
       state = s['state'] as String? ?? state;
@@ -55,6 +55,43 @@ class ChatController extends ChangeNotifier {
       }
       notifyListeners();
     } catch (_) {}
+  }
+
+  /// The conversation so far comes from Claude Code's own transcript, so turns typed in VS Code or
+  /// the terminal for this session show up too. Falls back to Rift's event log for brand-new ones.
+  Future<void> _loadTranscript() async {
+    loading = true;
+    notifyListeners();
+    try {
+      final r = await client.call('session.transcript', {'id': sessionId}) as List;
+      if (r.isEmpty) {
+        loading = false;
+        await loadMore();
+        return;
+      }
+      for (final raw in r) {
+        final m = Map<String, dynamic>.from(raw as Map);
+        switch (m['kind']) {
+          case 'user':
+            items.add(ChatItem(ItemKind.user, text: m['text'] as String? ?? ''));
+          case 'assistant':
+            items.add(ChatItem(ItemKind.assistant, text: m['text'] as String? ?? ''));
+          case 'tool':
+            final it = ChatItem(ItemKind.tool, id: m['id'] as String?, text: m['name'] as String? ?? 'tool', data: _map(m['input']))
+              ..output = m['output'] as String?
+              ..isError = m['isError'] == true
+              ..done = true;
+            _add(it);
+        }
+      }
+      hasMore = false;
+    } catch (_) {
+      loading = false;
+      return loadMore();
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
   }
 
   Future<void> loadMore() async {

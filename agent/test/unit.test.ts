@@ -203,3 +203,23 @@ describe('h264', () => {
     expect(isKeyframeRequest(Buffer.concat([rr, nack]))).toBe(false);
   });
 });
+
+describe('transcript', () => {
+  it('flattens messages, attaches tool results and drops harness-injected text', async () => {
+    const { transcriptItems } = await import('../src/sessions.js');
+    const items = transcriptItems([
+      { type: 'user', parent_tool_use_id: null, message: { content: 'Fix the bug<system-reminder>internal</system-reminder>' } },
+      { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'Looking.' }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] } },
+      { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt', is_error: false }] } },
+      { type: 'assistant', parent_tool_use_id: 't1', message: { content: [{ type: 'text', text: 'subagent noise' }] } },
+      { type: 'user', parent_tool_use_id: null, message: { content: '<command-name>/compact</command-name><command-args></command-args>' } },
+      { type: 'user', parent_tool_use_id: null, message: { content: '<local-command-stdout>done</local-command-stdout>' } },
+    ]);
+    expect(items).toEqual([
+      { kind: 'user', text: 'Fix the bug' },
+      { kind: 'assistant', text: 'Looking.' },
+      { kind: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' }, output: 'a.txt', isError: false },
+      { kind: 'user', text: '/compact' },
+    ]);
+  });
+});
