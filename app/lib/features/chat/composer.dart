@@ -293,8 +293,8 @@ class _SlashGlyph extends StatelessWidget {
 }
 
 IconData modeIcon(String m) => switch (m) {
-  'acceptEdits' => Icons.bolt_outlined,
-  'auto' => Icons.shield_outlined,
+  'acceptEdits' => Icons.shield_outlined,
+  'auto' => Icons.bolt_outlined,
   'plan' => Icons.map_outlined,
   _ => Icons.front_hand_outlined,
 };

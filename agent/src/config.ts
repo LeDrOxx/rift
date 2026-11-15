@@ -81,7 +81,7 @@ function defaults(): RiftConfig {
     ntfyTopic: `rift-${randomBytes(12).toString('hex')}`,
     ntfyServer: 'https://ntfy.sh',
     notifications: true,
-    permissionMode: 'default',
+    permissionMode: 'auto',
     model: DEFAULT_MODEL,
     maxTurns: 40,
     tools: DEFAULT_TOOLS,

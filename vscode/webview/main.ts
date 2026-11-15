@@ -49,7 +49,7 @@ const S = {
   loading: false,
   followHint: undefined as { sessionId: string } | undefined,
   // composer: model / effort / mode pickers and attachments
-  settings: { permissionMode: 'default' } as Settings,
+  settings: { permissionMode: 'auto' } as Settings,
   models: [] as ModelInfo[],
   files: [] as Attachment[],
   images: [] as PastedImage[],
@@ -91,8 +91,8 @@ const ICON_FILE = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 1
 const ICON_FOLDER = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
 const MODE_ICON: Record<string, string> = {
   default: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M5 8V3.5a1 1 0 0 1 2 0V7m0-4.5v-.5a1 1 0 0 1 2 0V7m0-4a1 1 0 0 1 2 0v4m0-2.5a1 1 0 0 1 2 0V10a5 5 0 0 1-5 5 4.6 4.6 0 0 1-3.8-2L2.5 9.8a1 1 0 0 1 1.6-1.2L5 9.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  acceptEdits: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M9 1.5 3 9h4.5L7 14.5 13 7H8.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
-  auto: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 1.5 2.5 3.5v4c0 3.4 2.3 6 5.5 7 3.2-1 5.5-3.6 5.5-7v-4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="m5.5 8 1.8 1.8L10.5 6.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  acceptEdits: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 1.5 2.5 3.5v4c0 3.4 2.3 6 5.5 7 3.2-1 5.5-3.6 5.5-7v-4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="m5.5 8 1.8 1.8L10.5 6.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  auto: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M9 1.5 3 9h4.5L7 14.5 13 7H8.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
   plan: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M5.5 2.5 1.5 4v9.5l4-1.5 5 1.5 4-1.5V2.5l-4 1.5zM5.5 2.5V12M10.5 4v9.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
 };
 
@@ -171,13 +171,20 @@ function scrollToBottom(force = false): void {
 function updateJump(): void {
   $('jump').classList.toggle('on', !nearBottom() && S.items.length > 0);
 }
+// The browser fires scroll events on its own too (scroll anchoring, clamping when content shrinks),
+// so only user input may release the chat. Reaching the bottom again always re-attaches it.
+let userScrollUntil = 0;
+const markUserScroll = (): void => { userScrollUntil = performance.now() + 600; };
 messages.addEventListener('scroll', () => {
-  // Content growth doesn't fire scroll events, so this only tracks real (or our own) scrolling.
-  stick = nearBottom();
+  if (nearBottom()) stick = true;
+  else if (performance.now() < userScrollUntil) stick = false;
   updateJump();
 }, { passive: true });
 // Scrolling up releases the chat immediately, even within the 80px "near bottom" band.
-messages.addEventListener('wheel', (e) => { if (e.deltaY < 0) stick = false; }, { passive: true });
+messages.addEventListener('wheel', (e) => { markUserScroll(); if (e.deltaY < 0) stick = false; }, { passive: true });
+messages.addEventListener('touchmove', markUserScroll, { passive: true });
+messages.addEventListener('pointerdown', markUserScroll, { passive: true }); // scrollbar drag
+messages.addEventListener('keydown', markUserScroll);
 // Streaming text, markdown, images and expanding cards grow the list without new items.
 new MutationObserver(() => scrollToBottom()).observe(messages, { childList: true, subtree: true, characterData: true });
 new ResizeObserver(() => scrollToBottom()).observe(messages);

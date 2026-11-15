@@ -80,7 +80,7 @@ class ChatController extends ChangeNotifier {
   String? pickedModel;
   String? activeModel;
   String? effort;
-  String permissionMode = 'default';
+  String permissionMode = 'auto';
   List<ModelOption> models = const [];
   final items = <ChatItem>[];
   final _byId = <String, ChatItem>{};
