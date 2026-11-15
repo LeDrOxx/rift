@@ -98,10 +98,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     final client = ref.read(clientProvider);
-    if (s == AppLifecycleState.paused) {
-      _backgroundedAt = DateTime.now();
-      client?.setForeground(false);
-    } else if (s == AppLifecycleState.resumed) {
+    if (s == AppLifecycleState.resumed) {
       WakelockPlus.enable();
       client?.setForeground(true);
       final away = _backgroundedAt == null ? Duration.zero : DateTime.now().difference(_backgroundedAt!);
@@ -109,6 +106,11 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
         setState(() => _locked = true);
         _unlock();
       }
+    } else {
+      // Only `paused` starts the away timer: coming back to the foreground passes through
+      // hidden → inactive, which would otherwise reset it and skip the Face ID lock.
+      if (s == AppLifecycleState.paused) _backgroundedAt = DateTime.now();
+      client?.setForeground(false);
     }
   }
 
