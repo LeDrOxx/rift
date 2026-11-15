@@ -68,6 +68,25 @@ export function costSummary(r: { total_cost_usd?: number; modelUsage?: Record<st
   return { costUsd, models, line: `session~$${(costUsd ?? 0).toFixed(4)} ${per}` };
 }
 
+/**
+ * The picker list keyed by pinned IDs (the values sessions store), so `settings.model` matches an
+ * entry. Aliases become their pinned ID; "Default" is dropped when it duplicates a named model.
+ */
+export function pinnedModelList(models: ModelInfo[]): ModelInfo[] {
+  const out = new Map<string, ModelInfo>();
+  const fromDefault = new Set<string>();
+  for (const m of models) {
+    const value = pinModel(m.value);
+    if (out.has(value) && !fromDefault.has(value)) continue;
+    if (m.value === 'default') {
+      if (out.has(value)) continue;
+      fromDefault.add(value);
+    } else fromDefault.delete(value);
+    out.set(value, { ...m, value });
+  }
+  return [...out.values()];
+}
+
 /** Cost and scope limits applied to every Rift session (and to dev/usage-compare.mts). */
 export function sessionGuardrails(cfg: RiftConfig): Pick<Options, 'model' | 'effort' | 'maxTurns' | 'tools' | 'strictMcpConfig' | 'maxBudgetUsd'> {
   return {
@@ -299,7 +318,7 @@ export class Session {
   /** Models this account can use, with their effort levels (from the running Claude Code). */
   async models(): Promise<ModelInfo[]> {
     if (!this.q) return [];
-    return this.mgr.cachedModels(() => this.q!.supportedModels());
+    return pinnedModelList(await this.mgr.cachedModels(() => this.q!.supportedModels()));
   }
 
   /** The running SDK query (used to read plan usage without spawning another process). */

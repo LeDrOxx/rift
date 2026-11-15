@@ -10,7 +10,7 @@ import { Projects } from '../src/projects.js';
 import * as git from '../src/git.js';
 import { QuotaGuard, parseResetFromText, looksLikeLimit } from '../src/quota.js';
 import { NullNotifier } from '../src/notify.js';
-import { costSummary, sessionGuardrails, subscriptionEnv, transcriptItems } from '../src/sessions.js';
+import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems } from '../src/sessions.js';
 import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
 import { isKeyframeRequest } from '../src/stream/webrtc.js';
@@ -236,6 +236,20 @@ describe('session guardrails', () => {
     expect(g.tools).not.toContain('Agent');
     expect(g.tools).not.toContain('Skill');
     expect(g.tools).toContain('ExitPlanMode');
+  });
+
+  it('keys the model picker by pinned IDs without a duplicate Default row', () => {
+    const list = pinnedModelList([
+      { value: 'default', displayName: 'Default (recommended)', description: '' },
+      { value: 'opus', displayName: 'Opus 5.5', description: '' },
+      { value: 'fable', displayName: 'Fable 5.2', description: '' },
+      { value: 'claude-opus-4-8', displayName: 'Opus 4.8', description: '' },
+    ] as any);
+    expect(list.map((m) => [m.value, m.displayName])).toEqual([
+      ['claude-opus-5-5', 'Opus 5.5'],
+      ['claude-fable-5-2', 'Fable 5.2'],
+      ['claude-opus-4-8', 'Opus 4.8'],
+    ]);
   });
 
   it('summarises cumulative cost per model from a result message', () => {

@@ -706,6 +706,7 @@ class _ModelSheetState extends State<_ModelSheet> {
     setState(() => _busy = true);
     try {
       await widget.chat.configure(model: model, effort: effort, clearEffort: clearEffort);
+      if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {

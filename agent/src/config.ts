@@ -49,6 +49,7 @@ export const PINNED_MODELS: Readonly<Record<string, string>> = {
   opus: 'claude-opus-5-5',
   sonnet: 'claude-sonnet-5-5',
   haiku: 'claude-haiku-5-5',
+  fable: 'claude-fable-5-2',
 };
 export const DEFAULT_MODEL = PINNED_MODELS.default;
 

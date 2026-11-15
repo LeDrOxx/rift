@@ -536,9 +536,9 @@ function renderModelMenu(): void {
   const list = el('div', 'mlist');
   const cur = currentModel();
   for (const mi of S.models) {
-    list.append(menuRow(mi.displayName, mi.description, mi === cur, async () => {
-      await configure({ model: mi.value });
-      renderModelMenu();
+    list.append(menuRow(mi.displayName.replace(' (recommended)', ''), mi.description, mi === cur, () => {
+      closeMenu();
+      void configure({ model: mi.value });
     }));
   }
   m.append(list);
@@ -548,10 +548,10 @@ function renderModelMenu(): void {
     const seg = el('div', 'seg');
     for (const e of [undefined, ...efforts]) {
       const b = el('button', `segb${S.settings.effort === e ? ' on' : ''}`, effortLabel(e));
-      b.onclick = async (ev) => {
+      b.onclick = (ev) => {
         ev.stopPropagation();
-        await configure({ effort: e ?? null });
-        renderModelMenu();
+        closeMenu();
+        void configure({ effort: e ?? null });
       };
       seg.append(b);
     }
