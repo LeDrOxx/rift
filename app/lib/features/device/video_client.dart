@@ -145,6 +145,14 @@ class VideoClient extends ChangeNotifier {
     }
   }
 
+  /// Video size from the stream status (backup for the data-channel size message).
+  void knownSize(int w, int h) {
+    if (w <= 0 || h <= 0 || (w == width && h == height)) return;
+    width = w;
+    height = h;
+    notifyListeners();
+  }
+
   /// Sends an input event; falls back to the WebSocket when the data channel isn't open.
   void input(Map<String, dynamic> ev) {
     final dc = _dc;

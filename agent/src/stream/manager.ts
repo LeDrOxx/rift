@@ -1,3 +1,4 @@
+import { networkInterfaces } from 'node:os';
 import type { EventBus } from '../events.js';
 import type { Device } from '../devices.js';
 import { run, TOOLS } from '../proc.js';
@@ -10,6 +11,14 @@ import { VideoPeer } from './webrtc.js';
 /** The Mac's Tailscale IPv4, so WebRTC only binds there. Undefined if Tailscale isn't running. */
 export async function tailscaleIp(): Promise<string | undefined> {
   if (process.env.RIFT_BIND_ANY === '1') return undefined;
+  // Read it from the interfaces (Tailscale's CGNAT range 100.64.0.0/10). The macOS app's CLI
+  // refuses to run in CLI mode from a LaunchAgent, so don't depend on it.
+  for (const addrs of Object.values(networkInterfaces())) {
+    for (const a of addrs ?? []) {
+      const m = /^100\.(\d+)\.\d+\.\d+$/.exec(a.address);
+      if (a.family === 'IPv4' && m && Number(m[1]) >= 64 && Number(m[1]) <= 127) return a.address;
+    }
+  }
   const r = await run(TOOLS.tailscale, ['ip', '-4']).catch(() => undefined);
   const ip = r?.stdout.trim().split('\n')[0];
   return ip && /^100\.\d+\.\d+\.\d+$/.test(ip) ? ip : undefined;
@@ -71,7 +80,14 @@ export class StreamManager {
     this.peers.set(connId, peer);
     peer.on('signal', signal);
     peer.on('keyframe', () => this.requestKeyframe());
-    peer.on('input', (ev: InputEvent) => this.source?.input(ev));
+    let inputs = 0;
+    peer.on('input', (ev: InputEvent) => {
+      if (inputs++ === 0) console.error(`[stream] first input from phone: ${ev.type}${'action' in ev ? ' ' + ev.action : ''}`);
+      this.source?.input(ev);
+    });
+    peer.on('channelOpen', () => {
+      if (this.source?.width) peer.sendControl({ type: 'size', width: this.source.width, height: this.source.height });
+    });
     peer.on('state', (s: string) => {
       console.error(`[stream] peer ${peer.id.slice(0, 8)} ${s}`);
       if (s === 'connected' && this.source) peer.sendControl({ type: 'size', width: this.source.width, height: this.source.height });

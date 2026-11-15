@@ -60,6 +60,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
           final id = e.map['deviceId'] as String?;
           if (id != _streamingId) setState(() => _streamingId = id);
           if (id != null && _video.state == 'idle') _video.connect().catchError((_) {});
+          _video.knownSize((e.map['width'] as num?)?.toInt() ?? 0, (e.map['height'] as num?)?.toInt() ?? 0);
         case 'ui.navigate':
           final id = e.map['deviceId'] as String?;
           if (id != null) setState(() => _selected = id);
@@ -92,6 +93,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
         _devices = r.map((d) => DeviceInfo.fromJson(Map<String, dynamic>.from(d as Map))).toList();
         _app = app == null ? null : RunningApp.fromJson(Map<String, dynamic>.from(app as Map));
         _streamingId = (stream['device'] as Map?)?['id'] as String?;
+        _video.knownSize((stream['width'] as num?)?.toInt() ?? 0, (stream['height'] as num?)?.toInt() ?? 0);
         _selected ??= widget.preferDeviceId ?? _streamingId ?? _devices.where((d) => d.booted).firstOrNull?.id ?? _devices.firstOrNull?.id;
       });
       if (_streamingId != null && _video.state == 'idle') await _video.connect();

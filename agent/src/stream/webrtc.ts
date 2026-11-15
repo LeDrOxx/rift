@@ -63,6 +63,8 @@ export class VideoPeer extends EventEmitter {
     });
 
     this.dc = this.pc.createDataChannel('input', { ordered: true });
+    // The size message must wait until the channel is open, or it is silently dropped.
+    this.dc.onOpen(() => this.emit('channelOpen'));
     this.dc.onMessage((msg: string | Buffer) => {
       try {
         this.emit('input', JSON.parse(String(msg)));
