@@ -4,6 +4,7 @@
   "description": "Claude Code chat shared live with the Rift iPhone app \u2014 same session on your Mac and your phone.",
   "version": "0.1.0",
   "publisher": "rift-local",
+  "icon": "media/icon.png",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -19,11 +20,20 @@
     "onWebviewPanel:rift.chat"
   ],
   "contributes": {
+    "icons": {
+      "rift-icon": {
+        "description": "Rift logo",
+        "default": {
+          "fontPath": "./media/rift-icons.woff",
+          "fontCharacter": "\\f101"
+        }
+      }
+    },
     "commands": [
       {
         "command": "rift.open",
         "title": "Rift: Open Chat",
-        "icon": "$(device-mobile)"
+        "icon": "$(rift-icon)"
       },
       {
         "command": "rift.newSession",

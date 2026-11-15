@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="11" height="8" rx="1.5"/><path d="M6.5 15.5h4"/><rect x="15.5" y="9" width="5.5" height="11" rx="1.2"/><path d="M14 8l2.2 2.2"/><path d="M18.25 17.5h0.01"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="37.643" height="37.643" viewBox="0 0 37.643 37.643">
+  <g id="Group_27" data-name="Group 27" transform="translate(-0.969 -0.97)">
+    <path id="Path_5" data-name="Path 5" d="M4.45,0A4.45,4.45,0,1,1,0,4.45,4.45,4.45,0,0,1,4.45,0Z" transform="translate(15.351 15.351)" fill="#e2d5eb" stroke="#6e72bd" stroke-linecap="round" stroke-width="2"/>
+    <path id="Path_1" data-name="Path 1" d="M16.345,26.459A11.125,11.125,0,1,1,26.459,16.345" transform="translate(4.426 4.426)" fill="none" stroke="#6e72bd" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+    <path id="Path_4" data-name="Path 4" d="M1.632,0A1.632,1.632,0,1,1,0,1.632,1.632,1.632,0,0,1,1.632,0Z" transform="translate(26.037 26.037)" fill="#e2d5eb"/>
+    <path id="Path_2" data-name="Path 2" d="M13.714,3.075A17.8,17.8,0,1,1,3.075,13.714" transform="translate(0 0)" fill="none" stroke="#6e72bd" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+    <path id="Path_3" data-name="Path 3" d="M1.632,0A1.632,1.632,0,1,1,0,1.632,1.632,1.632,0,0,1,1.632,0Z" transform="translate(5.583 5.583)" fill="#e2d5eb"/>
+  </g>
+</svg>

@@ -75,7 +75,7 @@ class ChatPanel {
     const busy = this.sessionState === 'running' || this.sessionState === 'starting';
     const waiting = this.sessionState === 'waiting';
     this.status.text =
-      s === 'connected' ? (busy ? '$(sync~spin) Rift' : waiting ? '$(bell-dot) Rift' : '$(device-mobile) Rift') : s === 'connecting' ? '$(loading~spin) Rift' : '$(debug-disconnect) Rift';
+      s === 'connected' ? (busy ? '$(sync~spin) Rift' : waiting ? '$(bell-dot) Rift' : '$(rift-icon) Rift') : s === 'connecting' ? '$(loading~spin) Rift' : '$(debug-disconnect) Rift';
     this.status.tooltip =
       s === 'connected'
         ? `Rift — ${busy ? 'Claude is working' : waiting ? 'Claude is waiting for you' : 'connected'} (shared live with your iPhone). Click to open.`
