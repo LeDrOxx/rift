@@ -1,7 +1,7 @@
 {
   "name": "rift",
   "displayName": "Rift",
-  "description": "Claude Code chat shared live with the Rift iPhone app — same session on your Mac and your phone.",
+  "description": "Claude Code chat shared live with the Rift iPhone app \u2014 same session on your Mac and your phone.",
   "version": "0.1.0",
   "publisher": "rift-local",
   "private": true,
@@ -15,28 +15,16 @@
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onWebviewPanel:rift.chat"
   ],
   "contributes": {
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "rift",
-          "title": "Rift",
-          "icon": "media/rift.svg"
-        }
-      ]
-    },
-    "views": {
-      "rift": [
-        {
-          "type": "webview",
-          "id": "rift.chat",
-          "name": "Chat"
-        }
-      ]
-    },
     "commands": [
+      {
+        "command": "rift.open",
+        "title": "Rift: Open Chat",
+        "icon": "$(device-mobile)"
+      },
       {
         "command": "rift.newSession",
         "title": "Rift: New Session",
@@ -57,15 +45,15 @@
       }
     ],
     "menus": {
-      "view/title": [
+      "editor/title": [
         {
           "command": "rift.pickSession",
-          "when": "view == rift.chat",
+          "when": "activeWebviewPanelId == rift.chat",
           "group": "navigation@1"
         },
         {
           "command": "rift.newSession",
-          "when": "view == rift.chat",
+          "when": "activeWebviewPanelId == rift.chat",
           "group": "navigation@2"
         }
       ]

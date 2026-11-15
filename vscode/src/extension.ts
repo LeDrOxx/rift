@@ -19,17 +19,19 @@ export function activate(ctx: vscode.ExtensionContext): void {
     set: async (t) => ctx.secrets.store(TOKEN_KEY, t),
     clear: async () => ctx.secrets.delete(TOKEN_KEY),
   });
-  const view = new ChatView(ctx, client);
+  const chat = new ChatPanel(ctx, client);
   ctx.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('rift.chat', view, { webviewOptions: { retainContextWhenHidden: true } }),
-    vscode.commands.registerCommand('rift.newSession', () => view.post({ t: 'action', name: 'newSession' })),
-    vscode.commands.registerCommand('rift.pickSession', () => view.pickSession()),
+    vscode.commands.registerCommand('rift.open', () => chat.open()),
+    vscode.commands.registerCommand('rift.newSession', () => chat.open().then(() => chat.post({ t: 'action', name: 'newSession' }))),
+    vscode.commands.registerCommand('rift.pickSession', () => chat.pickSession()),
     vscode.commands.registerCommand('rift.reconnect', () => client.reconnectNow()),
     vscode.commands.registerCommand('rift.repair', async () => {
       await ctx.secrets.delete(TOKEN_KEY);
       client.reconnectNow();
     }),
-    vscode.workspace.onDidChangeWorkspaceFolders(() => view.sendInit()),
+    // Reopen the panel after a window reload if it was open.
+    vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, { deserializeWebviewPanel: async (panel) => chat.adopt(panel) }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => chat.sendInit()),
     { dispose: () => client.dispose() },
   );
   client.start();
@@ -37,12 +39,48 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
 export function deactivate(): void {}
 
-class ChatView implements vscode.WebviewViewProvider {
-  private view?: vscode.WebviewView;
+const VIEW_TYPE = 'rift.chat';
+
+/**
+ * Like Claude Code: a status bar item at the bottom; clicking it opens the chat as an editor panel
+ * on the right (beside the active editor). One panel per window, kept alive when hidden.
+ */
+class ChatPanel {
+  private panel?: vscode.WebviewPanel;
+  private status: vscode.StatusBarItem;
+  private sessionState = 'idle';
 
   constructor(private ctx: vscode.ExtensionContext, private client: RiftClient) {
-    client.on('state', () => this.sendInit());
-    client.on('event', (ev) => this.post({ t: 'event', ev }));
+    this.status = vscode.window.createStatusBarItem('rift.status', vscode.StatusBarAlignment.Right, 1000);
+    this.status.name = 'Rift';
+    this.status.command = 'rift.open';
+    ctx.subscriptions.push(this.status);
+    this.updateStatus();
+    this.status.show();
+    client.on('state', () => {
+      this.updateStatus();
+      this.sendInit();
+    });
+    client.on('event', (ev) => {
+      if (ev.type === 'session.state' && ev.project === this.project()) {
+        this.sessionState = ev.data?.state ?? 'idle';
+        this.updateStatus();
+      }
+      this.post({ t: 'event', ev });
+    });
+  }
+
+  private updateStatus(): void {
+    const s = this.client.state;
+    const busy = this.sessionState === 'running' || this.sessionState === 'starting';
+    const waiting = this.sessionState === 'waiting';
+    this.status.text =
+      s === 'connected' ? (busy ? '$(sync~spin) Rift' : waiting ? '$(bell-dot) Rift' : '$(device-mobile) Rift') : s === 'connecting' ? '$(loading~spin) Rift' : '$(debug-disconnect) Rift';
+    this.status.tooltip =
+      s === 'connected'
+        ? `Rift — ${busy ? 'Claude is working' : waiting ? 'Claude is waiting for you' : 'connected'} (shared live with your iPhone). Click to open.`
+        : `Rift — ${this.client.lastError ?? 'connecting…'}`;
+    this.status.backgroundColor = waiting ? new vscode.ThemeColor('statusBarItem.warningBackground') : s === 'offline' ? new vscode.ThemeColor('statusBarItem.errorBackground') : undefined;
   }
 
   /** The project is the (first) workspace folder; the agent checks it is inside its allowed roots. */
@@ -51,7 +89,7 @@ class ChatView implements vscode.WebviewViewProvider {
   }
 
   post(msg: unknown): void {
-    void this.view?.webview.postMessage(msg);
+    void this.panel?.webview.postMessage(msg);
   }
 
   sendInit(): void {
@@ -66,21 +104,39 @@ class ChatView implements vscode.WebviewViewProvider {
     });
   }
 
-  resolveWebviewView(view: vscode.WebviewView): void {
-    this.view = view;
+  /** Opens (or reveals) the chat to the right of the active editor. */
+  async open(): Promise<void> {
+    if (this.panel) {
+      this.panel.reveal(undefined, false);
+      return;
+    }
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, 'Rift', { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false }, {
+      enableScripts: true,
+      retainContextWhenHidden: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.ctx.extensionUri, 'dist')],
+    });
+    this.adopt(panel);
+  }
+
+  adopt(panel: vscode.WebviewPanel): void {
+    this.panel = panel;
     const dist = vscode.Uri.joinPath(this.ctx.extensionUri, 'dist');
-    view.webview.options = { enableScripts: true, localResourceRoots: [dist] };
+    panel.iconPath = vscode.Uri.joinPath(this.ctx.extensionUri, 'media', 'rift.svg');
+    panel.webview.options = { enableScripts: true, localResourceRoots: [dist] };
     const nonce = randomBytes(16).toString('base64');
-    const css = view.webview.asWebviewUri(vscode.Uri.joinPath(dist, 'style.css'));
-    const js = view.webview.asWebviewUri(vscode.Uri.joinPath(dist, 'webview.js'));
-    view.webview.html = `<!doctype html>
+    const css = panel.webview.asWebviewUri(vscode.Uri.joinPath(dist, 'style.css'));
+    const js = panel.webview.asWebviewUri(vscode.Uri.joinPath(dist, 'webview.js'));
+    panel.webview.html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${view.webview.cspSource} data:; style-src ${view.webview.cspSource}; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data:; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="${css}"></head>
 <body><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body></html>`;
-    view.webview.onDidReceiveMessage((m: FromView) => this.onMessage(m));
-    view.onDidChangeVisibility(() => view.visible && this.sendInit());
+    panel.webview.onDidReceiveMessage((m: FromView) => this.onMessage(m));
+    panel.onDidChangeViewState(() => panel.visible && this.sendInit());
+    panel.onDidDispose(() => {
+      if (this.panel === panel) this.panel = undefined;
+    });
   }
 
   private async onMessage(m: FromView): Promise<void> {
@@ -125,6 +181,7 @@ class ChatView implements vscode.WebviewViewProvider {
 
   /** Native quick pick over the folder's full Claude Code history (shared with the phone). */
   async pickSession(): Promise<void> {
+    await this.open();
     const project = this.project();
     if (!project) return void vscode.window.showWarningMessage('Open a folder to use Rift.');
     let list: any[];
