@@ -96,7 +96,12 @@ export class AgentInstaller {
   cli(args: string[], timeout = 90_000): Promise<{ code: number; stdout: string; stderr: string }> {
     const dev = process.env.RIFT_AGENT_DIR;
     if (dev) return exec('node', [join(dev, 'dist', 'cli.js'), ...args], timeout);
-    const { node, cli } = this.paths();
+    let { node, cli } = this.paths();
+    // Before the first install (it waits for Claude Code) run the copy inside the extension.
+    if (!existsSync(cli) && this.bundled) {
+      node = process.platform === 'win32' ? join(this.bundle, 'node', 'node.exe') : join(this.bundle, 'node', 'bin', 'node');
+      cli = join(this.bundle, 'agent', 'dist', 'cli.js');
+    }
     return exec(node, [cli, ...args], timeout);
   }
 
