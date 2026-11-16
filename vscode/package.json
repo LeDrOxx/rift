@@ -234,7 +234,9 @@
     "typecheck": "tsc -p . --noEmit",
     "package": "node build.mjs && vsce package --no-dependencies --allow-missing-repository --skip-license -o rift.vsix",
     "stage": "node dev/stage-agent.mjs",
-    "package:win": "node build.mjs && node dev/stage-agent.mjs --target win32-x64 && vsce package --target win32-x64 --no-dependencies --allow-missing-repository --skip-license -o rift-win32-x64.vsix"
+    "package:win": "node build.mjs && node dev/stage-agent.mjs --target win32-x64 && vsce package --target win32-x64 --no-dependencies --allow-missing-repository --skip-license -o rift-win32-x64.vsix",
+    "package:mac": "node build.mjs && node dev/stage-agent.mjs --target darwin-arm64 && vsce package --target darwin-arm64 --no-dependencies --allow-missing-repository --skip-license -o rift-darwin-arm64.vsix",
+    "package:mac-intel": "node build.mjs && node dev/stage-agent.mjs --target darwin-x64 && vsce package --target darwin-x64 --no-dependencies --allow-missing-repository --skip-license -o rift-darwin-x64.vsix"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
