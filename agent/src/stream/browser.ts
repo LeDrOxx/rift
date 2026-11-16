@@ -356,7 +356,7 @@ export class ChromeBrowser extends EventEmitter {
         '--mute-audio',
         'about:blank',
       ];
-      const proc = spawn(TOOLS.chrome, args, { env: toolEnv(), stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+      const proc = spawn(TOOLS.chrome, args, { env: toolEnv(), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
       this.proc = proc;
       let stderr = '';
       proc.stderr!.setEncoding('utf8');

@@ -22,6 +22,20 @@ export function frameSize(v: Viewport, quality: Quality): { width: number; heigh
 
 type Encoder = 'h264_videotoolbox' | 'libx264';
 
+const FFMPEG_HINT = process.platform === 'darwin' ? 'brew install ffmpeg' : process.platform === 'win32' ? 'winget install ffmpeg, then restart Rift' : 'install ffmpeg with your package manager';
+
+function ffmpegError(e: Error): Error {
+  return new Error((e as NodeJS.ErrnoException).code === 'ENOENT' ? `ffmpeg not found (${FFMPEG_HINT})` : e.message);
+}
+
+/** Resolves once the process has started; rejects if it could not be started at all. */
+function spawned(proc: ChildProcessWithoutNullStreams): Promise<void> {
+  return new Promise((resolve, reject) => {
+    proc.once('spawn', resolve);
+    proc.once('error', (e) => reject(ffmpegError(e)));
+  });
+}
+
 /**
  * A Chrome page as a video source. Chrome's screencast sends JPEGs only when the page changes;
  * the latest one is fed to ffmpeg at a steady rate, so ffmpeg emits a keyframe every second
@@ -48,7 +62,8 @@ export class BrowserSource extends StreamSource {
     this.page.on('viewport', this.onViewport);
     this.page.on('closed', this.onClosed);
     await this.page.send('Page.bringToFront').catch(() => undefined);
-    this.startEncoder();
+    // Fail the request (the phone shows the message) instead of streaming black when ffmpeg is missing.
+    await spawned(this.startEncoder());
     await this.startScreencast();
     const fps = PRESETS[quality].fps;
     this.ticker = setInterval(() => this.feed(), Math.round(1000 / fps));
@@ -69,7 +84,7 @@ export class BrowserSource extends StreamSource {
     await this.startScreencast().catch((e) => this.emit('error', e));
   }
 
-  private startEncoder(): void {
+  private startEncoder(): ChildProcessWithoutNullStreams {
     const { width, height } = frameSize(this.page.viewport, this.quality);
     const p = PRESETS[this.quality];
     const enc =
@@ -90,7 +105,7 @@ export class BrowserSource extends StreamSource {
       '-flush_packets', '1',
       '-f', 'h264', '-',
     ];
-    const proc = spawn(TOOLS.ffmpeg, args, { env: toolEnv() });
+    const proc = spawn(TOOLS.ffmpeg, args, { env: toolEnv(), windowsHide: true });
     this.ffmpeg = proc;
     const startedAt = Date.now();
     let frames = 0;
@@ -104,8 +119,10 @@ export class BrowserSource extends StreamSource {
     proc.stderr.on('data', (d: string) => (stderr = (stderr + d).slice(-2000)));
     proc.stdin.on('error', () => undefined);
     proc.on('error', (e) => {
-      if (this.ffmpeg !== proc) return;
-      this.emit('error', new Error((e as NodeJS.ErrnoException).code === 'ENOENT' ? 'ffmpeg not found (brew install ffmpeg)' : e.message));
+      if (this.ffmpeg !== proc || this.stopped) return;
+      this.ffmpeg = undefined;
+      this.emit('error', ffmpegError(e));
+      this.emit('end');
     });
     proc.on('exit', (code) => {
       if (this.ffmpeg !== proc || this.stopped) return;
@@ -121,6 +138,7 @@ export class BrowserSource extends StreamSource {
       this.emit('end');
     });
     this.setSize(width, height);
+    return proc;
   }
 
   private stopEncoder(): void {

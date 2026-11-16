@@ -57,6 +57,8 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
           _setPage(BrowserState.fromJson(e.map));
         case 'stream.state':
           final mine = e.map['kind'] == 'browser' && e.map['project'] == widget.project;
+          final err = e.map['error'];
+          if (mine && err is String && mounted) showError(context, err);
           if (mine != _streaming) setState(() => _streaming = mine);
           if (mine && _video.state == 'idle') _video.connect().catchError((_) {});
           if (mine) _video.knownSize((e.map['width'] as num?)?.toInt() ?? 0, (e.map['height'] as num?)?.toInt() ?? 0);
