@@ -17,7 +17,7 @@ Monorepo: `agent/` (TypeScript, Node 22+, ESM) and `app/` (Flutter, iOS first). 
 - Video pipeline without a phone: `cd agent && npx tsx dev/stream-loopback.mts ios <udid>` (or `android emulator-5554`, or `web phone`)
 
 ## Packaging (VS Code extension with the agent inside)
-- `cd vscode && npm run package:win` → `rift-win32-x64.vsix`. `dev/stage-agent.mjs --target <os-cpu>` builds `vscode/runtime/` (Node, agent dist, production deps for that platform, scrcpy jar). On first activation `src/install.ts` copies it to `~/.rift/runtime/<version>` and registers a login service (Scheduled Task / LaunchAgent / systemd user unit). Bump `agent/package.json` version to ship an agent update.
+- `cd vscode && npm run package:win` → `rift-win32-x64.vsix`. `dev/stage-agent.mjs --target <os-cpu>` builds `vscode/runtime/` (Node, agent dist, production deps for that platform, scrcpy jar). On first activation `src/install.ts` copies it to `~/.rift/runtime/<version>` and registers a login service (HKCU Run key, no admin needed / LaunchAgent / systemd user unit). Bump `agent/package.json` version to ship an agent update.
 - The SDK's Claude Code binary package (~350 MB) is left out; packaged agents run the user's own `claude` (`agent/src/claudeBin.ts`).
 - `rift setup --json [--fix]` (`agent/src/setup.ts`) drives the "Get started with Rift" walkthrough. `hello` returns `host` and `capabilities` (no `ios-sim` off macOS).
 

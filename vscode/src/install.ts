@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -16,7 +16,10 @@ import { adminRequest, agentPort, RIFT_DIR } from './client';
  * Every subprocess runs through execFile with an argument array.
  */
 
+/** Scheduled Task name used by earlier builds (removed on install). */
 const TASK = 'RiftAgent';
+const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const RUN_VALUE = 'RiftAgent';
 const LABEL = 'com.rift.agent';
 const UNIT = 'rift-agent.service';
 
@@ -180,18 +183,23 @@ export class AgentInstaller {
   }
 
   private async registerWindows(node: string, cli: string): Promise<void> {
-    // A small launcher script keeps the logon task's command line simple and sends output to the
-    // log. `conhost --headless` keeps a console window from popping up at every login.
+    // A small launcher script keeps the login command line simple and sends output to the log.
+    // `conhost --headless` keeps a console window from popping up at every login.
     const launcher = join(RIFT_DIR, 'runtime', 'start-agent.cmd');
     const log = this.logFile;
     await writeFile(launcher, `@echo off\r\n"${node}" "${cli}" serve >> "${log}" 2>&1\r\n`);
-    await exec('schtasks', ['/End', '/TN', TASK]);
     await this.stopRunning();
-    // No /RU: the task runs as the current user, only while they are logged on (no password needed).
-    const r = await exec('schtasks', ['/Create', '/F', '/SC', 'ONLOGON', '/RL', 'LIMITED', '/TN', TASK, '/TR', `conhost.exe --headless "${launcher}"`]);
-    if (r.code !== 0) throw new Error(`Could not register the Rift agent task: ${(r.stderr || r.stdout).trim()}`);
-    const run = await exec('schtasks', ['/Run', '/TN', TASK]);
-    if (run.code !== 0) throw new Error(`Could not start the Rift agent: ${(run.stderr || run.stdout).trim()}`);
+    // Start at login through the per-user Run key. A logon Scheduled Task needs administrator
+    // rights ("Access is denied" for standard users); HKCU never does.
+    const r = await exec('reg', ['add', RUN_KEY, '/v', RUN_VALUE, '/t', 'REG_SZ', '/d', `conhost.exe --headless "${launcher}"`, '/f']);
+    if (r.code !== 0) throw new Error(`Could not register the Rift agent to start at login: ${(r.stderr || r.stdout).trim()}`);
+    // Earlier builds used a Scheduled Task; drop it so the agent isn't started twice.
+    await exec('schtasks', ['/Delete', '/F', '/TN', TASK]);
+    this.startWindows(launcher);
+  }
+
+  private startWindows(launcher = join(RIFT_DIR, 'runtime', 'start-agent.cmd')): void {
+    spawn('conhost.exe', ['--headless', launcher], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   }
 
   /** Asks a running agent (any runtime) to shut down cleanly, then waits for it to go. */
@@ -241,7 +249,7 @@ export class AgentInstaller {
 
   /** Starts an installed but stopped agent. */
   async start(): Promise<void> {
-    if (process.platform === 'win32') await exec('schtasks', ['/Run', '/TN', TASK]);
+    if (process.platform === 'win32') this.startWindows();
     else if (process.platform === 'darwin') await exec('launchctl', ['kickstart', `gui/${process.getuid?.()}/${LABEL}`]);
     else await exec('systemctl', ['--user', 'start', UNIT]);
   }
@@ -249,8 +257,8 @@ export class AgentInstaller {
   /** Removes the service and the installed runtimes (keeps ~/.rift config, pairings and history). */
   async uninstall(): Promise<void> {
     if (process.platform === 'win32') {
-      await exec('schtasks', ['/End', '/TN', TASK]);
       await this.stopRunning();
+      await exec('reg', ['delete', RUN_KEY, '/v', RUN_VALUE, '/f']);
       await exec('schtasks', ['/Delete', '/F', '/TN', TASK]);
     } else if (process.platform === 'darwin') {
       await exec('launchctl', ['bootout', `gui/${process.getuid?.()}/${LABEL}`]);
