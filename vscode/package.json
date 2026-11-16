@@ -158,17 +158,6 @@
         "description": "Set up Rift on this computer and connect your phone.",
         "steps": [
           {
-            "id": "agent",
-            "title": "Install the Rift agent",
-            "description": "The background service that runs Claude and your previews.\n[Install agent](command:rift.installAgent)",
-            "media": {
-              "markdown": "media/walkthrough/agent.md"
-            },
-            "completionEvents": [
-              "onContext:rift.step.agent"
-            ]
-          },
-          {
             "id": "git",
             "title": "Install Git for Windows",
             "description": "Claude Code needs Git Bash on Windows.\n[Download Git for Windows](https://git-scm.com/downloads/win)\n[Check again](command:rift.setup.refresh)",
@@ -189,6 +178,17 @@
             },
             "completionEvents": [
               "onContext:rift.step.claude"
+            ]
+          },
+          {
+            "id": "agent",
+            "title": "Install the Rift agent",
+            "description": "The background service that runs Claude and your previews.\n[Install agent](command:rift.installAgent)",
+            "media": {
+              "markdown": "media/walkthrough/agent.md"
+            },
+            "completionEvents": [
+              "onContext:rift.step.agent"
             ]
           },
           {

@@ -24,7 +24,7 @@ export class Setup {
   readonly installer: AgentInstaller;
   private steps = new Map<string, SetupStep>();
   private timer?: NodeJS.Timeout;
-  private polling = false;
+  private inflight?: Promise<SetupStep[]>;
   private accountOk = false;
   private pairPanel?: vscode.WebviewPanel;
   private out: vscode.OutputChannel;
@@ -130,8 +130,18 @@ export class Setup {
 
   /** Re-runs `rift setup` and updates the walkthrough checkmarks. */
   async refresh(fix = false): Promise<SetupStep[]> {
-    if (this.polling || !(this.installer.bundled || process.env.RIFT_AGENT_DIR)) return [...this.steps.values()];
-    this.polling = true;
+    if (!(this.installer.bundled || process.env.RIFT_AGENT_DIR)) return [...this.steps.values()];
+    // One `rift setup` at a time. A plain check can share the running one; a fix (a button click)
+    // waits for it and then runs its own, or the click would be dropped while a poll is running.
+    while (this.inflight) {
+      const steps = await this.inflight;
+      if (!fix) return steps;
+    }
+    this.inflight = this.runSetup(fix).finally(() => (this.inflight = undefined));
+    return this.inflight;
+  }
+
+  private async runSetup(fix: boolean): Promise<SetupStep[]> {
     try {
       // Reading the account starts Claude Code once (no tokens); skip it after it succeeded.
       const steps = await this.installer.setup(fix, this.accountOk);
@@ -148,8 +158,6 @@ export class Setup {
     } catch (e) {
       this.out.appendLine(`[setup] ${(e as Error).message}`);
       return [];
-    } finally {
-      this.polling = false;
     }
   }
 
