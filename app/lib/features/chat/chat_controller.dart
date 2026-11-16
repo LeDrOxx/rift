@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/models.dart';
 import '../../core/rpc_client.dart';
+import '../../core/host.dart';
 
 enum ItemKind { user, assistant, tool, permission, question, result, changes, error }
 
@@ -45,7 +46,7 @@ class Attachment {
   final bool dir;
   final int? startLine;
   final int? endLine;
-  String get name => path.split('/').last;
+  String get name => baseName(path);
   String get label => startLine == null ? name : '$name:$startLine${endLine != null && endLine != startLine ? '-$endLine' : ''}';
   Map<String, dynamic> toJson() => {'path': path, 'startLine': ?startLine, 'endLine': ?endLine};
   @override

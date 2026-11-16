@@ -1,6 +1,6 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import type { Device } from '../devices.js';
-import { toolEnv } from '../proc.js';
+import { killTree, spawnTool, toolEnv } from '../proc.js';
 import { RpcError } from '../rpcError.js';
 import { RunnerBase } from './base.js';
 import { terminateApp } from './deviceApp.js';
@@ -66,7 +66,7 @@ export abstract class NativeRunner extends RunnerBase<NativeEntry> implements Ap
     try {
       if (full || !entry.info.appId) entry.info.appId = await this.buildAndInstall(entry, entry.info.config, gen);
       this.check(entry, gen);
-      entry.logs?.kill('SIGTERM');
+      killTree(entry.logs);
       const logs = await this.launch(entry, gen);
       this.check(entry, gen);
       entry.logs = logs;
@@ -104,7 +104,7 @@ export abstract class NativeRunner extends RunnerBase<NativeEntry> implements Ap
   ): Promise<void> {
     this.check(entry, gen);
     const { project } = entry.info;
-    const child = spawn(cmd, args, { cwd: opts.cwd ?? project, env: { ...toolEnv(), ...opts.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawnTool(cmd, args, { cwd: opts.cwd ?? project, env: { ...toolEnv(), ...opts.env }, stdio: ['ignore', 'pipe', 'pipe'] });
     entry.step = child;
     const tail: string[] = [];
     this.pipe(project, child, (line) => {
@@ -139,16 +139,16 @@ export abstract class NativeRunner extends RunnerBase<NativeEntry> implements Ap
     if (!entry) return;
     entry.gen++;
     entry.info.state = 'stopped';
-    entry.step?.kill('SIGTERM');
-    entry.logs?.kill('SIGTERM');
+    killTree(entry.step);
+    killTree(entry.logs);
     if (entry.info.appId) await terminateApp(entry.device, entry.info.appId).catch(() => undefined);
     this.emitState(entry.info);
   }
 
   stopAll(): void {
     for (const e of this.apps.values()) {
-      e.step?.kill('SIGTERM');
-      e.logs?.kill('SIGTERM');
+      killTree(e.step);
+      killTree(e.logs);
     }
   }
 }

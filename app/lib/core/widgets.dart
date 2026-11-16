@@ -7,6 +7,7 @@ import 'models.dart';
 import 'providers.dart';
 import 'rpc_client.dart';
 import 'theme.dart';
+import 'host.dart';
 
 /// Offline / reconnecting strip shown at the top of every screen.
 class ConnectionBanner extends ConsumerWidget {
@@ -19,13 +20,13 @@ class ConnectionBanner extends ConsumerWidget {
     if (s == ConnState.unpaired) {
       return _Strip(
         color: RiftColors.error,
-        text: 'This iPhone is no longer paired with the Mac.',
+        text: 'This $phoneWord is no longer paired with the ${Host.word}.',
         action: TextButton(onPressed: () => ref.read(pairingProvider.notifier).unpair(), child: const Text('Pair again')),
       );
     }
     return _Strip(
       color: RiftColors.panel,
-      text: s == ConnState.connecting ? 'Connecting to your Mac…' : (client?.lastError ?? 'Offline — retrying…'),
+      text: s == ConnState.connecting ? 'Connecting to your ${Host.word}…' : (client?.lastError ?? 'Offline — retrying…'),
       action: s == ConnState.offline ? TextButton(onPressed: () => client?.reconnectNow(), child: const Text('Retry')) : null,
       busy: s == ConnState.connecting,
     );

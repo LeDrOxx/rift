@@ -15,9 +15,11 @@ import 'features/onboarding/role_screen.dart';
 import 'features/pair/pair_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/workspace/workspace_screen.dart';
+import 'core/host.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  unawaited(Host.load());
   runApp(const ProviderScope(child: RiftApp()));
 }
 
@@ -131,7 +133,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
     try {
       final auth = LocalAuthentication();
       final can = await auth.isDeviceSupported();
-      final ok = !can || await auth.authenticate(localizedReason: 'Unlock Rift — it can run code on your Mac');
+      final ok = !can || await auth.authenticate(localizedReason: 'Unlock Rift — it can run code on your ${Host.word}');
       if (mounted && ok) setState(() => _locked = false);
     } catch (_) {
       // No biometrics/passcode configured: don't lock the user out.

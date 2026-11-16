@@ -1,10 +1,29 @@
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { mkdirSync, readFileSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { homedir, userInfo } from 'node:os';
+import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
 export const RIFT_DIR = process.env.RIFT_HOME ?? join(homedir(), '.rift');
 export const PROTOCOL_VERSION = 1;
+
+/**
+ * Local admin channel (pair codes, devices, status) for the CLI and the VS Code extension. A Unix
+ * socket with owner-only permissions on macOS/Linux; on Windows a named pipe, whose default ACL
+ * also limits it to the current user (and administrators).
+ */
+export function adminEndpoint(platform: NodeJS.Platform = process.platform, dir = RIFT_DIR): string {
+  if (platform === 'win32') {
+    const user = (() => {
+      try {
+        return userInfo().username;
+      } catch {
+        return process.env.USERNAME ?? 'user';
+      }
+    })();
+    return `\\\\.\\pipe\\rift-admin-${user.replace(/[^A-Za-z0-9_.-]/g, '_')}`;
+  }
+  return join(dir, 'admin.sock');
+}
 
 export type PermissionModeSetting = 'default' | 'acceptEdits' | 'auto' | 'plan';
 export const PERMISSION_MODES: readonly PermissionModeSetting[] = ['default', 'acceptEdits', 'auto', 'plan'];
@@ -89,7 +108,10 @@ export function expandHome(p: string): string {
 function defaults(): RiftConfig {
   return {
     port: 7878,
-    allowedRoots: ['~/Workspace', '~/StudioProjects'],
+    allowedRoots:
+      process.platform === 'win32'
+        ? ['~/Workspace', '~/StudioProjects', '~/source/repos', '~/Documents/GitHub', '~/Projects']
+        : ['~/Workspace', '~/StudioProjects'],
     ntfyTopic: `rift-${randomBytes(12).toString('hex')}`,
     ntfyServer: 'https://ntfy.sh',
     notifications: true,
@@ -114,13 +136,35 @@ export function loadConfig(): RiftConfig {
   cfg.model = pinModel(cfg.model);
   if (!Number.isInteger(cfg.maxTurns) || cfg.maxTurns < 1) cfg.maxTurns = 40;
   // Refuse $HOME (or above) as an allowed root: it holds keys and other sensitive folders.
-  const home = resolve(homedir());
-  cfg.allowedRoots = cfg.allowedRoots.filter((r) => {
-    const abs = resolve(expandHome(r));
-    return abs !== '/' && abs !== home && !home.startsWith(abs + '/');
-  });
+  cfg.allowedRoots = cfg.allowedRoots.filter(isSafeRoot);
   saveConfig(cfg);
   return cfg;
+}
+
+/** A root may not be a drive/filesystem root, $HOME itself, or any folder above $HOME. */
+export function isSafeRoot(r: string): boolean {
+  const home = resolve(homedir()).toLowerCase();
+  const abs = resolve(expandHome(r));
+  const low = abs.toLowerCase();
+  return abs !== parse(abs).root && low !== home && !home.startsWith(low + sep);
+}
+
+/** Adds an existing folder as an allowed root. Returns false if it is unsafe, missing or already covered. */
+export function addAllowedRoot(cfg: RiftConfig, path: string): boolean {
+  if (!path || !isAbsolute(path) || !isSafeRoot(path)) return false;
+  try {
+    if (!statSync(path).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  const abs = resolve(path).toLowerCase();
+  const covered = cfg.allowedRoots.some((r) => {
+    const root = resolve(expandHome(r)).toLowerCase();
+    return abs === root || abs.startsWith(root + sep);
+  });
+  if (covered) return false;
+  cfg.allowedRoots.push(resolve(path));
+  return true;
 }
 
 export function saveConfig(cfg: RiftConfig): void {

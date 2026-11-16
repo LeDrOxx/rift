@@ -15,6 +15,7 @@ import '../chat/chat_tab.dart';
 import '../chat/usage_gauge.dart';
 import '../device/device_tab.dart';
 import '../preview/browser_tab.dart';
+import '../../core/host.dart';
 
 const _tabs = ['chat', 'changes', 'device'];
 
@@ -141,7 +142,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               leading: Icon(s.origin == 'desk' ? Icons.desktop_mac_outlined : Icons.phone_iphone, size: 20, color: s.id == _chat?.sessionId ? RiftColors.accentText : RiftColors.textDim),
               title: Text(s.title ?? 'Untitled', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: s.id == _chat?.sessionId ? FontWeight.w600 : null)),
               subtitle: Text(
-                '${_ago(s.updatedAt)} · ${s.origin == 'desk' ? 'Mac (VS Code / terminal)' : 'Rift'}${s.state == 'running' || s.state == 'waiting' ? ' · running' : ''}',
+                '${_ago(s.updatedAt)} · ${s.origin == 'desk' ? '${Host.word} (VS Code / terminal)' : 'Rift'}${s.state == 'running' || s.state == 'waiting' ? ' · running' : ''}',
                 style: const TextStyle(fontSize: 12, color: RiftColors.textDim),
               ),
               trailing: s.state == 'running' || s.state == 'waiting' ? const Icon(Icons.circle, size: 8, color: RiftColors.accentText) : null,
@@ -161,7 +162,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   }
 
   Future<void> _newSession() async {
-    if (_chat?.busy == true && !await confirm(context, 'Start a new session?', 'Claude is still working in the current one. It keeps running on the Mac.')) return;
+    if (_chat?.busy == true && !await confirm(context, 'Start a new session?', 'Claude is still working in the current one. It keeps running on the ${Host.word}.')) return;
     await _open(fresh: true);
   }
 
@@ -184,7 +185,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(info?.name ?? widget.project.split('/').last, style: const TextStyle(fontSize: 16)),
+          Text(info?.name ?? baseName(widget.project), style: const TextStyle(fontSize: 16)),
           if (info?.branch != null) Text('⎇ ${info!.branch}', style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
         ]),
         actions: [

@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { DatabaseSync } from 'node:sqlite';
 import { Auth } from './auth.js';
-import { PERMISSION_MODES, PREVIEW_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
+import { hostname as osHostname } from 'node:os';
+import { addAllowedRoot, adminEndpoint, PERMISSION_MODES, PREVIEW_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
 import { Devices } from './devices.js';
 import { EventBus, type RiftEvent } from './events.js';
 import { AppRunners } from './runners/index.js';
@@ -26,6 +27,7 @@ import { StreamManager, tailscaleIp } from './stream/manager.js';
 import { UsageTracker } from './usage.js';
 import type { InputEvent, Quality } from './stream/source.js';
 import { readAccount, tailscaleInfo, type AccountSummary } from './system.js';
+import { pairLink } from './pairing.js';
 import { ProjectWatcher } from './watcher.js';
 
 export const AGENT_VERSION = '0.1.0';
@@ -229,7 +231,7 @@ export class RiftServer {
     if (p.protocolVersion !== PROTOCOL_VERSION) {
       throw new RpcError('PROTOCOL', `Rift app speaks protocol ${p.protocolVersion}, agent speaks ${PROTOCOL_VERSION}. Update the older one.`);
     }
-    if (p.token === undefined) return { paired: false, agentVersion: AGENT_VERSION, protocolVersion: PROTOCOL_VERSION };
+    if (p.token === undefined) return { paired: false, agentVersion: AGENT_VERSION, protocolVersion: PROTOCOL_VERSION, host: hostInfo(), capabilities: capabilities() };
     this.throttle(ip);
     const dev = this.auth.verify(p.token);
     if (!dev) {
@@ -247,6 +249,8 @@ export class RiftServer {
       deviceId: dev.id,
       agentVersion: AGENT_VERSION,
       protocolVersion: PROTOCOL_VERSION,
+      host: hostInfo(),
+      capabilities: capabilities(),
       lastSeq: this.bus.lastSeq(),
       replaying: missed.length,
       quota: this.quota.get(),
@@ -644,8 +648,9 @@ export class RiftServer {
   // local admin socket (CLI: pair, devices, quota). Unix socket, owner-only permissions.
 
   private async listenAdmin(): Promise<void> {
-    const path = join(RIFT_DIR, 'admin.sock');
-    if (existsSync(path)) rmSync(path);
+    const path = adminEndpoint();
+    const pipe = path.startsWith('\\\\');
+    if (!pipe && existsSync(path)) rmSync(path);
     this.admin = createServer(async (req, res) => {
       const body = await new Promise<string>((r) => {
         let b = '';
@@ -661,6 +666,19 @@ export class RiftServer {
         switch (req.url) {
           case '/pair-code':
             return ok({ code: this.auth.newPairCode() });
+          case '/pair-link':
+            return ok(await pairLink(this.cfg, this.auth.newPairCode()));
+          case '/shutdown':
+            // Used by the VS Code extension when it upgrades the agent. Same path as SIGTERM.
+            ok({ ok: true });
+            setTimeout(() => process.emit('SIGTERM'), 100);
+            return;
+          case '/roots/add': {
+            // The VS Code extension allows the folders the user opened there (same local user).
+            const added = addAllowedRoot(this.cfg, String(p.path ?? ''));
+            if (added) saveConfig(this.cfg);
+            return ok({ added, roots: this.cfg.allowedRoots });
+          }
           case '/devices':
             return ok(this.auth.list());
           case '/revoke':
@@ -683,6 +701,21 @@ export class RiftServer {
       }
     });
     await new Promise<void>((r) => this.admin!.listen(path, r));
-    chmodSync(path, 0o600);
+    if (!pipe) chmodSync(path, 0o600);
   }
+}
+
+/** The computer the agent runs on, so clients can say "your PC" or "your Mac". */
+function hostInfo(): { os: NodeJS.Platform; name: string } {
+  return { os: process.platform, name: osHostname().replace(/\.local$/, '') };
+}
+
+/**
+ * Features this agent supports; clients hide the rest. A client talking to an older agent (no
+ * `capabilities` field) assumes everything.
+ */
+function capabilities(): string[] {
+  const caps = ['android-emu', 'web-preview', 'services', 'attachments', 'launch-configs'];
+  if (process.platform === 'darwin') caps.push('ios-sim');
+  return caps;
 }

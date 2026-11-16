@@ -270,7 +270,7 @@ function renderChrome(): void {
   if (S.followHint) {
     f.style.display = 'block';
     f.innerHTML = '';
-    f.append('Your iPhone switched to another session. ');
+    f.append('Your phone switched to another session. ');
     const b = el('a', 'link', 'Follow');
     b.onclick = () => openSession({ id: S.followHint!.sessionId });
     f.append(b);

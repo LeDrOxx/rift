@@ -8,6 +8,7 @@ import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'start_actions.dart';
+import '../../core/host.dart';
 
 /// VS Code-style welcome: Start actions + Recent projects on the Mac.
 class HomeScreen extends ConsumerStatefulWidget {
@@ -74,7 +75,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     const Text('Rift', style: TextStyle(fontSize: 34, fontWeight: FontWeight.w300, color: RiftColors.text)),
                     Text(
-                      account['subscriptionType'] != null ? 'Claude ${account['subscriptionType']} · ${ref.watch(pairingProvider).value?.host ?? ''}' : 'Code on your Mac from anywhere',
+                      account['subscriptionType'] != null ? 'Claude ${account['subscriptionType']} · ${ref.watch(pairingProvider).value?.host ?? ''}' : 'Code on your ${Host.word} from anywhere',
                       style: const TextStyle(color: RiftColors.textDim, fontSize: 13),
                     ),
                   ]),
@@ -96,7 +97,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 SectionHeader('Recent', trailing: _loading ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : null),
                 if (recent.isEmpty && !_loading) const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('Nothing opened from Rift yet.', style: TextStyle(color: RiftColors.textDim))),
                 for (final p in recent) _ProjectTile(p: p, onTap: () => open(p.path)),
-                if (others.isNotEmpty) const SectionHeader('On this Mac'),
+                if (others.isNotEmpty) SectionHeader('On this ${Host.word}'),
                 for (final p in others) _ProjectTile(p: p, onTap: () => open(p.path)),
                 const SizedBox(height: 40),
               ],
@@ -114,7 +115,7 @@ class _StatusDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (color, label) = switch (state) {
-      ConnState.connected => (RiftColors.added, 'Mac online'),
+      ConnState.connected => (RiftColors.added, '${Host.word} online'),
       ConnState.connecting => (RiftColors.warning, 'connecting'),
       _ => (RiftColors.error, 'offline'),
     };

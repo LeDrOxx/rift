@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'models.dart';
 import 'rpc_client.dart';
 import 'storage.dart';
+import 'host.dart';
 
 typedef Pairing = ({String host, String token, String? ip});
 
@@ -20,6 +21,7 @@ class PairingNotifier extends AsyncNotifier<Pairing?> {
 
   Future<void> unpair() async {
     await PairingStore.clear();
+    Host.clear();
     state = const AsyncData(null);
   }
 }

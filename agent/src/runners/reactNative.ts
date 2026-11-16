@@ -1,9 +1,9 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import type { Device } from '../devices.js';
-import { TOOLS, toolEnv } from '../proc.js';
+import { killTree, spawnTool, TOOLS, toolEnv } from '../proc.js';
 import { RpcError } from '../rpcError.js';
 import { RunnerBase } from './base.js';
 import { reactNativeFlavor } from './detect.js';
@@ -78,7 +78,7 @@ export class ReactNativeRunner extends RunnerBase<Entry> implements AppRunner {
 
   private spawn(project: string, args: string[]): ChildProcess {
     // CI=1: no interactive prompts from either CLI (we have no TTY anyway).
-    return spawn(TOOLS.npx, args, { cwd: project, env: { ...toolEnv(), CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    return spawnTool(TOOLS.npx, args, { cwd: project, env: { ...toolEnv(), CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   }
 
   private startMetro(entry: Entry): void {
@@ -113,7 +113,7 @@ export class ReactNativeRunner extends RunnerBase<Entry> implements AppRunner {
     } else {
       args = ['react-native', 'run-android', rnCliMajor(project) >= 14 ? '--device' : '--deviceId', target, '--no-packager', '--port', port];
     }
-    entry.build?.kill('SIGTERM');
+    killTree(entry.build);
     const build = this.spawn(project, args);
     entry.build = build;
     this.pipe(project, build, (line) => {
@@ -161,16 +161,16 @@ export class ReactNativeRunner extends RunnerBase<Entry> implements AppRunner {
     const entry = this.apps.get(project);
     if (!entry) return;
     entry.info.state = 'stopped';
-    entry.build?.kill('SIGTERM');
-    entry.metro?.kill('SIGTERM');
+    killTree(entry.build);
+    killTree(entry.metro);
     if (entry.info.appId) await terminateApp(entry.device, entry.info.appId).catch(() => undefined);
     this.emitState(entry.info);
   }
 
   stopAll(): void {
     for (const e of this.apps.values()) {
-      e.build?.kill('SIGTERM');
-      e.metro?.kill('SIGTERM');
+      killTree(e.build);
+      killTree(e.metro);
     }
   }
 }

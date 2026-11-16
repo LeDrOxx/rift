@@ -1,7 +1,7 @@
 {
   "name": "rift",
   "displayName": "Rift",
-  "description": "Claude Code chat shared live with the Rift iPhone app \u2014 same session on your Mac and your phone.",
+  "description": "Claude Code chat shared live with the Rift phone app: the same session on your computer and your phone.",
   "version": "0.1.0",
   "publisher": "rift-local",
   "icon": "media/icon.png",
@@ -61,6 +61,54 @@
       {
         "command": "rift.attach",
         "title": "Rift: Add to Chat"
+      },
+      {
+        "command": "rift.setup",
+        "title": "Rift: Get Started"
+      },
+      {
+        "command": "rift.pairPhone",
+        "title": "Rift: Connect a Phone"
+      },
+      {
+        "command": "rift.installAgent",
+        "title": "Rift: Install or Update Agent"
+      },
+      {
+        "command": "rift.uninstallAgent",
+        "title": "Rift: Remove Agent"
+      },
+      {
+        "command": "rift.showAgentLog",
+        "title": "Rift: Show Agent Log"
+      },
+      {
+        "command": "rift.runDoctor",
+        "title": "Rift: Check Setup"
+      },
+      {
+        "command": "rift.setup.installClaude",
+        "title": "Rift: Install Claude Code"
+      },
+      {
+        "command": "rift.setup.claudeLogin",
+        "title": "Rift: Sign In to Claude Code"
+      },
+      {
+        "command": "rift.setup.openTailscale",
+        "title": "Rift: Set Up Tailscale"
+      },
+      {
+        "command": "rift.setup.enableServe",
+        "title": "Rift: Turn On Secure Access (Tailscale Serve)"
+      },
+      {
+        "command": "rift.setup.installFfmpeg",
+        "title": "Rift: Install ffmpeg"
+      },
+      {
+        "command": "rift.setup.refresh",
+        "title": "Rift: Refresh Setup Status"
       }
     ],
     "menus": {
@@ -102,13 +150,91 @@
         "mac": "alt+k",
         "when": "editorTextFocus"
       }
+    ],
+    "walkthroughs": [
+      {
+        "id": "rift.getStarted",
+        "title": "Get started with Rift",
+        "description": "Set up Rift on this computer and connect your phone.",
+        "steps": [
+          {
+            "id": "agent",
+            "title": "Install the Rift agent",
+            "description": "The background service that runs Claude and your previews.\n[Install agent](command:rift.installAgent)",
+            "media": {
+              "markdown": "media/walkthrough/agent.md"
+            },
+            "completionEvents": [
+              "onContext:rift.step.agent"
+            ]
+          },
+          {
+            "id": "git",
+            "title": "Install Git for Windows",
+            "description": "Claude Code needs Git Bash on Windows.\n[Download Git for Windows](https://git-scm.com/downloads/win)\n[Check again](command:rift.setup.refresh)",
+            "media": {
+              "markdown": "media/walkthrough/git.md"
+            },
+            "completionEvents": [
+              "onContext:rift.step.git"
+            ],
+            "when": "isWindows"
+          },
+          {
+            "id": "claude",
+            "title": "Sign in to Claude Code",
+            "description": "Rift uses your own Claude subscription, never an API key.\n[Install Claude Code](command:rift.setup.installClaude)\n[Sign in](command:rift.setup.claudeLogin)",
+            "media": {
+              "markdown": "media/walkthrough/claude.md"
+            },
+            "completionEvents": [
+              "onContext:rift.step.claude"
+            ]
+          },
+          {
+            "id": "tailscale",
+            "title": "Set up Tailscale",
+            "description": "Your phone reaches this computer privately through Tailscale.\n[Install or open Tailscale](command:rift.setup.openTailscale)\n[Turn on secure access](command:rift.setup.enableServe)",
+            "media": {
+              "markdown": "media/walkthrough/tailscale.md"
+            },
+            "completionEvents": [
+              "onContext:rift.step.tailscale"
+            ]
+          },
+          {
+            "id": "phone",
+            "title": "Connect your phone",
+            "description": "Install Tailscale and the Rift app on your phone, then scan the pairing code.\n[Show pairing code](command:rift.pairPhone)",
+            "media": {
+              "markdown": "media/walkthrough/phone.md"
+            },
+            "completionEvents": [
+              "onContext:rift.step.phone"
+            ]
+          },
+          {
+            "id": "tools",
+            "title": "Previews (optional)",
+            "description": "Android emulator and web preview.\n[Install ffmpeg](command:rift.setup.installFfmpeg)\n[Get Android Studio](https://developer.android.com/studio)\n[Check again](command:rift.setup.refresh)",
+            "media": {
+              "markdown": "media/walkthrough/tools.md"
+            },
+            "completionEvents": [
+              "onContext:rift.step.tools"
+            ]
+          }
+        ]
+      }
     ]
   },
   "scripts": {
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
     "typecheck": "tsc -p . --noEmit",
-    "package": "node build.mjs && vsce package --no-dependencies --allow-missing-repository --skip-license -o rift.vsix"
+    "package": "node build.mjs && vsce package --no-dependencies --allow-missing-repository --skip-license -o rift.vsix",
+    "stage": "node dev/stage-agent.mjs",
+    "package:win": "node build.mjs && node dev/stage-agent.mjs --target win32-x64 && vsce package --target win32-x64 --no-dependencies --allow-missing-repository --skip-license -o rift-win32-x64.vsix"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
@@ -121,6 +247,7 @@
   "dependencies": {
     "dompurify": "^3.4.18",
     "marked": "^18.2.0",
+    "qrcode-generator": "^2.0.4",
     "ws": "^8.23.0"
   },
   "allowScripts": {

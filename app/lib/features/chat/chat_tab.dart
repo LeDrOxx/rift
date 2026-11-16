@@ -11,6 +11,7 @@ import '../../core/widgets.dart';
 import 'attachment_view.dart';
 import 'chat_controller.dart';
 import 'composer.dart';
+import '../../core/host.dart';
 
 class ChatTab extends ConsumerStatefulWidget {
   const ChatTab({super.key, required this.controller, required this.onShowTurnChanges});
@@ -146,7 +147,7 @@ class _EmptyChat extends StatelessWidget {
             const SizedBox(height: 16),
             const Text('What should we build?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
             const SizedBox(height: 8),
-            const Text('Try: "fire up the iPhone simulator and run the app"', textAlign: TextAlign.center, style: TextStyle(color: RiftColors.textDim, height: 1.5)),
+            Text('Try: "fire up the ${Host.iosSim ? 'iPhone simulator' : 'Android emulator'} and run the app"', textAlign: TextAlign.center, style: const TextStyle(color: RiftColors.textDim, height: 1.5)),
           ]),
         ),
       );
@@ -295,7 +296,7 @@ class _Assistant extends StatelessWidget {
 
 String toolSummary(String name, Map<String, dynamic> input) {
   String s(String k) => (input[k] ?? '').toString();
-  String short(String p) => p.split('/').length > 3 ? '…/${p.split('/').skip(p.split('/').length - 3).join('/')}' : p;
+  String short(String p) => pathParts(p).length > 3 ? '…/${pathParts(p).skip(pathParts(p).length - 3).join('/')}' : p;
   return switch (name) {
     'Bash' => s('command'),
     'Edit' || 'MultiEdit' || 'Write' || 'Read' || 'NotebookEdit' => short(s('file_path')),

@@ -12,7 +12,9 @@ Errors use string codes: `{ code, message, data? }`.
 ## Handshake
 1. `hello { protocolVersion: 1 }` → `{ paired: false }`. Without a token, only `pair.claim` is allowed.
 2. `pair.claim { code, deviceName }` → `{ deviceId, token }`. The code comes from the QR (`rift://pair?host=…&code=…`), works once and expires after 5 minutes.
-3. `hello { protocolVersion: 1, token, lastSeq? }` → `{ paired: true, lastSeq, quota, account, settings }`. Durable events with `seq > lastSeq` are replayed right after this reply.
+3. `hello { protocolVersion: 1, token, lastSeq? }` → `{ paired: true, lastSeq, quota, account, settings, host, capabilities }`. Durable events with `seq > lastSeq` are replayed right after this reply.
+
+Both `hello` replies carry `host: {os, name}` (`os` is Node's platform: `darwin`, `win32`, `linux`) and `capabilities: string[]` (`android-emu`, `ios-sim`, `web-preview`, `services`, `attachments`, `launch-configs`). Clients hide features the agent doesn't list (no iOS Simulator on Windows or Linux). An agent without `capabilities` is older and supports everything its version had.
 
 Five failed attempts from one address cause a 60-second lockout. Mismatched versions get `PROTOCOL`.
 

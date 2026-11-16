@@ -1,5 +1,6 @@
 import { query, type Query } from '@anthropic-ai/claude-agent-sdk';
 import { subscriptionEnv } from './sessions.js';
+import { claudeExecOption } from './claudeBin.js';
 
 /**
  * Plan usage (the data behind Claude Code's /usage). The SDK call is marked experimental, so it is
@@ -133,7 +134,7 @@ async function idleUsage(): Promise<any> {
   async function* idle() {
     await new Promise(() => {});
   }
-  const q = query({ prompt: idle() as any, options: { cwd: process.cwd(), env: subscriptionEnv() } });
+  const q = query({ prompt: idle() as any, options: { ...claudeExecOption(), cwd: process.cwd(), env: subscriptionEnv() } });
   try {
     return await withTimeout(usageOf(q)({ skipBehaviors: true }));
   } finally {

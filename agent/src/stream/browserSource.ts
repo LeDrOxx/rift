@@ -32,7 +32,7 @@ export class BrowserSource extends StreamSource {
   private ticker?: NodeJS.Timeout;
   private last?: Buffer;
   private quality: Quality = 'balanced';
-  private encoder: Encoder = 'h264_videotoolbox';
+  private encoder: Encoder = process.platform === 'darwin' ? 'h264_videotoolbox' : 'libx264';
   private stopped = false;
   private onFrame = (p: any) => this.screencastFrame(p);
   private onViewport = () => void this.reconfigure();

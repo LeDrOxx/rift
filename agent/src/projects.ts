@@ -4,6 +4,7 @@ import { basename, join, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { expandHome, type RiftConfig } from './config.js';
 import { detectFramework } from './frameworks.js';
+import { isWithin } from './paths.js';
 import { run, runOk, TOOLS } from './proc.js';
 import { RpcError } from './rpcError.js';
 import { gradleRoot, reactNativeFlavor, xcodeContainer } from './runners/detect.js';
@@ -50,7 +51,7 @@ export class Projects {
     } catch {
       throw new RpcError('NOT_FOUND', `No such folder: ${abs}`);
     }
-    const ok = this.roots().some((root) => real === root || real.startsWith(root + sep));
+    const ok = this.roots().some((root) => isWithin(root, real));
     if (!ok) throw new RpcError('FORBIDDEN', `Outside allowed folders: ${real}`);
     return real;
   }

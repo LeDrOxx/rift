@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../../core/rpc_client.dart';
+import '../../core/host.dart';
 
 /// Receives the Mac's H.264 track over WebRTC and sends touches over the "input" data channel.
 /// ICE uses host candidates only (no STUN/TURN) — over Tailscale both ends have 100.x addresses.
@@ -87,7 +88,7 @@ class VideoClient extends ChangeNotifier {
         case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
           _set('connected');
         case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
-          error = 'Video connection failed (no network path between iPhone and Mac over Tailscale)';
+          error = 'Video connection failed (no network path between this $phoneWord and your ${Host.word} over Tailscale)';
           _set('failed');
         case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
           _set('connecting');

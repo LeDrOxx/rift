@@ -23,6 +23,7 @@ import type { Notifier } from './notify.js';
 import type { QuotaGuard } from './quota.js';
 import { RpcError } from './rpcError.js';
 import { toolEnv } from './proc.js';
+import { claudeExecOption } from './claudeBin.js';
 
 const PERMISSION_REMINDER_MS = 10 * 60_000;
 const IDLE_CLOSE_MS = 30 * 60_000;
@@ -213,6 +214,7 @@ export class Session {
     this.q = query({
       prompt: this.input,
       options: {
+        ...claudeExecOption(),
         cwd: this.project,
         env: subscriptionEnv(),
         // Behave like Claude Code in VS Code: CLAUDE.md, settings, permissions, user plugins & MCP.

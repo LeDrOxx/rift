@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { run, runOk, TOOLS, toolEnv } from './proc.js';
+import { IS_MAC, run, runOk, TOOLS, toolEnv } from './proc.js';
 import { RpcError } from './rpcError.js';
 
 export interface Device {
@@ -41,6 +41,7 @@ const running = (d: Device) => d.state !== 'shutdown';
 const byRecency = (used: Map<string, number>) => (a: Device, b: Device) => Number(running(b)) - Number(running(a)) || (used.get(b.id) ?? 0) - (used.get(a.id) ?? 0);
 
 export async function listIos(): Promise<Device[]> {
+  if (!IS_MAC) return [];
   const out = await run(TOOLS.xcrun, ['simctl', 'list', 'devices', 'available', '-j']);
   if (out.code !== 0) return [];
   const json = JSON.parse(out.stdout) as { devices: Record<string, Array<{ udid: string; name: string; state: string }>> };
@@ -144,7 +145,7 @@ export class Devices extends EventEmitter {
       }
       const args = ['-avd', d.avd!, '-no-audio', '-no-boot-anim'];
       if (opts.headless !== false) args.push('-no-window');
-      const child = spawn(TOOLS.emulator, args, { detached: true, stdio: 'ignore', env: toolEnv() });
+      const child = spawn(TOOLS.emulator, args, { detached: true, stdio: 'ignore', env: toolEnv(), windowsHide: true });
       child.unref();
       const serial = await this.waitForAvd(d.avd!, 180_000);
       await runOk(TOOLS.adb, ['-s', serial, 'wait-for-device', 'shell', 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done'], { timeout: 240_000 });

@@ -1,9 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Device } from '../devices.js';
 import { launchArgs, readLaunchConfigs, type LaunchConfig } from '../launchConfigs.js';
-import { TOOLS, toolEnv } from '../proc.js';
+import { killTree, spawnTool, TOOLS, toolEnv } from '../proc.js';
 import { RpcError } from '../rpcError.js';
 import { RunnerBase } from './base.js';
 import type { AppRunner, RunCaps, RunningApp, RunOpts } from './types.js';
@@ -59,7 +59,7 @@ export class FlutterRunner extends RunnerBase<Entry> implements AppRunner {
     const args = ['--print-dtd', 'run', '--machine', '-d', deviceId];
     if (cfg) args.push(...launchArgs(cfg));
     if (opts.release && !args.includes('--release')) args.push('--release');
-    const proc = spawn(TOOLS.flutter, args, { cwd, env: { ...toolEnv(), ...cfg?.env } });
+    const proc = spawnTool(TOOLS.flutter, args, { cwd, env: { ...toolEnv(), ...cfg?.env }, stdio: 'pipe' }) as ChildProcessWithoutNullStreams;
     const info: RunningApp = { project, kind: 'flutter', caps: { ...CAPS }, deviceId, config: cfg?.name, state: 'starting', startedAt: Date.now() };
     const entry = { info, proc, nextId: 1, waiters: new Map<number, (r: any) => void>() };
     this.apps.set(project, entry);
@@ -168,11 +168,11 @@ export class FlutterRunner extends RunnerBase<Entry> implements AppRunner {
     } catch {
       /* fall through to kill */
     }
-    entry.proc.kill('SIGTERM');
+    killTree(entry.proc);
     this.emitState(entry.info);
   }
 
   stopAll(): void {
-    for (const e of this.apps.values()) e.proc.kill('SIGTERM');
+    for (const e of this.apps.values()) killTree(e.proc);
   }
 }

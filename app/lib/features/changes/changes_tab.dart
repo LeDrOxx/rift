@@ -9,6 +9,7 @@ import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'code_view.dart';
+import '../../core/host.dart';
 
 /// Turn selected from the chat ("N files changed in this prompt").
 class TurnRange {
@@ -306,7 +307,7 @@ class _FileBrowserState extends ConsumerState<FileBrowser> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.path.isEmpty ? widget.project.split('/').last : widget.path, style: const TextStyle(fontSize: 15))),
+      appBar: AppBar(title: Text(widget.path.isEmpty ? baseName(widget.project) : widget.path, style: const TextStyle(fontSize: 15))),
       body: _error != null
           ? Center(child: Text(_error!, style: const TextStyle(color: RiftColors.error)))
           : _entries == null

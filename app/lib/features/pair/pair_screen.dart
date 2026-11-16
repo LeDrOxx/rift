@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme.dart';
+import '../../core/host.dart';
 
 /// Scan the QR printed by `rift pair` on the Mac (or paste the rift://pair link).
 class PairScreen extends ConsumerStatefulWidget {
@@ -40,7 +43,7 @@ class _PairScreenState extends ConsumerState<PairScreen> {
     final host = uri?.queryParameters['host'];
     final code = uri?.queryParameters['code'];
     if (uri == null || uri.scheme != 'rift' || uri.host != 'pair' || host == null || code == null) {
-      setState(() => _error = "That isn't a Rift pairing code. Run `rift pair` on your Mac.");
+      setState(() => _error = "That isn't a Rift pairing code. In VS Code, open the Rift walkthrough (or run `rift pair`) on your computer.");
       return;
     }
     setState(() {
@@ -50,14 +53,14 @@ class _PairScreenState extends ConsumerState<PairScreen> {
     await _scanner.stop();
     try {
       final ip = uri.queryParameters['ip'];
-      await ref.read(pairingProvider.notifier).pair(host, code, 'iPhone', ip: ip != null && RegExp(r'^100\.\d+\.\d+\.\d+$').hasMatch(ip) ? ip : null);
+      await ref.read(pairingProvider.notifier).pair(host, code, Platform.isIOS ? 'iPhone' : 'Android phone', ip: ip != null && RegExp(r'^100\.\d+\.\d+\.\d+$').hasMatch(ip) ? ip : null);
       if (mounted) context.go('/home');
     } catch (e) {
       final msg = e.toString();
       final hint = msg.contains('host lookup')
-          ? "This iPhone can't resolve $host. In the Tailscale app: VPN on and \"Use Tailscale DNS\" enabled."
+          ? "This $phoneWord can't resolve $host. In the Tailscale app: VPN on and \"Use Tailscale DNS\" enabled."
           : msg.contains('Timeout') || msg.contains('Socket')
-              ? "Can't reach $host. Check Tailscale is on here (same account as the Mac) and the Mac is awake."
+              ? "Can't reach $host. Check Tailscale is on here (same account as the computer) and the computer is awake."
               : null;
       // Always show the underlying error too, so problems are diagnosable from the phone.
       setState(() => _error = hint == null ? msg : '$hint\n\nDetails: $msg');
@@ -70,11 +73,11 @@ class _PairScreenState extends ConsumerState<PairScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Pair with your Mac')),
+      appBar: AppBar(title: const Text('Pair with your computer')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('1. On your Mac, run  scripts/setup.sh  (or  rift pair).\n2. Make sure Tailscale is on here, signed in to the same tailnet.\n3. Scan the QR code.',
+          const Text('1. On your computer, install the Rift extension in VS Code and follow its "Get started with Rift" walkthrough.\n2. Make sure Tailscale is on here, signed in to the same account.\n3. Scan the QR code it shows.',
               style: TextStyle(color: RiftColors.text, height: 1.5)),
           const SizedBox(height: 16),
           ClipRRect(

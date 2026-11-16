@@ -14,6 +14,7 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../chat/usage_gauge.dart';
 import '../onboarding/role_screen.dart';
+import '../../core/host.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -84,7 +85,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(children: [
-        const SectionHeader('Claude account (on your Mac)'),
+        SectionHeader('Claude account (on your ${Host.word})'),
         ListTile(
           leading: Icon(account['ok'] == true ? Icons.verified_outlined : Icons.error_outline, color: account['ok'] == true ? RiftColors.added : RiftColors.error),
           title: Text(account['subscriptionType'] != null ? 'Claude ${account['subscriptionType']}' : 'Unknown'),
@@ -240,7 +241,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         const SectionHeader('Security'),
         SwitchListTile(
           title: const Text('Face ID lock'),
-          subtitle: const Text('Rift can run code on your Mac', style: TextStyle(fontSize: 12)),
+          subtitle: Text('Rift can run code on your ${Host.word}', style: const TextStyle(fontSize: 12)),
           value: _faceId,
           onChanged: (v) async {
             await Prefs.setFaceIdLock(v);
@@ -249,10 +250,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
         ListTile(
           leading: const Icon(Icons.link_off, color: RiftColors.error),
-          title: const Text('Unpair this iPhone', style: TextStyle(color: RiftColors.error)),
+          title: Text('Unpair this $phoneWord', style: const TextStyle(color: RiftColors.error)),
           subtitle: Text(ref.watch(pairingProvider).value?.host ?? '', style: const TextStyle(fontSize: 12)),
           onTap: () async {
-            if (!await confirm(context, 'Unpair?', 'You will need to scan a new QR code from the Mac. To also revoke it on the Mac run: rift revoke <id>.', ok: 'Unpair', destructive: true)) return;
+            if (!await confirm(context, 'Unpair?', 'You will need to scan a new QR code from the ${Host.word}. To also revoke it there run: rift revoke <id>.', ok: 'Unpair', destructive: true)) return;
             await ref.read(pairingProvider.notifier).unpair();
             if (context.mounted) context.go('/pair');
           },

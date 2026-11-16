@@ -2,8 +2,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import { run, TOOLS } from './proc.js';
+import { IS_MAC, run, TOOLS } from './proc.js';
 import { subscriptionEnv } from './sessions.js';
+import { claudeExecOption } from './claudeBin.js';
 
 let caffeinate: ChildProcess | undefined;
 
@@ -12,7 +13,7 @@ let caffeinate: ChildProcess | undefined;
  * lock). `-w` ties the assertion to our pid. Closing a MacBook lid still sleeps it.
  */
 export function holdPowerAssertion(): void {
-  if (caffeinate) return;
+  if (caffeinate || !IS_MAC) return;
   caffeinate = spawn('/usr/bin/caffeinate', ['-i', '-s', '-w', String(process.pid)], { stdio: 'ignore' });
   caffeinate.unref();
 }
@@ -56,7 +57,7 @@ export async function readAccount(cwd: string): Promise<AccountSummary> {
   async function* idle() {
     await new Promise(() => {});
   }
-  const q = query({ prompt: idle() as any, options: { cwd, env: subscriptionEnv() } });
+  const q = query({ prompt: idle() as any, options: { ...claudeExecOption(), cwd, env: subscriptionEnv() } });
   try {
     const info: any = await Promise.race([
       q.accountInfo(),

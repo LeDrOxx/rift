@@ -8,8 +8,8 @@ import '../../core/widgets.dart';
 
 /// The preview modes, shared by onboarding and Settings.
 const previewModes = <({String value, IconData icon, String title, String subtitle})>[
-  (value: 'mobile', icon: Icons.phone_iphone, title: 'Mobile apps', subtitle: 'Flutter on the iOS Simulator or an Android emulator'),
-  (value: 'web', icon: Icons.language, title: 'Web apps', subtitle: 'Frontend and backend, previewed in Chrome on your Mac'),
+  (value: 'mobile', icon: Icons.phone_iphone, title: 'Mobile apps', subtitle: 'Flutter on an Android emulator or the iOS Simulator'),
+  (value: 'web', icon: Icons.language, title: 'Web apps', subtitle: 'Frontend and backend, previewed in Chrome on your computer'),
   (value: 'both', icon: Icons.devices, title: 'Both', subtitle: 'Switch between devices and the browser in the preview tab'),
 ];
 

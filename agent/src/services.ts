@@ -1,11 +1,11 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import type { EventBus } from './events.js';
 import { detectFramework } from './frameworks.js';
 import { safeRel } from './git.js';
 import { readNodeLaunchConfigs } from './launchConfigs.js';
-import { toolEnv } from './proc.js';
+import { IS_WIN, spawnTool, toolEnv } from './proc.js';
 import { RpcError } from './rpcError.js';
 
 /** A long-running dev process (frontend dev server, backend API, worker…). */
@@ -258,8 +258,9 @@ export class ServiceRunner {
     if (!isDir(cwd)) throw new RpcError('BAD_PATH', `Folder ${d.cwd} does not exist`);
     const env = { ...toolEnv(), FORCE_COLOR: '0', NO_COLOR: '1', BROWSER: 'none', ...d.env };
     // `bin/dev`, `.venv/bin/python`, `./mvnw` are relative to the service folder.
-    const program = d.command[0].includes('/') && !isAbsolute(d.command[0]) ? join(cwd, d.command[0]) : d.command[0];
-    const proc = spawn(program, d.command.slice(1), { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const c0 = d.command[0];
+    const program = (c0.includes('/') || (IS_WIN && c0.includes('\\'))) && !isAbsolute(c0) ? join(cwd, c0) : c0;
+    const proc = spawnTool(program, d.command.slice(1), { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const info: ServiceInfo = { ...d, state: d.url ? 'running' : 'starting', pid: proc.pid, startedAt: Date.now() };
     const run: Running = { info, proc, logs: existing?.logs ?? [], stopping: false };
     this.procs.set(this.key(project, name), run);
@@ -380,6 +381,11 @@ function originOf(url: string): string | undefined {
 }
 
 function killGroup(pid: number, signal: NodeJS.Signals): void {
+  if (IS_WIN) {
+    // No process groups on Windows: taskkill /T walks the tree (npm → node → vite …).
+    execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => undefined);
+    return;
+  }
   try {
     process.kill(-pid, signal);
   } catch {

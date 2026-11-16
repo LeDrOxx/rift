@@ -14,6 +14,7 @@ import '../device/device_keyboard.dart';
 import '../device/mirror_view.dart';
 import '../device/video_client.dart';
 import 'services_panel.dart';
+import '../../core/host.dart';
 
 const _presetLabels = {'phone': ('Phone', Icons.smartphone), 'tablet': ('Tablet', Icons.tablet_mac), 'laptop': ('Laptop', Icons.laptop_mac), 'desktop': ('Desktop', Icons.desktop_mac)};
 
@@ -340,7 +341,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
               const Icon(Icons.web, size: 44, color: RiftColors.textDim),
               const SizedBox(height: 12),
               Text(
-                running.isEmpty ? 'Start a dev server below, then open the preview.' : 'Preview ${running.first.shortUrl} in Chrome on your Mac.',
+                running.isEmpty ? 'Start a dev server below, then open the preview.' : 'Preview ${running.first.shortUrl} in Chrome on your ${Host.word}.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: RiftColors.textDim),
               ),
@@ -367,10 +368,10 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
       const Divider(height: 1),
       Expanded(
         child: !available
-            ? const Center(
+            ? Center(
                 child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('Google Chrome is not installed on the Mac. Install it to use the web preview.', textAlign: TextAlign.center, style: TextStyle(color: RiftColors.textDim)),
+                  padding: const EdgeInsets.all(24),
+                  child: Text('Google Chrome is not installed on the ${Host.word}. Install it to use the web preview.', textAlign: TextAlign.center, style: const TextStyle(color: RiftColors.textDim)),
                 ),
               )
             : ListenableBuilder(

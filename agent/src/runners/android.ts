@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { run, TOOLS, toolEnv } from '../proc.js';
+import { IS_WIN, run, TOOLS, toolEnv } from '../proc.js';
 import { RpcError } from '../rpcError.js';
 import { gradleRoot } from './detect.js';
 import { deviceTarget, launchApp, validAppId } from './deviceApp.js';
@@ -54,7 +54,7 @@ export class AndroidRunner extends NativeRunner {
     const { project } = entry.info;
     const root = gradleRoot(project);
     if (!root) throw new RpcError('NOT_RUNNABLE', 'No settings.gradle found');
-    const gradlew = join(root, 'gradlew');
+    const gradlew = join(root, IS_WIN ? 'gradlew.bat' : 'gradlew');
     if (!existsSync(gradlew)) throw new RpcError('NOT_RUNNABLE', 'This project has no Gradle wrapper (gradlew)');
     const settingsFile = ['settings.gradle.kts', 'settings.gradle'].map((f) => join(root, f)).find(existsSync)!;
     const mod = appModule(readFileSync(settingsFile, 'utf8'));

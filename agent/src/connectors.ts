@@ -1,5 +1,6 @@
 import { query, type McpServerConfig, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { tmpdir } from 'node:os';
+import { claudeExecOption } from './claudeBin.js';
 
 /**
  * claude.ai connectors (ClickUp, Gmail, …) for Rift sessions.
@@ -24,7 +25,7 @@ const idle: AsyncIterable<SDKUserMessage> = {
 export async function discoverConnectors(env: Record<string, string>): Promise<Connectors> {
   const q = query({
     prompt: idle,
-    options: { cwd: tmpdir(), env, settingSources: [], tools: [], strictMcpConfig: false },
+    options: { ...claudeExecOption(), cwd: tmpdir(), env, settingSources: [], tools: [], strictMcpConfig: false },
   });
   try {
     await q.initializationResult();

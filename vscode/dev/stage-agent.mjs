@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// Builds vscode/runtime/ for one platform so `vsce package --target <target>` ships a self-contained
+// agent:
+//   runtime/node/      Node.js for the target (node.exe on Windows, bin/node elsewhere)
+//   runtime/agent/     dist/, production node_modules for the target, vendor/, package.json
+//   runtime/THIRD_PARTY.md
+// The Claude Code binary (@anthropic-ai/claude-agent-sdk-<platform>, ~350 MB) is left out: the
+// agent runs the user's own `claude` install.
+//
+// usage: node dev/stage-agent.mjs --target win32-x64|darwin-arm64|darwin-x64|linux-x64|linux-arm64
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const NODE_VERSION = 'v22.23.5';
+const SCRCPY_VERSION = '5.0.1';
+const SCRCPY_SHA256 = '764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const vscodeDir = join(here, '..');
+const repo = join(vscodeDir, '..');
+const agentSrc = join(repo, 'agent');
+const out = join(vscodeDir, 'runtime');
+
+const target = process.argv[process.argv.indexOf('--target') + 1];
+const m = /^(win32|darwin|linux)-(x64|arm64)$/.exec(target ?? '');
+if (!m) {
+  console.error('usage: node dev/stage-agent.mjs --target win32-x64|darwin-arm64|darwin-x64|linux-x64|linux-arm64');
+  process.exit(2);
+}
+const [, os, cpu] = m;
+const sh = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: 'inherit' });
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+async function download(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  return Buffer.from(await r.arrayBuffer());
+}
+
+console.log(`[stage] ${target}`);
+rmSync(out, { recursive: true, force: true });
+mkdirSync(join(out, 'agent'), { recursive: true });
+
+// 1. Agent build output.
+sh('npm', ['run', 'build'], agentSrc);
+for (const f of ['package.json', 'package-lock.json']) cpSync(join(agentSrc, f), join(out, 'agent', f));
+cpSync(join(agentSrc, 'dist'), join(out, 'agent', 'dist'), { recursive: true });
+mkdirSync(join(out, 'agent', 'vendor'), { recursive: true });
+cpSync(join(agentSrc, 'vendor', 'idb'), join(out, 'agent', 'vendor', 'idb'), { recursive: true });
+cpSync(join(repo, 'THIRD_PARTY.md'), join(out, 'THIRD_PARTY.md'));
+
+// 2. scrcpy-server (Apache-2.0), checksum-pinned like scripts/setup.sh.
+const jarName = `scrcpy-server-v${SCRCPY_VERSION}.jar`;
+const localJar = join(agentSrc, 'vendor', jarName);
+const jar = existsSync(localJar) ? readFileSync(localJar) : await download(`https://github.com/Genymobile/scrcpy/releases/download/v${SCRCPY_VERSION}/scrcpy-server-v${SCRCPY_VERSION}`);
+if (sha256(jar) !== SCRCPY_SHA256) throw new Error('scrcpy-server checksum mismatch');
+writeFileSync(join(out, 'agent', 'vendor', jarName), jar);
+
+// 3. Production dependencies for the target platform (prebuilt N-API addons come as optional
+//    per-platform packages, so optional deps stay on and npm filters them by --os/--cpu).
+sh('npm', ['ci', '--omit=dev', `--os=${os}`, `--cpu=${cpu}`, '--ignore-scripts', '--no-audit', '--no-fund'], join(out, 'agent'));
+const anth = join(out, 'agent', 'node_modules', '@anthropic-ai');
+for (const d of readdirSync(anth)) if (d.startsWith('claude-agent-sdk-')) rmSync(join(anth, d), { recursive: true, force: true });
+const ndc = join(out, 'agent', 'node_modules', '@node-datachannel');
+const addon = existsSync(ndc) ? readdirSync(ndc) : [];
+// Names carry an ABI suffix: win32-x64-msvc, linux-x64-gnu, darwin-arm64.
+const mine = (d) => d === `${os}-${cpu}` || d.startsWith(`${os}-${cpu}-`);
+if (!addon.some(mine)) throw new Error(`node-datachannel has no prebuilt package for ${os}-${cpu} (found: ${addon.join(', ') || 'none'})`);
+
+// 4. Node.js runtime, verified against the release's SHASUMS256.txt.
+const base = `https://nodejs.org/dist/${NODE_VERSION}`;
+const sums = (await download(`${base}/SHASUMS256.txt`)).toString('utf8');
+const file = os === 'win32' ? `node-${NODE_VERSION}-win-${cpu}.zip` : `node-${NODE_VERSION}-${os}-${cpu}.tar.gz`;
+const want = sums.split('\n').find((l) => l.endsWith(`  ${file}`))?.split(/\s+/)[0];
+if (!want) throw new Error(`${file} not in SHASUMS256.txt`);
+const archive = await download(`${base}/${file}`);
+if (sha256(archive) !== want) throw new Error(`${file} checksum mismatch`);
+const tmp = join(tmpdir(), `rift-stage-${process.pid}`);
+mkdirSync(tmp, { recursive: true });
+writeFileSync(join(tmp, file), archive);
+mkdirSync(join(out, 'node'), { recursive: true });
+const top = file.replace(/\.(zip|tar\.gz)$/, '');
+if (os === 'win32') {
+  sh('unzip', ['-q', '-j', join(tmp, file), `${top}/node.exe`, `${top}/LICENSE`, '-d', join(out, 'node')]);
+} else {
+  sh('tar', ['-xzf', join(tmp, file), '-C', tmp, `${top}/bin/node`, `${top}/LICENSE`]);
+  mkdirSync(join(out, 'node', 'bin'), { recursive: true });
+  cpSync(join(tmp, top, 'bin', 'node'), join(out, 'node', 'bin', 'node'));
+  cpSync(join(tmp, top, 'LICENSE'), join(out, 'node', 'LICENSE'));
+}
+rmSync(tmp, { recursive: true, force: true });
+
+const size = execFileSync('du', ['-sh', out]).toString().split('\t')[0];
+console.log(`[stage] runtime/ ready for ${target} (${size})`);

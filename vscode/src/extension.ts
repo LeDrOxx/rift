@@ -3,7 +3,8 @@ import { basename, join, relative, sep } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { RiftClient, RpcError } from './client';
+import { NOT_RUNNING, RiftClient, RpcError } from './client';
+import { Setup } from './setup';
 
 const TOKEN_KEY = 'rift.deviceToken';
 
@@ -24,7 +25,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
     set: async (t) => ctx.secrets.store(TOKEN_KEY, t),
     clear: async () => ctx.secrets.delete(TOKEN_KEY),
   });
-  const chat = new ChatPanel(ctx, client);
+  const setup = new Setup(ctx);
+  const chat = new ChatPanel(ctx, client, setup.installer.bundled);
+  setup.onAgentReady(() => client.reconnectNow());
   ctx.subscriptions.push(
     vscode.commands.registerCommand('rift.open', () => chat.open()),
     vscode.commands.registerCommand('rift.newSession', () => chat.open().then(() => chat.post({ t: 'action', name: 'newSession' }))),
@@ -46,6 +49,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     { dispose: () => client.dispose() },
   );
   client.start();
+  void setup.start();
 }
 
 export function deactivate(): void {}
@@ -62,7 +66,7 @@ class ChatPanel {
   private sessionState = 'idle';
   private editorTimer?: NodeJS.Timeout;
 
-  constructor(private ctx: vscode.ExtensionContext, private client: RiftClient) {
+  constructor(private ctx: vscode.ExtensionContext, private client: RiftClient, private bundled: boolean) {
     this.status = vscode.window.createStatusBarItem('rift.status', vscode.StatusBarAlignment.Right, 1000);
     this.status.name = 'Rift';
     this.status.command = 'rift.open';
@@ -84,13 +88,22 @@ class ChatPanel {
 
   private updateStatus(): void {
     const s = this.client.state;
+    // Agent missing or stopped: the status bar becomes the way into setup.
+    if (s === 'offline' && this.bundled && this.client.lastError?.startsWith(NOT_RUNNING)) {
+      this.status.text = '$(cloud-download) Rift: Set up';
+      this.status.tooltip = 'The Rift agent is not running. Click to set up Rift.';
+      this.status.command = 'rift.setup';
+      this.status.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+      return;
+    }
+    this.status.command = 'rift.open';
     const busy = this.sessionState === 'running' || this.sessionState === 'starting';
     const waiting = this.sessionState === 'waiting';
     this.status.text =
       s === 'connected' ? (busy ? '$(sync~spin) Rift' : waiting ? '$(bell-dot) Rift' : '$(rift-icon) Rift') : s === 'connecting' ? '$(loading~spin) Rift' : '$(debug-disconnect) Rift';
     this.status.tooltip =
       s === 'connected'
-        ? `Rift — ${busy ? 'Claude is working' : waiting ? 'Claude is waiting for you' : 'connected'} (shared live with your iPhone). Click to open.`
+        ? `Rift — ${busy ? 'Claude is working' : waiting ? 'Claude is waiting for you' : 'connected'} (shared live with your phone). Click to open.`
         : `Rift — ${this.client.lastError ?? 'connecting…'}`;
     this.status.backgroundColor = waiting ? new vscode.ThemeColor('statusBarItem.warningBackground') : s === 'offline' ? new vscode.ThemeColor('statusBarItem.errorBackground') : undefined;
   }
@@ -302,7 +315,7 @@ class ChatPanel {
         session: s,
       })),
     ];
-    const pick: any = await vscode.window.showQuickPick(items, { placeHolder: 'Claude Code sessions in this folder (shared with your iPhone)', matchOnDescription: true });
+    const pick: any = await vscode.window.showQuickPick(items, { placeHolder: 'Claude Code sessions in this folder (shared with your phone)', matchOnDescription: true });
     if (!pick) return;
     if (pick.id === 'new') this.post({ t: 'action', name: 'newSession' });
     else this.post({ t: 'action', name: 'openSession', session: pick.session });

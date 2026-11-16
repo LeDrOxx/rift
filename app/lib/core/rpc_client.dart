@@ -9,6 +9,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'models.dart';
 import 'storage.dart';
+import 'host.dart';
 
 const protocolVersion = 1;
 
@@ -92,6 +93,7 @@ class RiftClient extends ChangeNotifier {
       _sub = ch.stream.listen(_onMessage, onDone: _onClosed, onError: (_) => _onClosed());
       final r = await call('hello', {'protocolVersion': protocolVersion, 'token': token, 'lastSeq': _lastSeq}, const Duration(seconds: 15));
       hello = Map<String, dynamic>.from(r as Map);
+      Host.fromHello(hello);
       final newIp = hello['tailscaleIp'] as String?;
       if (newIp != null && newIp != ip) {
         ip = newIp;
@@ -119,9 +121,9 @@ class RiftClient extends ChangeNotifier {
 
   String _friendly(Object e) {
     final s = e.toString();
-    if (s.contains('Failed host lookup')) return "Can't resolve your Mac's name — Tailscale VPN on and \"Use Tailscale DNS\" enabled? ($s)";
+    if (s.contains('Failed host lookup')) return "Can't resolve your ${Host.word}'s name — Tailscale VPN on and \"Use Tailscale DNS\" enabled? ($s)";
     if (s.contains('SocketException') || s.contains('TimeoutException')) {
-      return "Can't reach your Mac. Is Tailscale on (here and on the Mac) and the Mac awake? ($s)";
+      return "Can't reach your ${Host.word}. Is Tailscale on (here and on the ${Host.word}) and the ${Host.word} awake? ($s)";
     }
     return s;
   }
@@ -196,7 +198,7 @@ class RiftClient extends ChangeNotifier {
 
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}, Duration timeout = const Duration(seconds: 60)]) {
     final ch = _ch;
-    if (ch == null) return Future.error(RpcException('OFFLINE', lastError ?? 'Not connected to your Mac'));
+    if (ch == null) return Future.error(RpcException('OFFLINE', lastError ?? 'Not connected to your ${Host.word}'));
     final id = ++_nextId;
     final c = Completer<dynamic>();
     _calls[id] = c;

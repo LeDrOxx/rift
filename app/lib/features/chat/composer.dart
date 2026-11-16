@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'chat_controller.dart';
 import 'device_files.dart';
+import '../../core/host.dart';
 
 /// Claude Code–style composer: attachments, text, then a toolbar with attach, mode, model/effort
 /// and send. Typing `@name` searches project files and attaches the pick. The attach menu also
@@ -638,7 +639,7 @@ class _AttachSheet extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const _SheetTitle('ATTACH'),
-        tile(_AttachSource.project, Icons.folder_outlined, 'Project files', 'Files and folders on your Mac'),
+        tile(_AttachSource.project, Icons.folder_outlined, 'Project files', 'Files and folders on your ${Host.word}'),
         tile(_AttachSource.photos, Icons.photo_library_outlined, 'Photos', 'Screenshots and pictures from this phone'),
         tile(_AttachSource.camera, Icons.photo_camera_outlined, 'Camera', 'Take a photo'),
         tile(_AttachSource.files, Icons.upload_file_outlined, 'Files on this phone', 'Images, PDFs and text files'),

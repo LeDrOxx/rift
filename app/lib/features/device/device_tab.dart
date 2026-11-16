@@ -13,6 +13,7 @@ import '../../core/widgets.dart';
 import 'device_keyboard.dart';
 import 'mirror_view.dart';
 import 'video_client.dart';
+import '../../core/host.dart';
 
 /// Live simulator/emulator + run controls. Buttons here never use Claude quota.
 class DeviceTab extends ConsumerStatefulWidget {
@@ -632,18 +633,18 @@ class _DeviceSheetState extends State<_DeviceSheet> {
           ),
           const Divider(height: 1),
           if (!_showAll)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 12, 20, 0),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline, size: 16, color: RiftColors.textDim),
-                  SizedBox(width: 8),
+                  const Icon(Icons.info_outline, size: 16, color: RiftColors.textDim),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'Showing running devices, or your most recent one per platform. Turn on "Show all devices" to pick any '
-                      'simulator or emulator; anything you start on your Mac shows up here too.',
-                      style: TextStyle(fontSize: 12.5, color: RiftColors.textDim, height: 1.35),
+                      'simulator or emulator; anything you start on your ${Host.word} shows up here too.',
+                      style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim, height: 1.35),
                     ),
                   ),
                 ],
@@ -693,10 +694,10 @@ class _IdleDevice extends StatelessWidget {
             children: [
               const Icon(Icons.devices_outlined, size: 48, color: RiftColors.textDim),
               const SizedBox(height: 12),
-              const Text(
-                'No simulators or emulators found on your Mac.',
+              Text(
+                'No ${Host.iosSim ? 'simulators or emulators' : 'emulators'} found on your ${Host.word}.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: RiftColors.textDim),
+                style: const TextStyle(color: RiftColors.textDim),
               ),
               if (onPick != null) ...[const SizedBox(height: 12), OutlinedButton(onPressed: onPick, child: const Text('Choose a device'))],
             ],

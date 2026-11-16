@@ -1,12 +1,12 @@
 import { EventEmitter } from 'node:events';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { homedir, hostname } from 'node:os';
+import { homedir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 
 export const PROTOCOL_VERSION = 1;
-const RIFT_DIR = process.env.RIFT_HOME ?? join(homedir(), '.rift');
+export const RIFT_DIR = process.env.RIFT_HOME ?? join(homedir(), '.rift');
 
 export class RpcError extends Error {
   constructor(public code: string, message: string, public data?: unknown) {
@@ -22,7 +22,7 @@ export interface TokenStore {
   clear(): Promise<void>;
 }
 
-function agentPort(): number {
+export function agentPort(): number {
   try {
     return JSON.parse(readFileSync(join(RIFT_DIR, 'config.json'), 'utf8')).port ?? 7878;
   } catch {
@@ -30,25 +30,45 @@ function agentPort(): number {
   }
 }
 
-/** Asks the local agent for a one-time pairing code over its owner-only Unix socket. */
-function localPairCode(): Promise<string> {
-  const sock = join(RIFT_DIR, 'admin.sock');
+/** Same as the agent's adminEndpoint(): a per-user named pipe on Windows, an owner-only socket elsewhere. */
+export function adminEndpoint(): string {
+  if (process.platform === 'win32') {
+    let user = process.env.USERNAME ?? 'user';
+    try {
+      user = userInfo().username;
+    } catch {
+      /* keep env */
+    }
+    return `\\\\.\\pipe\\rift-admin-${user.replace(/[^A-Za-z0-9_.-]/g, '_')}`;
+  }
+  return join(RIFT_DIR, 'admin.sock');
+}
+
+export const NOT_RUNNING = 'The Rift agent is not running on this computer.';
+
+/** POSTs to the local agent's admin channel. */
+export function adminRequest<T = any>(path: string, body: unknown = {}): Promise<T> {
   return new Promise((resolve, reject) => {
-    if (!existsSync(sock)) return reject(new Error('The Rift agent is not running on this Mac (run scripts/setup.sh).'));
-    const req = request({ socketPath: sock, path: '/pair-code', method: 'POST' }, (res) => {
+    const req = request({ socketPath: adminEndpoint(), path, method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
       let b = '';
       res.on('data', (c) => (b += c));
       res.on('end', () => {
         try {
-          resolve(JSON.parse(b).code);
+          const data = JSON.parse(b || '{}');
+          if (res.statusCode !== 200) reject(new Error(data.error ?? `HTTP ${res.statusCode}`));
+          else resolve(data);
         } catch (e) {
           reject(e);
         }
       });
     });
-    req.on('error', reject);
-    req.end('{}');
+    req.on('error', (e: NodeJS.ErrnoException) => reject(e.code === 'ENOENT' || e.code === 'ECONNREFUSED' ? new Error(NOT_RUNNING) : e));
+    req.end(JSON.stringify(body));
   });
+}
+
+async function localPairCode(): Promise<string> {
+  return (await adminRequest<{ code: string }>('/pair-code')).code;
 }
 
 /**
@@ -123,7 +143,7 @@ export class RiftClient extends EventEmitter {
       });
       ws.once('error', (e) => {
         clearTimeout(t);
-        reject(new Error(`Can't reach the Rift agent on this Mac (${(e as Error).message}). Is it running? Try scripts/setup.sh.`));
+        reject(new Error(`${NOT_RUNNING} (${(e as Error).message})`));
       });
       ws.on('message', (raw) => this.onMessage(String(raw)));
       ws.on('close', () => {

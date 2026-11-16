@@ -5,19 +5,20 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import qrcode from 'qrcode-terminal';
-import { loadConfig, RIFT_DIR, saveConfig } from './config.js';
+import { adminEndpoint, loadConfig, RIFT_DIR, saveConfig } from './config.js';
 import { openDb } from './db.js';
 import { NtfyNotifier } from './notify.js';
 import { run, TOOLS } from './proc.js';
 import { RiftServer, AGENT_VERSION } from './server.js';
 import { SCRCPY_JAR, SCRCPY_JAR_SHA256 } from './stream/scrcpySource.js';
+import { setupSteps } from './setup.js';
 import { holdPowerAssertion, readAccount, tailscaleInfo, watchAppExpiry } from './system.js';
 
-const ADMIN = join(RIFT_DIR, 'admin.sock');
+const ADMIN = adminEndpoint();
+const NOT_RUNNING = 'The Rift agent is not running (start it with `rift serve`, or open VS Code with the Rift extension).';
 
 function admin<T = any>(path: string, body: unknown = {}): Promise<T> {
   return new Promise((resolve, reject) => {
-    if (!existsSync(ADMIN)) return reject(new Error('The Rift agent is not running (start it with `rift serve` or scripts/setup.sh).'));
     const req = request({ socketPath: ADMIN, path, method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
       let b = '';
       res.on('data', (c) => (b += c));
@@ -31,7 +32,7 @@ function admin<T = any>(path: string, body: unknown = {}): Promise<T> {
         }
       });
     });
-    req.on('error', reject);
+    req.on('error', (e: NodeJS.ErrnoException) => reject(e.code === 'ENOENT' || e.code === 'ECONNREFUSED' ? new Error(NOT_RUNNING) : e));
     req.end(JSON.stringify(body));
   });
 }
@@ -56,16 +57,8 @@ async function serve(): Promise<void> {
 
 async function pair(): Promise<void> {
   const cfg = loadConfig();
-  const ts = await tailscaleInfo();
-  const host = cfg.publicHost ?? ts.dnsName;
-  if (!host) {
-    console.error('Could not find this Mac\'s Tailscale name. Is Tailscale running and logged in?');
-    process.exit(1);
-  }
-  const { code } = await admin<{ code: string }>('/pair-code');
-  // The IP lets the iPhone app connect even though Dart can't resolve MagicDNS names on iOS.
-  const url = `rift://pair?host=${encodeURIComponent(host)}&code=${code}${ts.ip ? `&ip=${ts.ip}` : ''}`;
-  console.log('\nScan with the Rift app on your iPhone (Tailscale must be on there too):\n');
+  const { url, host } = await admin<{ url: string; host: string }>('/pair-link');
+  console.log('\nScan with the Rift app on your phone (Tailscale must be on there too):\n');
   qrcode.generate(url, { small: true });
   console.log(`\nHost: ${host}\nThe code works once and expires in 5 minutes.`);
   console.log(`\nNotifications: in the ntfy app, subscribe to topic "${cfg.ntfyTopic}" (server ${cfg.ntfyServer}).`);
@@ -162,6 +155,17 @@ async function main(): Promise<void> {
       }
       return console.log(JSON.stringify(await admin('/quota'), null, 2));
     }
+    case 'setup': {
+      const json = rest.includes('--json');
+      let pending = 0;
+      for await (const step of setupSteps(loadConfig(), { fix: rest.includes('--fix'), skipAccount: rest.includes('--skip-account') })) {
+        if (step.status === 'action' || step.status === 'waiting') pending++;
+        if (json) console.log(JSON.stringify(step));
+        else console.log(`${{ ok: '✓', action: '✗', waiting: '…', optional: '○', skipped: '-' }[step.status]} ${step.message}${step.url ? `\n    ${step.url}` : ''}`);
+      }
+      process.exitCode = pending ? 1 : 0;
+      return;
+    }
     case 'doctor':
       process.exitCode = await doctor(rest.includes('--full'));
       return;
@@ -174,7 +178,7 @@ async function main(): Promise<void> {
       return console.log(JSON.stringify(cfg, null, 2));
     }
     default:
-      console.log('usage: rift [serve|pair|devices|revoke <id>|status|quota [clear|simulate <secs>]|doctor [--full]|config [set <key> <value>]]');
+      console.log('usage: rift [serve|setup [--json] [--fix]|pair|devices|revoke <id>|status|quota [clear|simulate <secs>]|doctor [--full]|config [set <key> <value>]]');
       process.exitCode = 2;
   }
 }

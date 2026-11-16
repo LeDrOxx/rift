@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, existsSync, readFileSync, statSync, unlinkSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
+import { isWithin } from './paths.js';
 import { run, runOk, TOOLS, toolEnv } from './proc.js';
 import { RpcError } from './rpcError.js';
 
@@ -139,8 +140,9 @@ export async function changesBetween(cwd: string, a: string, b: string): Promise
 export function safeRel(cwd: string, file: string): string {
   if (typeof file !== 'string' || !file || file.includes('\0')) throw new RpcError('BAD_PATH', 'Bad file path');
   const abs = resolve(cwd, file);
-  if (abs !== cwd && !abs.startsWith(cwd + sep)) throw new RpcError('FORBIDDEN', 'Path escapes the project');
-  return relative(cwd, abs);
+  if (!isWithin(cwd, abs)) throw new RpcError('FORBIDDEN', 'Path escapes the project');
+  // Forward slashes everywhere: git output, the protocol and the app all use them (Windows too).
+  return relative(cwd, abs).split(sep).join('/');
 }
 
 /** Unified diff for one file. Without trees: working tree vs HEAD (untracked = all added). */
@@ -206,7 +208,7 @@ export function listDir(cwd: string, sub = ''): Array<{ name: string; path: stri
   return readdirSync(abs, { withFileTypes: true })
     .filter((e) => !TREE_IGNORE.has(e.name))
     .map((e) => {
-      const p = join(rel, e.name);
+      const p = rel ? `${rel}/${e.name}` : e.name;
       const dir = e.isDirectory();
       return { name: e.name, path: p, dir, size: dir ? undefined : safeSize(join(abs, e.name)) };
     })

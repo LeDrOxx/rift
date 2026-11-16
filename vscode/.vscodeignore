@@ -5,3 +5,5 @@ build.mjs
 tsconfig.json
 *.vsix
 **/*.map
+dev/**
+rift*.vsix
