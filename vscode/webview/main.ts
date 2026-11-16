@@ -637,13 +637,15 @@ function outgoingFiles(): Attachment[] {
   return out.map(({ path, startLine, endLine }) => ({ path, startLine, endLine }));
 }
 
-async function configure(p: Record<string, unknown>): Promise<void> {
-  if (!S.sessionId) return;
+async function configure(p: Record<string, unknown>): Promise<boolean> {
+  if (!S.sessionId) return false;
   try {
     S.settings = await rpc('session.configure', { id: S.sessionId, ...p });
     renderToolbar();
+    return true;
   } catch (e: any) {
     notify(e.message);
+    return false;
   }
 }
 
@@ -729,7 +731,7 @@ function renderModelMenu(): void {
       b.onclick = (ev) => {
         ev.stopPropagation();
         closeMenu();
-        void configure({ effort: e ?? null });
+        void configure({ effort: e ?? null }).then((ok) => ok && notify(`Effort set to ${effortLabel(S.settings.effort)} — applies from the next reply`, 'info'));
       };
       seg.append(b);
     }
