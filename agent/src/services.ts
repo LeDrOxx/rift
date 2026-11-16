@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { EventBus } from './events.js';
+import { detectFramework } from './frameworks.js';
 import { safeRel } from './git.js';
 import { readNodeLaunchConfigs } from './launchConfigs.js';
 import { toolEnv } from './proc.js';
@@ -17,7 +18,9 @@ export interface ServiceDef {
   env: Record<string, string>;
   /** Known URL (from .rift/services.json); otherwise detected from the output. */
   url?: string;
-  source: 'rift' | 'package' | 'launch';
+  source: 'rift' | 'package' | 'launch' | 'framework';
+  /** Preview priority (2 pages, 1 unknown, 0 API/assets); otherwise guessed from the name. */
+  rank?: number;
 }
 
 export type ServiceState = 'starting' | 'running' | 'stopped' | 'crashed';
@@ -41,12 +44,19 @@ const KILL_GRACE_MS = 5000;
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g;
 const LOCAL_URL = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):\d{2,5}(?:\/[^\s'"`)\]]*)?/i;
 
+// Servers that print a port but no URL (Spring's Tomcat, Go's `Listening on :8080`…).
+const PORT_ONLY = /\b(?:listening|started|running|serving|available)\b.*?(?:\bport(?:\(s\))?\s*[:=]?\s*|\bon\s+:)(\d{2,5})\b/i;
+
 export const stripAnsi = (s: string) => s.replace(ANSI, '');
 
 /** The first local dev-server URL in a log line, with 0.0.0.0 / [::] turned into localhost. */
 export function detectUrl(line: string): string | undefined {
-  const m = LOCAL_URL.exec(stripAnsi(line));
-  if (!m) return undefined;
+  const clean = stripAnsi(line);
+  const m = LOCAL_URL.exec(clean);
+  if (!m) {
+    const port = /https?:\/\//.test(clean) ? undefined : PORT_ONLY.exec(clean)?.[1];
+    return port ? `http://localhost:${port}` : undefined;
+  }
   return m[0].replace(/\/\/(?:0\.0\.0\.0|\[::1?\])/, '//localhost').replace(/[.,;:]+$/, '');
 }
 
@@ -91,6 +101,25 @@ function packageService(project: string, rel: string, fallbackName: string): Ser
   return { name: rel ? fallbackName : script, cwd: rel, command: [packageManager(dir, project), 'run', script], env: {}, source: 'package' };
 }
 
+/**
+ * A folder's services: its web framework (Laravel, Django, Rails…) and/or its package.json script.
+ * Next to a framework that owns them, the script only builds assets (Laravel's Vite), so it is
+ * named `assets` and ranked below the server the preview should open.
+ */
+function folderServices(project: string, rel: string, fallbackName: string): ServiceDef[] {
+  const out: ServiceDef[] = [];
+  const fw = detectFramework(join(project, rel), !rel);
+  if (fw) {
+    const rank = fw.pages ? (rel ? Math.max(1, serviceRank(fallbackName)) : 2) : undefined;
+    out.push({ name: rel ? fallbackName : fw.id, cwd: rel, command: fw.command, env: fw.env ?? {}, source: 'framework', rank });
+  }
+  const pkg = packageService(project, rel, fallbackName);
+  if (pkg && fw?.ownsAssets) out.push({ ...pkg, name: rel ? `${fallbackName}-assets` : 'assets', rank: 0 });
+  else if (pkg && fw) out.push({ ...pkg, name: rel ? `${fallbackName}-${pkg.command.at(-1)}` : pkg.name });
+  else if (pkg) out.push(pkg);
+  return out;
+}
+
 /** `.rift/services.json`: `{ "services": [{ name, command: [..], cwd?, env?, url? }] }`. */
 function riftServices(project: string, errors: string[]): ServiceDef[] | undefined {
   const file = join(project, '.rift', 'services.json');
@@ -129,31 +158,25 @@ function riftServices(project: string, errors: string[]): ServiceDef[] | undefin
 }
 
 /**
- * The project's services. `.rift/services.json` wins when present; otherwise `dev`/`start`/`serve`
- * scripts from package.json (root, or common app folders) plus Node launch configurations.
+ * The project's services. `.rift/services.json` wins when present; otherwise web frameworks and
+ * `dev`/`start`/`serve` scripts from package.json (root, or common app folders) plus Node launch
+ * configurations.
  */
 export function discoverServices(project: string): { services: ServiceDef[]; errors: string[] } {
   const errors: string[] = [];
   const explicit = riftServices(project, errors);
   if (explicit) return { services: dedupe(explicit), errors };
 
-  const found: ServiceDef[] = [];
-  const root = packageService(project, '', '');
-  if (root) found.push(root);
-  for (const d of SUBDIRS) {
-    if (isDir(join(project, d))) {
-      const s = packageService(project, d, d);
-      if (s) found.push(s);
-    }
-  }
+  const found: ServiceDef[] = folderServices(project, '', '');
+  const hasRoot = found.length > 0;
+  for (const d of SUBDIRS) if (isDir(join(project, d))) found.push(...folderServices(project, d, d));
   // Monorepo packages only when the root doesn't already start everything (turbo, nx, concurrently…).
-  if (!root) {
+  if (!hasRoot) {
     for (const g of GROUP_DIRS) {
       if (!isDir(join(project, g))) continue;
       for (const name of readdirSync(join(project, g)).sort()) {
         if (name.startsWith('.') || !isDir(join(project, g, name))) continue;
-        const s = packageService(project, `${g}/${name}`, name);
-        if (s) found.push(s);
+        found.push(...folderServices(project, `${g}/${name}`, name));
       }
     }
   }
@@ -212,7 +235,7 @@ export class ServiceRunner {
 
   /** The URL to preview: the best-ranked running service (frontends before backends). */
   primaryUrl(project: string): string | undefined {
-    return this.live(project).sort((a, b) => serviceRank(b.name) - serviceRank(a.name))[0]?.url;
+    return this.live(project).sort((a, b) => rankOf(b) - rankOf(a))[0]?.url;
   }
 
   /** The running service whose URL has the same origin as `url`, if any. */
@@ -234,7 +257,9 @@ export class ServiceRunner {
     const cwd = join(project, d.cwd);
     if (!isDir(cwd)) throw new RpcError('BAD_PATH', `Folder ${d.cwd} does not exist`);
     const env = { ...toolEnv(), FORCE_COLOR: '0', NO_COLOR: '1', BROWSER: 'none', ...d.env };
-    const proc = spawn(d.command[0], d.command.slice(1), { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // `bin/dev`, `.venv/bin/python`, `./mvnw` are relative to the service folder.
+    const program = d.command[0].includes('/') && !isAbsolute(d.command[0]) ? join(cwd, d.command[0]) : d.command[0];
+    const proc = spawn(program, d.command.slice(1), { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const info: ServiceInfo = { ...d, state: d.url ? 'running' : 'starting', pid: proc.pid, startedAt: Date.now() };
     const run: Running = { info, proc, logs: existing?.logs ?? [], stopping: false };
     this.procs.set(this.key(project, name), run);
@@ -335,6 +360,9 @@ export class ServiceRunner {
     this.bus.publish('service.log', { name: run.info.name, line, error }, { project });
   }
 }
+
+/** Preview priority of a service: its own `rank`, else guessed from its name. */
+export const rankOf = (s: { name: string; rank?: number }) => s.rank ?? serviceRank(s.name);
 
 /** 2 = looks like a frontend, 0 = looks like a backend, 1 = can't tell (e.g. a root `dev` script). */
 export function serviceRank(name: string): number {

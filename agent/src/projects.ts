@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { expandHome, type RiftConfig } from './config.js';
+import { detectFramework } from './frameworks.js';
 import { run, runOk, TOOLS } from './proc.js';
 import { RpcError } from './rpcError.js';
 import { gradleRoot, reactNativeFlavor, xcodeContainer } from './runners/detect.js';
@@ -10,7 +11,7 @@ import { gradleRoot, reactNativeFlavor, xcodeContainer } from './runners/detect.
 export interface ProjectInfo {
   path: string;
   name: string;
-  kind: 'flutter' | 'react-native' | 'native' | 'node' | 'git' | 'folder';
+  kind: 'flutter' | 'react-native' | 'native' | 'web' | 'node' | 'git' | 'folder';
   branch?: string;
   dirty?: boolean;
   lastOpened?: number;
@@ -22,6 +23,8 @@ export interface ProjectInfo {
 const MARKERS: Array<[(dir: string) => boolean, ProjectInfo['kind']]> = [
   [(d) => existsSync(join(d, 'pubspec.yaml')), 'flutter'],
   [(d) => reactNativeFlavor(d) !== null, 'react-native'],
+  // Before `native`: a Spring Boot project has a settings.gradle too.
+  [(d) => detectFramework(d) !== undefined, 'web'],
   [(d) => xcodeContainer(d) !== null || gradleRoot(d) !== null, 'native'],
   [(d) => existsSync(join(d, 'package.json')), 'node'],
   [(d) => existsSync(join(d, '.git')), 'git'],

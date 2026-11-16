@@ -5,7 +5,8 @@ import { join } from 'node:path';
 
 // Keep Rift's Chrome profile out of ~/.rift during tests.
 process.env.RIFT_HOME = realpathSync(mkdtempSync(join(tmpdir(), 'rift-home-')));
-const { discoverServices, detectUrl, packageManager, serviceRank, ServiceRunner } = await import('../src/services.js');
+const { discoverServices, detectUrl, packageManager, rankOf, serviceRank, ServiceRunner } = await import('../src/services.js');
+const { detectFramework } = await import('../src/frameworks.js');
 const { NulSplitter } = await import('../src/stream/cdp.js');
 const { ChromeBrowser, normalizeUrl, normalizeViewport, urlAllowed, VIEWPORT_PRESETS } = await import('../src/stream/browser.js');
 const { frameSize } = await import('../src/stream/browserSource.js');
@@ -100,7 +101,80 @@ describe('dev server URL detection', () => {
     ['Server started at http://[::]:4000/api', 'http://localhost:4000/api'],
     ['Network: http://192.168.1.4:5173/', undefined],
     ['see https://vitejs.dev/config', undefined],
+    ['   INFO  Server running on [http://127.0.0.1:8000].', 'http://127.0.0.1:8000'],
+    ['Starting development server at http://127.0.0.1:8000/', 'http://127.0.0.1:8000/'],
+    ['[Development Server (http://127.0.0.1:8000) started]', 'http://127.0.0.1:8000'],
+    ['Tomcat started on port 8080 (http) with context path \'/\'', 'http://localhost:8080'],
+    ['Listening on :3000', 'http://localhost:3000'],
+    ['Debugger listening on ws://127.0.0.1:9229/abc', undefined],
+    ['Using port 5432', undefined],
   ])('%s', (line, url) => expect(detectUrl(line)).toBe(url));
+});
+
+describe('web framework detection', () => {
+  const file = (p: string, rel: string, body = '') => {
+    mkdirSync(join(p, rel, '..'), { recursive: true });
+    writeFileSync(join(p, rel), body);
+  };
+  const cmds = (p: string) => discoverServices(p).services.map((s) => `${s.name}:${s.command.join(' ')}:${rankOf(s)}`);
+
+  it('runs Laravel with artisan and its Vite script as assets the preview skips', () => {
+    const p = tmp();
+    file(p, 'artisan');
+    file(p, 'composer.json', '{}');
+    pkg(p, { dev: 'vite', build: 'vite build' });
+    expect(cmds(p)).toEqual(['laravel:php artisan serve:2', 'assets:npm run dev:0']);
+  });
+
+  it('finds Django in a backend folder with its virtualenv next to a Vite frontend', () => {
+    const p = tmp();
+    file(p, 'backend/manage.py');
+    file(p, 'backend/.venv/bin/python');
+    pkg(join(p, 'frontend'), { dev: 'vite' });
+    expect(cmds(p)).toEqual(['frontend:npm run dev:2', 'backend:.venv/bin/python manage.py runserver:1']);
+  });
+
+  it.each([
+    [{ 'bin/rails': '', 'bin/dev': '', Gemfile: '' }, 'rails', 'bin/dev'],
+    [{ 'bin/console': '', 'composer.json': '{}', 'public/index.php': '' }, 'symfony', 'php -S 127.0.0.1:8000 -t public'],
+    [{ 'requirements.txt': 'fastapi\nuvicorn', 'app/main.py': 'from fastapi import FastAPI\napi: FastAPI = FastAPI()\n' }, 'fastapi', 'python3 -m uvicorn app.main:api --reload'],
+    [{ 'pyproject.toml': '[project]\ndependencies = ["Flask>=3"]', 'uv.lock': '', 'app.py': 'app = Flask(__name__)' }, 'flask', 'uv run python -m flask --app app:app run --debug'],
+    [{ 'mix.exs': 'defp deps do [{:phoenix, "~> 1.7"}] end' }, 'phoenix', 'mix phx.server'],
+    [{ 'go.mod': 'module x\nrequire github.com/gin-gonic/gin v1', 'cmd/server/main.go': '' }, 'go', 'go run ./cmd/server'],
+    [{ 'Api.csproj': '<Project Sdk="Microsoft.NET.Sdk.Web">' }, 'dotnet', 'dotnet watch run'],
+    [{ 'pom.xml': '<artifactId>spring-boot-starter-web</artifactId>', mvnw: '' }, 'spring', './mvnw spring-boot:run'],
+    [{ 'deno.json': '{ "tasks": { "start": "deno run -A main.ts" } }' }, 'deno', 'deno task start'],
+    [{ 'hugo.toml': '' }, 'hugo', 'hugo server'],
+    [{ 'index.html': '<h1>hi</h1>' }, 'static', 'python3 -m http.server 8000 --bind 127.0.0.1'],
+  ])('%o is %s', (files, id, command) => {
+    const p = tmp();
+    for (const [rel, body] of Object.entries(files)) file(p, rel, body);
+    const fw = detectFramework(p);
+    expect([fw?.id, fw?.command.join(' ')]).toEqual([id, command]);
+  });
+
+  it('ignores Go command-line tools and a Vite index.html', () => {
+    const p = tmp();
+    file(p, 'go.mod', 'module x');
+    file(p, 'main.go', 'package main\nimport "fmt"');
+    expect(detectFramework(p)).toBeUndefined();
+    const q = tmp();
+    file(q, 'index.html');
+    pkg(q, { dev: 'vite' });
+    expect(cmds(q)).toEqual(['dev:npm run dev:1']);
+  });
+
+  it('runs a relative program from the service folder', async () => {
+    const p = tmp();
+    file(p, 'bin/rails');
+    file(p, 'bin/dev', '#!/bin/sh\necho "* Listening on http://127.0.0.1:3000"\nsleep 5\n');
+    (await import('node:fs')).chmodSync(join(p, 'bin/dev'), 0o755);
+    const runner = new ServiceRunner(new EventBus());
+    await runner.start(p, 'rails');
+    for (let i = 0; i < 50 && !runner.get(p, 'rails')?.url; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(runner.get(p, 'rails')?.url).toBe('http://127.0.0.1:3000');
+    await runner.stop(p, 'rails');
+  });
 });
 
 describe('service ranking (what the preview opens)', () => {

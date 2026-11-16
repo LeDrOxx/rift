@@ -19,7 +19,7 @@ import type { NtfyNotifier } from './notify.js';
 import { Projects } from './projects.js';
 import { QuotaGuard } from './quota.js';
 import { RpcError } from './rpcError.js';
-import { ServiceRunner, serviceRank } from './services.js';
+import { ServiceRunner, rankOf } from './services.js';
 import { SessionManager, attachmentRef } from './sessions.js';
 import { ChromeBrowser, normalizeUrl, normalizeViewport, urlAllowed, type BrowserPage, type BrowserState } from './stream/browser.js';
 import { StreamManager, tailscaleIp } from './stream/manager.js';
@@ -79,7 +79,7 @@ export class RiftServer {
       if (!page || !svc.url) return;
       const blank = page.url === 'about:blank' || page.url.startsWith('chrome-error:');
       const showing = blank ? undefined : this.services.serviceAt(project, page.url);
-      if (blank || (showing && showing.name !== svc.name && serviceRank(svc.name) > serviceRank(showing.name))) void page.navigate(svc.url).catch(() => undefined);
+      if (blank || (showing && showing.name !== svc.name && rankOf(svc) > rankOf(showing))) void page.navigate(svc.url).catch(() => undefined);
     };
     this.browser.on('state', (st: BrowserState) => this.bus.publish('browser.state', st, { project: st.project }));
     this.streams = new StreamManager(this.bus);

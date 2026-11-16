@@ -86,7 +86,7 @@ export function riftMcpServer(deps: McpDeps) {
         }),
         tool(
           'list_services',
-          "List this project's dev servers and backends (from package.json scripts, .rift/services.json or Node launch configs) with their state and URL. Start them with start_service instead of running them through Bash, so they keep running and their logs reach the Rift app.",
+          "List this project's dev servers and backends (detected web frameworks such as Laravel, Django or Rails, package.json scripts, .rift/services.json or Node launch configs) with their state and URL. Start them with start_service instead of running them through Bash, so they keep running and their logs reach the Rift app.",
           {},
           async () => {
             const { services, errors } = deps.services.list(session.project);
