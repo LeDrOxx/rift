@@ -940,8 +940,13 @@ class _ModelSheetState extends State<_ModelSheet> {
 
   Future<void> _apply({String? model, String? effort, bool clearEffort = false}) async {
     setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
     try {
       await widget.chat.configure(model: model, effort: effort, clearEffort: clearEffort);
+      if (effort != null || clearEffort) {
+        // Confirms the running session switched (the pickers only update from the agent's reply).
+        messenger.showSnackBar(SnackBar(content: Text('Effort set to ${effortLabel(widget.chat.effort)} — applies from the next reply')));
+      }
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) showError(context, e);
