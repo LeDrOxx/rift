@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -199,7 +199,10 @@ export class AgentInstaller {
   }
 
   private startWindows(launcher = join(RIFT_DIR, 'runtime', 'start-agent.cmd')): void {
-    spawn('conhost.exe', ['--headless', launcher], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    const child = spawn('conhost.exe', ['--headless', launcher], { detached: true, stdio: 'ignore', windowsHide: true });
+    // The launcher logs the agent's output; a launch that fails before that is logged here.
+    child.on('error', (e) => void appendFile(this.logFile, `[launch] could not start ${launcher}: ${e.message}\r\n`).catch(() => undefined));
+    child.unref();
   }
 
   /** Asks a running agent (any runtime) to shut down cleanly, then waits for it to go. */

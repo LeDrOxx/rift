@@ -86,7 +86,10 @@ export class Setup {
 
   private async install(userAsked: boolean): Promise<void> {
     try {
-      let r = await this.installer.ensure();
+      // A fresh install copies the runtime and waits for the agent to answer: show that it's working.
+      let r = await (userAsked || !(await health()).ok
+        ? vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Installing the Rift agent…' }, () => this.installer.ensure())
+        : this.installer.ensure());
       if (r === 'outdated') {
         const pick = await vscode.window.showInformationMessage(
           'A newer Rift agent came with this extension. Restart the agent to update? Running Claude turns will stop.',
@@ -101,14 +104,19 @@ export class Setup {
       } else if (r === 'running' && userAsked) {
         vscode.window.showInformationMessage('The Rift agent is installed and running.');
       }
+      if (r === 'installed' && userAsked) vscode.window.showInformationMessage('The Rift agent is installed and running.');
       if (r === 'installed' || r === 'running') {
         this._onAgentReady.fire();
         await this.allowWorkspace();
       }
     } catch (e) {
       this.out.appendLine(`[install] ${(e as Error).message}`);
+      // The agent's own last words say why it didn't start; put them in the notification.
+      const last = (await this.installer.readLog(20)).split('\n').map((l) => l.trim()).filter(Boolean).pop();
+      if (last) this.out.appendLine(`[agent log] ${last}`);
+      const msg = last ? `${(e as Error).message} Last log line: ${last.slice(0, 300)}` : `${(e as Error).message} (The agent's log is empty: it never started.)`;
       // Not awaited: an open notification must not hold up the checks below.
-      void vscode.window.showErrorMessage(`Rift: ${(e as Error).message}`, 'Show Log', 'Retry').then((pick) => {
+      void vscode.window.showErrorMessage(`Rift: ${msg}`, 'Show Log', 'Retry').then((pick) => {
         if (pick === 'Show Log') this.showLog();
         if (pick === 'Retry') void this.install(true);
       });
