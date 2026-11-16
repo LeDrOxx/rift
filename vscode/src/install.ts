@@ -18,6 +18,7 @@ import { adminRequest, agentPort, RIFT_DIR } from './client';
 
 /** Scheduled Task name used by earlier builds (removed on install). */
 const TASK = 'RiftAgent';
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const RUN_VALUE = 'RiftAgent';
 const LABEL = 'com.rift.agent';
@@ -185,26 +186,39 @@ export class AgentInstaller {
   }
 
   private async registerWindows(node: string, cli: string): Promise<void> {
-    // A small launcher script keeps the login command line simple and sends output to the log.
+    // A small Node launcher (not a .cmd: cmd.exe reads batch files in the OEM code page, so a
+    // user folder with non-ASCII letters breaks every path in it, log included) starts the agent
+    // with its output appended to the log. The registry value is UTF-16, so paths survive there.
     // `conhost --headless` keeps a console window from popping up at every login.
-    const launcher = join(RIFT_DIR, 'runtime', 'start-agent.cmd');
-    const log = this.logFile;
-    await writeFile(launcher, `@echo off\r\n"${node}" "${cli}" serve >> "${log}" 2>&1\r\n`);
+    const launcher = join(RIFT_DIR, 'runtime', 'start-agent.cjs');
+    await writeFile(launcher, windowsLauncher(node, cli, this.logFile));
+    await rm(join(RIFT_DIR, 'runtime', 'start-agent.cmd'), { force: true });
     await this.stopRunning();
     // Start at login through the per-user Run key. A logon Scheduled Task needs administrator
     // rights ("Access is denied" for standard users); HKCU never does.
-    const r = await exec('reg', ['add', RUN_KEY, '/v', RUN_VALUE, '/t', 'REG_SZ', '/d', `conhost.exe --headless "${launcher}"`, '/f']);
+    const r = await exec('reg', ['add', RUN_KEY, '/v', RUN_VALUE, '/t', 'REG_SZ', '/d', `conhost.exe --headless "${node}" "${launcher}"`, '/f']);
     if (r.code !== 0) throw new Error(`Could not register the Rift agent to start at login: ${(r.stderr || r.stdout).trim()}`);
     // Earlier builds used a Scheduled Task; drop it so the agent isn't started twice.
     await exec('schtasks', ['/Delete', '/F', '/TN', TASK]);
-    this.startWindows(launcher);
+    await this.startWindows(node, cli);
   }
 
-  private startWindows(launcher = join(RIFT_DIR, 'runtime', 'start-agent.cmd')): void {
-    const child = spawn('conhost.exe', ['--headless', launcher], { detached: true, stdio: 'ignore', windowsHide: true });
-    // The launcher logs the agent's output; a launch that fails before that is logged here.
-    child.on('error', (e) => void appendFile(this.logFile, `[launch] could not start ${launcher}: ${e.message}\r\n`).catch(() => undefined));
-    child.unref();
+  /** Starts the agent now, detached, with its output in the log (no console window). */
+  private async startWindows(node?: string, cli?: string): Promise<void> {
+    if (!node || !cli) ({ node, cli } = this.paths());
+    if (!existsSync(cli)) return;
+    const { openSync, closeSync } = await import('node:fs');
+    const fd = openSync(this.logFile, 'a');
+    try {
+      const child = spawn(node, [cli, 'serve'], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
+      child.on('error', (e) => void appendFile(this.logFile, `[launch] could not start ${node}: ${e.message}\r\n`).catch(() => undefined));
+      child.on('exit', (code, sig) => void appendFile(this.logFile, `[launch] agent exited early (code ${code ?? sig})\r\n`).catch(() => undefined));
+      child.unref();
+      // Only report exits during startup; after that the extension host may go away first.
+      setTimeout(() => child.removeAllListeners('exit'), 30_000).unref();
+    } finally {
+      closeSync(fd);
+    }
   }
 
   /** Asks a running agent (any runtime) to shut down cleanly, then waits for it to go. */
@@ -233,8 +247,19 @@ export class AgentInstaller {
 `,
     );
     const uid = String(process.getuid?.() ?? '');
-    await exec('launchctl', ['bootout', `gui/${uid}/${LABEL}`]);
-    const r = await exec('launchctl', ['bootstrap', `gui/${uid}`, plist]);
+    const target = `gui/${uid}/${LABEL}`;
+    await exec('launchctl', ['bootout', target]);
+    // `bootout` returns before the old agent is gone; bootstrapping meanwhile fails with
+    // "Bootstrap failed: 5: Input/output error". Wait for the job to unload, then retry a few times.
+    for (let i = 0; i < 40 && (await exec('launchctl', ['print', target])).code === 0; i++) await sleep(250);
+    let r = await exec('launchctl', ['bootstrap', `gui/${uid}`, plist]);
+    for (let i = 0; i < 5 && r.code !== 0; i++) {
+      await sleep(1000);
+      if ((await exec('launchctl', ['print', target])).code === 0) {
+        // Loaded after all (a late bootstrap went through): make sure it runs the new runtime.
+        r = await exec('launchctl', ['kickstart', '-k', target]);
+      } else r = await exec('launchctl', ['bootstrap', `gui/${uid}`, plist]);
+    }
     if (r.code !== 0) throw new Error(`Could not start the Rift agent: ${(r.stderr || r.stdout).trim()}`);
   }
 
@@ -254,7 +279,7 @@ export class AgentInstaller {
 
   /** Starts an installed but stopped agent. */
   async start(): Promise<void> {
-    if (process.platform === 'win32') this.startWindows();
+    if (process.platform === 'win32') await this.startWindows();
     else if (process.platform === 'darwin') await exec('launchctl', ['kickstart', `gui/${process.getuid?.()}/${LABEL}`]);
     else await exec('systemctl', ['--user', 'start', UNIT]);
   }
@@ -279,4 +304,16 @@ export class AgentInstaller {
     const txt = await readFile(this.logFile, 'utf8').catch(() => '');
     return txt.split(/\r?\n/).slice(-lines).join('\n');
   }
+}
+
+/** CommonJS launcher for the Windows Run key: starts the agent with output appended to the log. */
+function windowsLauncher(node: string, cli: string, log: string): string {
+  const j = JSON.stringify;
+  return `const { spawn } = require('node:child_process');
+const { openSync, appendFileSync } = require('node:fs');
+const fd = openSync(${j(log)}, 'a');
+const child = spawn(${j(node)}, [${j(cli)}, 'serve'], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
+child.on('error', (e) => appendFileSync(fd, '[launch] could not start the agent: ' + e.message + '\\r\\n'));
+child.unref();
+`;
 }
