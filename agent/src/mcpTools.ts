@@ -1,5 +1,6 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
+import { AGENT_VERSION } from './config.js';
 import type { Devices } from './devices.js';
 import type { EventBus } from './events.js';
 import type { AppRunners } from './runners/index.js';
@@ -34,7 +35,7 @@ export function riftMcpServer(deps: McpDeps) {
   return (session: Session) =>
     createSdkMcpServer({
       name: 'rift',
-      version: '0.1.0',
+      version: AGENT_VERSION,
       // Rift's device and preview tools are core to the app: keep them loaded, not behind ToolSearch.
       alwaysLoad: true,
       tools: [

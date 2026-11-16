@@ -6,7 +6,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { DatabaseSync } from 'node:sqlite';
 import { Auth } from './auth.js';
 import { hostname as osHostname } from 'node:os';
-import { addAllowedRoot, adminEndpoint, PERMISSION_MODES, PREVIEW_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
+import { addAllowedRoot, adminEndpoint, AGENT_VERSION, PERMISSION_MODES, PREVIEW_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
 import { Devices } from './devices.js';
 import { EventBus, type RiftEvent } from './events.js';
 import { AppRunners } from './runners/index.js';
@@ -30,7 +30,7 @@ import { readAccount, tailscaleInfo, type AccountSummary } from './system.js';
 import { pairLink } from './pairing.js';
 import { ProjectWatcher } from './watcher.js';
 
-export const AGENT_VERSION = '0.1.0';
+export { AGENT_VERSION };
 const MAX_WATCHERS = 5;
 
 interface Conn {

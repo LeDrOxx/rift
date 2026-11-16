@@ -5,6 +5,8 @@ import { randomBytes } from 'node:crypto';
 
 export const RIFT_DIR = process.env.RIFT_HOME ?? join(homedir(), '.rift');
 export const PROTOCOL_VERSION = 1;
+/** The agent's version, from its package.json (one level up from both src/ and dist/). */
+export const AGENT_VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 /**
  * Local admin channel (pair codes, devices, status) for the CLI and the VS Code extension. A Unix
