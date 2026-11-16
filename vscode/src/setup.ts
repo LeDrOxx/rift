@@ -56,14 +56,28 @@ export class Setup {
     void vscode.commands.executeCommand('setContext', 'rift.bundled', this.installer.bundled);
   }
 
-  /** On activation: install/upgrade the agent, open the walkthrough the first time, start polling. */
+  /**
+   * On activation: check what's already set up (so done steps are ticked right away), install or
+   * upgrade the agent once Claude Code is ready (it can't start without it), open the walkthrough
+   * the first time, start polling.
+   */
   async start(): Promise<void> {
-    await this.install(false);
     if (this.installer.bundled && !this.ctx.globalState.get('rift.walkthroughShown')) {
       await this.ctx.globalState.update('rift.walkthroughShown', true);
       this.openWalkthrough();
     }
+    await this.refresh();
+    void this.autoInstall();
     this.poll();
+  }
+
+  private autoInstalled = false;
+
+  /** Installs the agent on its own once, as soon as Claude Code is installed and signed in. */
+  private async autoInstall(): Promise<void> {
+    if (this.autoInstalled || !(this.stepDone('claude') || this.stepDone('agent'))) return;
+    this.autoInstalled = true;
+    await this.install(false);
   }
 
   openWalkthrough(): void {
@@ -93,9 +107,11 @@ export class Setup {
       }
     } catch (e) {
       this.out.appendLine(`[install] ${(e as Error).message}`);
-      const pick = await vscode.window.showErrorMessage(`Rift: ${(e as Error).message}`, 'Show Log', 'Retry');
-      if (pick === 'Show Log') this.showLog();
-      if (pick === 'Retry') return this.install(true);
+      // Not awaited: an open notification must not hold up the checks below.
+      void vscode.window.showErrorMessage(`Rift: ${(e as Error).message}`, 'Show Log', 'Retry').then((pick) => {
+        if (pick === 'Show Log') this.showLog();
+        if (pick === 'Retry') void this.install(true);
+      });
     }
     await this.refresh();
   }
@@ -112,6 +128,7 @@ export class Setup {
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
       await this.refresh();
+      void this.autoInstall();
       // Keep checking until everything required is done; afterwards only when asked.
       if (!this.requiredDone()) this.poll();
     }, POLL_MS);

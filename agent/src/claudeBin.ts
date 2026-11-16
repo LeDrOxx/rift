@@ -19,13 +19,24 @@ function sdkBinaryBundled(): boolean {
 
 /**
  * The user's own Claude Code install: the native installer's `~/.local/bin`, then PATH. Only real
- * executables count (an npm `.cmd` shim can't be started without a shell on Windows).
+ * executables count: an npm `.cmd` shim can't be started without a shell on Windows, so for an npm
+ * install we use the package it points to (its native binary, or `cli.js`, which the SDK runs
+ * with node).
  */
 export function userClaude(): string | undefined {
   const env = toolEnv();
   const pathVar = Object.entries(env).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '';
   const dirs = [join(homedir(), '.local', 'bin'), ...pathVar.split(delimiter)].filter(Boolean);
-  return dirs.map((d) => join(d, EXE)).find((p) => existsSync(p));
+  const exe = dirs.map((d) => join(d, EXE)).find((p) => existsSync(p));
+  if (exe || !IS_WIN) return exe;
+  const npmDirs = [...dirs.filter((d) => existsSync(join(d, 'claude.cmd'))), process.env.APPDATA && join(process.env.APPDATA, 'npm')];
+  for (const d of npmDirs) {
+    if (!d) continue;
+    const pkg = join(d, 'node_modules', '@anthropic-ai', 'claude-code');
+    const hit = [join(pkg, 'bin', 'claude.exe'), join(pkg, 'cli.js')].find((p) => existsSync(p));
+    if (hit) return hit;
+  }
+  return undefined;
 }
 
 let cached: { path?: string } | undefined;

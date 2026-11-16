@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { claudeExecutable, userClaude } from './claudeBin.js';
 import type { RiftConfig } from './config.js';
-import { IS_MAC, IS_WIN, run, TOOLS } from './proc.js';
+import { IS_MAC, IS_WIN, run, toolEnv, TOOLS } from './proc.js';
 import { readAccount, tailscaleInfo } from './system.js';
 
 /**
@@ -26,10 +26,23 @@ const URLS = {
   ffmpeg: 'https://ffmpeg.org/download.html',
 };
 
-/** Git Bash is required by Claude Code on Windows. */
+/**
+ * Git Bash is required by Claude Code on Windows. Looks where Git for Windows installs (machine-wide,
+ * per-user, 32-bit) and next to any `git.exe` on PATH (Scoop, custom folders): `<root>\cmd\git.exe`
+ * or `<root>\bin\git.exe` → `<root>\bin\bash.exe`.
+ */
 function gitBash(): string | undefined {
-  const pf = process.env.ProgramFiles ?? 'C:\\Program Files';
-  return [process.env.CLAUDE_CODE_GIT_BASH_PATH, join(pf, 'Git', 'bin', 'bash.exe')].find((p): p is string => !!p && existsSync(p));
+  const env = process.env;
+  const roots = [
+    join(env.ProgramFiles ?? 'C:\\Program Files', 'Git'),
+    env['ProgramFiles(x86)'] && join(env['ProgramFiles(x86)'], 'Git'),
+    env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs', 'Git'),
+    ...(Object.entries(toolEnv()).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '')
+      .split(delimiter)
+      .filter((d) => d && existsSync(join(d, 'git.exe')))
+      .map((d) => dirname(d)),
+  ];
+  return [env.CLAUDE_CODE_GIT_BASH_PATH, ...roots.map((r) => r && join(r, 'bin', 'bash.exe'))].find((p): p is string => !!p && existsSync(p));
 }
 
 /**
