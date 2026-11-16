@@ -93,6 +93,11 @@ describe('server', () => {
     const opened = await c.call('projects.open', { path: repo });
     expect(opened.project.kind).toBe('flutter');
 
+    // history: a repo without commits, and hashes only
+    expect(await c.call('changes.log', { project: repo })).toMatchObject({ isRepo: true, commits: [], hasMore: false });
+    await expect(c.call('changes.show', { project: repo, sha: '--help' })).rejects.toMatchObject({ code: 'BAD_TREE' });
+    await expect(c.call('changes.between', { project: repo, from: 'HEAD', to: 'HEAD' })).rejects.toMatchObject({ code: 'BAD_TREE' });
+
     // changes.updated arrives from the watcher after a file write
     writeFileSync(join(repo, 'lib.dart'), 'void main() {}\n');
     await new Promise((r) => setTimeout(r, 1500));

@@ -120,8 +120,18 @@ export async function snapshot(cwd: string): Promise<string> {
   }
 }
 
-/** Changes between two snapshot trees (e.g. before/after one prompt). */
-export async function changesBetween(cwd: string, a: string, b: string): Promise<ChangedFile[]> {
+const OID = /^[0-9a-f]{7,64}$/;
+
+/** Object ids only (commit or tree hashes): nothing a git option could be smuggled through. */
+export function assertOid(id: unknown): string {
+  if (typeof id !== 'string' || !OID.test(id)) throw new RpcError('BAD_TREE', 'Bad commit or snapshot id');
+  return id;
+}
+
+/** Changes between two snapshot trees or commits (e.g. before/after one prompt). */
+export async function changesBetween(cwd: string, from: string, to: string): Promise<ChangedFile[]> {
+  const a = assertOid(from);
+  const b = assertOid(to);
   const [ns, num] = await Promise.all([
     git(cwd, ['diff', a, b, '--name-status', '-z', '-M']),
     git(cwd, ['diff', a, b, '--numstat', '-z', '-M']),
@@ -134,6 +144,123 @@ export async function changesBetween(cwd: string, a: string, b: string): Promise
     added: stats.get(e.path)?.added ?? null,
     removed: stats.get(e.path)?.removed ?? null,
   }));
+}
+
+// ---- history graph ------------------------------------------------------------------------------
+
+/**
+ * How one commit row is drawn. Columns are lanes, left to right. `ins` are lanes that end at this
+ * commit's dot (lines from the row top), `pass` are lanes that run straight through, `outs` are the
+ * lanes its parents continue in (lines to the row bottom).
+ */
+export interface GraphRow {
+  col: number;
+  ins: number[];
+  pass: number[];
+  outs: number[];
+}
+
+export interface CommitRef {
+  name: string;
+  kind: 'branch' | 'remote' | 'tag';
+  /** The checked-out branch (or `HEAD` when detached). */
+  current?: boolean;
+}
+
+export interface Commit {
+  sha: string;
+  parents: string[];
+  author: string;
+  /** Author time, ms since epoch. */
+  ts: number;
+  subject: string;
+  refs: CommitRef[];
+  graph: GraphRow;
+}
+
+/** Assigns lanes to commits given newest-first, parents-after-children order (`git log --topo-order`). */
+export function layoutGraph(commits: Array<{ sha: string; parents: string[] }>): GraphRow[] {
+  const lanes: Array<string | null> = [];
+  const free = () => {
+    const i = lanes.indexOf(null);
+    return i < 0 ? lanes.length : i;
+  };
+  return commits.map((c) => {
+    const ins: number[] = [];
+    lanes.forEach((s, i) => {
+      if (s === c.sha) ins.push(i);
+    });
+    const pass: number[] = [];
+    lanes.forEach((s, i) => {
+      if (s !== null && s !== c.sha) pass.push(i);
+    });
+    const col = ins.length ? ins[0] : free();
+    for (const i of ins) lanes[i] = null;
+    const outs: number[] = [];
+    c.parents.forEach((p, k) => {
+      let j = lanes.indexOf(p); // another branch already waits for this parent: join its lane
+      if (j < 0) {
+        j = k === 0 ? col : free();
+        lanes[j] = p;
+      }
+      outs.push(j);
+    });
+    while (lanes.length && lanes[lanes.length - 1] === null) lanes.pop();
+    return { col, ins, pass, outs };
+  });
+}
+
+const LOG_FORMAT = '%x1e%H%x1f%P%x1f%an%x1f%at%x1f%s%x1f%D';
+
+/** Parses `git log` output made with LOG_FORMAT (graph not yet laid out). */
+export function parseLog(out: string, remotes: Set<string> = new Set()): Array<Omit<Commit, 'graph'>> {
+  const res: Array<Omit<Commit, 'graph'>> = [];
+  for (const rec of out.split('\x1e')) {
+    const f = rec.replace(/^\n+/, '').split('\x1f');
+    if (f.length < 6 || !OID.test(f[0])) continue;
+    const refs: CommitRef[] = [];
+    for (const raw of f[5].split(',').map((s) => s.trim()).filter(Boolean)) {
+      if (raw.startsWith('tag: ')) refs.push({ name: raw.slice(5), kind: 'tag' });
+      else if (raw === 'HEAD') refs.push({ name: 'HEAD', kind: 'branch', current: true });
+      else if (raw.startsWith('HEAD -> ')) refs.push({ name: raw.slice(8), kind: 'branch', current: true });
+      else if (raw.endsWith('/HEAD')) continue; // origin/HEAD is noise
+      else refs.push({ name: raw, kind: remotes.has(raw.split('/')[0]) && raw.includes('/') ? 'remote' : 'branch' });
+    }
+    res.push({
+      sha: f[0],
+      parents: f[1].split(' ').filter(Boolean),
+      author: f[2],
+      ts: Number(f[3]) * 1000,
+      subject: f[4],
+      refs,
+    });
+  }
+  return res;
+}
+
+/** Newest commits of every branch, tag and remote branch, with a lane layout for drawing the tree. */
+export async function log(cwd: string, limit = 200): Promise<{ commits: Commit[]; hasMore: boolean }> {
+  const n = Math.max(1, Math.min(Math.floor(limit) || 200, 1000));
+  const remotes = new Set((await git(cwd, ['remote'])).stdout.split('\n').map((s) => s.trim()).filter(Boolean));
+  // Branches, tags, remotes and HEAD, but not refs/stash (stash commits would show up as dots).
+  const r = await git(cwd, ['log', '--branches', '--tags', '--remotes', 'HEAD', '--topo-order', `--max-count=${n + 1}`, `--format=${LOG_FORMAT}`]);
+  if (r.code !== 0) return { commits: [], hasMore: false }; // no commits yet
+  const all = parseLog(r.stdout, remotes);
+  const hasMore = all.length > n;
+  const page = all.slice(0, n);
+  const rows = layoutGraph(page);
+  return { commits: page.map((c, i) => ({ ...c, graph: rows[i] })), hasMore };
+}
+
+/** Files one commit changed (against its first parent; the empty tree for a root commit). */
+export async function commitFiles(cwd: string, sha: string): Promise<{ from: string; to: string; message: string; files: ChangedFile[] }> {
+  const to = assertOid(sha);
+  const p = await git(cwd, ['rev-parse', '--verify', '-q', `${to}^{commit}`]);
+  if (p.code !== 0) throw new RpcError('NOT_FOUND', 'No such commit');
+  const parent = await git(cwd, ['rev-parse', '--verify', '-q', `${to}^`]);
+  const from = parent.code === 0 ? parent.stdout.trim() : EMPTY_TREE;
+  const message = (await git(cwd, ['log', '-1', '--format=%B', to])).stdout.trimEnd();
+  return { from, to: p.stdout.trim(), message, files: await changesBetween(cwd, from, p.stdout.trim()) };
 }
 
 /** Validates a repo-relative path (no escaping the project). */
@@ -150,7 +277,7 @@ export async function fileDiff(cwd: string, file: string, from?: string, to?: st
   const rel = safeRel(cwd, file);
   let r;
   if (from && to) {
-    r = await git(cwd, ['diff', '--no-color', '-M', from, to, '--', rel]);
+    r = await git(cwd, ['diff', '--no-color', '-M', assertOid(from), assertOid(to), '--', rel]);
   } else {
     const tracked = (await git(cwd, ['ls-files', '--error-unmatch', '--', rel])).code === 0;
     const base = await headOrEmpty(cwd);
@@ -190,9 +317,15 @@ export async function commit(cwd: string, message: string, files?: string[]): Pr
   return (await runOk(TOOLS.git, ['-C', cwd, 'rev-parse', '--short', 'HEAD'])).trim();
 }
 
-export async function push(cwd: string): Promise<string> {
-  const r = await git(cwd, ['push']);
-  if (r.code !== 0) throw new RpcError('PUSH_FAILED', (r.stderr || r.stdout).trim());
+/** `force` uses --force-with-lease: it won't overwrite commits someone else pushed meanwhile. */
+export async function push(cwd: string, force = false): Promise<string> {
+  const r = await git(cwd, force ? ['push', '--force-with-lease'] : ['push']);
+  if (r.code !== 0) {
+    const out = (r.stderr || r.stdout).trim();
+    // After a reset or reword the remote has commits we no longer do.
+    const rejected = /non-fast-forward|\[rejected\]|fetch first/.test(out);
+    throw new RpcError(rejected ? 'PUSH_REJECTED' : 'PUSH_FAILED', out);
+  }
   return (r.stderr || r.stdout).trim();
 }
 

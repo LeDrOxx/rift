@@ -63,6 +63,85 @@ class ChangedFile {
   String get label => status == '?' ? 'U' : status;
 }
 
+/// Lane layout of one history row (see "History graph" in protocol/PROTOCOL.md).
+class GraphRow {
+  const GraphRow({required this.col, required this.ins, required this.pass, required this.outs});
+  final int col;
+  final List<int> ins;
+  final List<int> pass;
+  final List<int> outs;
+
+  factory GraphRow.fromJson(Map<String, dynamic> j) => GraphRow(
+        col: (j['col'] as num).toInt(),
+        ins: [for (final i in (j['ins'] as List? ?? const [])) (i as num).toInt()],
+        pass: [for (final i in (j['pass'] as List? ?? const [])) (i as num).toInt()],
+        outs: [for (final i in (j['outs'] as List? ?? const [])) (i as num).toInt()],
+      );
+
+  /// Rightmost lane this row touches.
+  int get maxLane => [col, ...ins, ...pass, ...outs].reduce((a, b) => a > b ? a : b);
+}
+
+class CommitRef {
+  const CommitRef({required this.name, required this.kind, this.current = false});
+  final String name;
+  final String kind; // branch | remote | tag
+  final bool current;
+
+  factory CommitRef.fromJson(Map<String, dynamic> j) => CommitRef(name: j['name'] as String, kind: j['kind'] as String? ?? 'branch', current: j['current'] == true);
+}
+
+class Commit {
+  const Commit({required this.sha, required this.parents, required this.author, required this.ts, required this.subject, required this.refs, required this.graph});
+  final String sha;
+  final List<String> parents;
+  final String author;
+  final int ts;
+  final String subject;
+  final List<CommitRef> refs;
+  final GraphRow graph;
+
+  String get shortSha => sha.substring(0, 7);
+  bool get isMerge => parents.length > 1;
+
+  factory Commit.fromJson(Map<String, dynamic> j) => Commit(
+        sha: j['sha'] as String,
+        parents: [for (final p in (j['parents'] as List? ?? const [])) p as String],
+        author: j['author'] as String? ?? '',
+        ts: (j['ts'] as num?)?.toInt() ?? 0,
+        subject: j['subject'] as String? ?? '',
+        refs: [for (final r in (j['refs'] as List? ?? const [])) CommitRef.fromJson(Map<String, dynamic>.from(r as Map))],
+        graph: GraphRow.fromJson(Map<String, dynamic>.from(j['graph'] as Map)),
+      );
+}
+
+/// Branch, upstream, a stopped merge/rebase and stashes (`git.state`).
+class RepoState {
+  const RepoState({this.branch, this.head, this.upstream, this.ahead = 0, this.behind = 0, this.op, this.conflicts = const [], this.stashes = const []});
+  final String? branch;
+  final String? head;
+  final String? upstream;
+  final int ahead;
+  final int behind;
+  final String? op; // merge | rebase | cherry-pick | revert
+  final List<String> conflicts;
+  final List<({int index, String message, int ts})> stashes;
+
+  factory RepoState.fromJson(Map<String, dynamic> j) => RepoState(
+        branch: j['branch'] as String?,
+        head: j['head'] as String?,
+        upstream: j['upstream'] as String?,
+        ahead: (j['ahead'] as num?)?.toInt() ?? 0,
+        behind: (j['behind'] as num?)?.toInt() ?? 0,
+        op: j['op'] as String?,
+        conflicts: [for (final c in (j['conflicts'] as List? ?? const [])) '$c'],
+        stashes: [
+          for (final s in (j['stashes'] as List? ?? const []))
+            (index: ((s as Map)['index'] as num).toInt(), message: '${s['message']}', ts: (s['ts'] as num?)?.toInt() ?? 0),
+        ],
+      );
+}
+
 class DeviceInfo {
   DeviceInfo({required this.id, required this.platform, required this.name, required this.state, this.os, this.serial, this.avd});
   final String id;

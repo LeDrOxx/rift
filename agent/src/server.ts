@@ -15,6 +15,7 @@ import { ReactNativeRunner } from './runners/reactNative.js';
 import { IosRunner } from './runners/ios.js';
 import { AndroidRunner } from './runners/android.js';
 import * as git from './git.js';
+import * as gitOps from './gitOps.js';
 import { riftMcpServer } from './mcpTools.js';
 import type { NtfyNotifier } from './notify.js';
 import { Projects } from './projects.js';
@@ -514,6 +515,14 @@ export class RiftServer {
         return { isRepo: true, files: await git.status(project) };
       },
       'changes.between': (p) => git.changesBetween(this.project(p), String(p.from), String(p.to)),
+      /** Commit history of every branch with a lane layout for the tree view. */
+      'changes.log': async (p) => {
+        const project = this.project(p);
+        if (!(await git.isRepo(project))) return { isRepo: false, commits: [], hasMore: false };
+        return { isRepo: true, ...(await git.log(project, Number(p.limit ?? 200))) };
+      },
+      /** One commit's files, plus the `from`/`to` ids `changes.diff` takes. */
+      'changes.show': (p) => git.commitFiles(this.project(p), String(p.sha)),
       'changes.diff': (p) => git.fileDiff(this.project(p), String(p.file), p.from, p.to),
       'changes.discard': async (p) => {
         const project = this.project(p);
@@ -526,7 +535,53 @@ export class RiftServer {
         return { ok: true };
       },
       'changes.commit': async (p) => ({ commit: await git.commit(this.project(p), String(p.message ?? ''), p.files) }),
-      'changes.push': async (p) => ({ output: await git.push(this.project(p)) }),
+      'changes.push': async (p) => ({ output: await git.push(this.project(p), p.force === true) }),
+
+      // git graph: branches, tags and history operations
+      'git.state': (p) => gitOps.state(this.project(p)),
+      'git.checkout': (p) => gitOps.checkout(this.project(p), String(p.ref ?? ''), p.kind === 'remote' || p.kind === 'commit' ? p.kind : 'branch'),
+      'git.branchCreate': async (p) => {
+        await gitOps.createBranch(this.project(p), String(p.name ?? ''), String(p.at ?? ''), p.checkout === true);
+        return { ok: true };
+      },
+      'git.branchRename': async (p) => {
+        await gitOps.renameBranch(this.project(p), String(p.from ?? ''), String(p.to ?? ''));
+        return { ok: true };
+      },
+      'git.branchDelete': async (p) => {
+        await gitOps.deleteBranch(this.project(p), String(p.name ?? ''), p.force === true);
+        return { ok: true };
+      },
+      'git.tagCreate': async (p) => {
+        await gitOps.createTag(this.project(p), String(p.name ?? ''), String(p.at ?? ''), typeof p.message === 'string' ? p.message : undefined);
+        return { ok: true };
+      },
+      'git.tagDelete': async (p) => {
+        await gitOps.deleteTag(this.project(p), String(p.name ?? ''));
+        return { ok: true };
+      },
+      'git.merge': (p) => gitOps.merge(this.project(p), String(p.ref ?? '')),
+      'git.rebase': (p) => gitOps.rebase(this.project(p), String(p.onto ?? '')),
+      'git.cherryPick': (p) => gitOps.cherryPick(this.project(p), String(p.sha ?? '')),
+      'git.revert': (p) => gitOps.revert(this.project(p), String(p.sha ?? '')),
+      'git.reset': (p) => gitOps.reset(this.project(p), String(p.sha ?? ''), p.mode),
+      'git.reword': (p) => gitOps.reword(this.project(p), String(p.sha ?? ''), String(p.message ?? ''), p.force === true),
+      'git.continue': (p) => gitOps.continueOp(this.project(p)),
+      'git.abort': async (p) => {
+        await gitOps.abortOp(this.project(p));
+        return { ok: true };
+      },
+      'git.fetch': async (p) => ({ output: await gitOps.fetch(this.project(p)) }),
+      'git.pull': (p) => gitOps.pull(this.project(p)),
+      'git.stash': async (p) => {
+        await gitOps.stash(this.project(p), typeof p.message === 'string' ? p.message : undefined);
+        return { ok: true };
+      },
+      'git.stashApply': (p) => gitOps.stashApply(this.project(p), Number(p.index), p.pop === true),
+      'git.stashDrop': async (p) => {
+        await gitOps.stashDrop(this.project(p), Number(p.index));
+        return { ok: true };
+      },
       'changes.init': async (p) => {
         await git.init(this.project(p));
         return { ok: true };

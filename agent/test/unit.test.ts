@@ -64,6 +64,90 @@ describe('path allow-list', () => {
   });
 });
 
+describe('git history graph', () => {
+  const c = (sha: string, ...parents: string[]) => ({ sha, parents });
+
+  it('keeps a linear history in one lane', () => {
+    const rows = git.layoutGraph([c('c', 'b'), c('b', 'a'), c('a')]);
+    expect(rows.map((r) => r.col)).toEqual([0, 0, 0]);
+    expect(rows[1]).toEqual({ col: 0, ins: [0], pass: [], outs: [0] });
+    expect(rows[2].outs).toEqual([]); // root commit ends the lane
+  });
+
+  it('opens a second lane for a merge and joins it again at the fork point', () => {
+    // M merges A and B, both branched from R
+    const rows = git.layoutGraph([c('m', 'a', 'b'), c('a', 'r'), c('b', 'r'), c('r')]);
+    expect(rows[0]).toEqual({ col: 0, ins: [], pass: [], outs: [0, 1] });
+    expect(rows[1]).toEqual({ col: 0, ins: [0], pass: [1], outs: [0] });
+    expect(rows[2]).toEqual({ col: 1, ins: [1], pass: [0], outs: [0] }); // B's line bends back into lane 0
+    expect(rows[3]).toEqual({ col: 0, ins: [0], pass: [], outs: [] });
+  });
+
+  it('puts a branch tip that nothing descends from in a free lane', () => {
+    const rows = git.layoutGraph([c('x', 'r'), c('y', 'r'), c('r')]);
+    expect(rows[0].col).toBe(0);
+    expect(rows[1]).toEqual({ col: 1, ins: [], pass: [0], outs: [0] });
+  });
+
+  it('parses refs and drops origin/HEAD', () => {
+    const sha = 'a'.repeat(40);
+    const out = `\x1e${sha}\x1f${'b'.repeat(40)} ${'c'.repeat(40)}\x1ft\x1f1700000000\x1fMerge \x1fHEAD -> main, tag: v1, origin/main, origin/HEAD, feature/x\n`;
+    const [r] = git.parseLog(out, new Set(['origin']));
+    expect(r.parents).toHaveLength(2);
+    expect(r.ts).toBe(1_700_000_000_000);
+    expect(r.refs).toEqual([
+      { name: 'main', kind: 'branch', current: true },
+      { name: 'v1', kind: 'tag' },
+      { name: 'origin/main', kind: 'remote' },
+      { name: 'feature/x', kind: 'branch' }, // slash in a branch name is not a remote
+    ]);
+  });
+
+  it('logs a real repo, shows a commit and refuses ids that are not hashes', async () => {
+    const d = tmp();
+    sh(d, 'init', '-q', '-b', 'main');
+    sh(d, 'config', 'user.email', 't@t');
+    sh(d, 'config', 'user.name', 't');
+    expect((await git.log(d)).commits).toEqual([]); // no commits yet
+    writeFileSync(join(d, 'a.txt'), 'one\n');
+    sh(d, 'add', '-A');
+    sh(d, 'commit', '-q', '-m', 'first');
+    sh(d, 'checkout', '-q', '-b', 'topic');
+    writeFileSync(join(d, 'b.txt'), 'two\n');
+    sh(d, 'add', '-A');
+    sh(d, 'commit', '-q', '-m', 'on topic');
+    sh(d, 'checkout', '-q', 'main');
+    writeFileSync(join(d, 'c.txt'), 'three\n');
+    sh(d, 'add', '-A');
+    sh(d, 'commit', '-q', '-m', 'on main');
+    sh(d, 'merge', '-q', '--no-edit', 'topic');
+    sh(d, 'tag', 'v1');
+    writeFileSync(join(d, 'stash.txt'), 'x\n');
+    sh(d, 'add', '-A');
+    sh(d, 'stash', '-q');
+
+    const { commits, hasMore } = await git.log(d);
+    expect(hasMore).toBe(false);
+    expect(commits.map((x) => x.subject)).toHaveLength(4); // the stash is not a dot
+    expect(commits[0].parents).toHaveLength(2);
+    expect(commits[0].refs.map((r) => r.name)).toEqual(expect.arrayContaining(['main', 'v1']));
+    expect(commits[0].graph.outs).toHaveLength(2);
+    expect((await git.log(d, 2)).hasMore).toBe(true);
+
+    const root = commits.find((x) => x.subject === 'first')!;
+    const first = await git.commitFiles(d, root.sha);
+    expect(first.files.map((f) => [f.path, f.status])).toEqual([['a.txt', 'A']]);
+    const merge = await git.commitFiles(d, commits[0].sha);
+    expect(merge.files.map((f) => f.path)).toEqual(['b.txt']); // against the first parent
+    const diff = await git.fileDiff(d, 'a.txt', first.from, first.to);
+    expect(diff.diff).toContain('+one');
+
+    await expect(git.commitFiles(d, '--output=/tmp/x')).rejects.toThrow('Bad commit');
+    await expect(git.changesBetween(d, 'HEAD', '--help')).rejects.toThrow('Bad commit');
+    await expect(git.fileDiff(d, 'a.txt', '-p', first.to)).rejects.toThrow('Bad commit');
+  });
+});
+
 describe('git', () => {
   function repo(): string {
     const d = tmp();

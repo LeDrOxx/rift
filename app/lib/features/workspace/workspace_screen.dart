@@ -190,6 +190,8 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           if (info?.branch != null) Text('⎇ ${info!.branch}', style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
         ]),
         actions: [
+          if (_tab == 1 && info != null)
+            IconButton(tooltip: 'Browse files', icon: const Icon(Icons.folder_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileBrowser(project: info.path)))),
           if (_tab == 0 && Host.claudeReady) ...[
             const UsageGauge(),
             const _MuteButton(),

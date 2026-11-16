@@ -54,15 +54,42 @@ class _QuotaBannerState extends ConsumerState<QuotaBanner> {
     super.dispose();
   }
 
+  /// The window the user closed the banner for (by its reset time); it comes back for the next one.
+  static String? _dismissed;
+
+  Widget _closable(String key, Color color, String text) {
+    if (_dismissed == key) return const SizedBox.shrink();
+    return _Strip(
+      color: color,
+      text: text,
+      action: IconButton(
+        visualDensity: VisualDensity.compact,
+        tooltip: 'Dismiss',
+        icon: const Icon(Icons.close, size: 18),
+        onPressed: () => setState(() => _dismissed = key),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final q = ref.watch(quotaProvider);
     if (q.status == 'ok') return const SizedBox.shrink();
     if (q.status == 'warning') {
-      return _Strip(color: RiftColors.warning.withValues(alpha: 0.25), text: 'Claude quota running low${q.utilization != null ? ' · ${q.utilization!.round()}% used' : ''}${resetText(q)}');
+      // Only the 5-hour session window warns here; the weekly one is in the usage gauge.
+      final w = ref.watch(usageProvider)?.windows.where((w) => w.key == 'five_hour').firstOrNull;
+      final fiveHour = q.limitType == 'five_hour' || (w != null && w.usedPercent >= 80);
+      if (!fiveHour) return const SizedBox.shrink();
+      final used = w?.usedPercent ?? (q.limitType == 'five_hour' ? q.utilization?.round() : null);
+      final resetsAt = w?.resetsAt ?? (q.limitType == 'five_hour' ? q.resetsAt : null);
+      return _closable(
+        'warn:$resetsAt',
+        RiftColors.warning.withValues(alpha: 0.25),
+        '5-hour limit running low${used != null ? ' · $used% used' : ''}${resetText(QuotaState(status: 'warning', resetsAt: resetsAt))}',
+      );
     }
     final why = q.reason == 'extra_usage' ? 'Plan quota used up — stopped before extra paid usage' : 'Claude quota reached — prompting paused';
-    return _Strip(color: RiftColors.error.withValues(alpha: 0.3), text: '$why${resetText(q)}');
+    return _closable('stop:${q.resetsAt}', RiftColors.error.withValues(alpha: 0.3), '$why${resetText(q)}');
   }
 }
 
