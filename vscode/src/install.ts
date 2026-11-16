@@ -33,6 +33,7 @@ export interface SetupStep {
   status: 'ok' | 'action' | 'waiting' | 'optional' | 'skipped';
   message: string;
   url?: string;
+  code?: string;
 }
 
 function exec(file: string, args: string[], timeout = 30_000): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -108,8 +109,9 @@ export class AgentInstaller {
     return exec(node, [cli, ...args], timeout);
   }
 
-  async setup(fix: boolean, skipAccount = false): Promise<SetupStep[]> {
-    const r = await this.cli(['setup', '--json', ...(fix ? ['--fix'] : []), ...(skipAccount ? ['--skip-account'] : [])]);
+  async setup(fix: boolean | 'reset-serve', skipAccount = false): Promise<SetupStep[]> {
+    const fixArgs = fix === 'reset-serve' ? ['--fix', '--reset-serve'] : fix ? ['--fix'] : [];
+    const r = await this.cli(['setup', '--json', ...fixArgs, ...(skipAccount ? ['--skip-account'] : [])]);
     return r.stdout
       .split(/\r?\n/)
       .filter((l) => l.startsWith('{'))

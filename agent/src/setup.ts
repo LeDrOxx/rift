@@ -15,6 +15,8 @@ export interface SetupStep {
   status: 'ok' | 'action' | 'waiting' | 'optional' | 'skipped';
   message: string;
   url?: string;
+  /** Machine-readable detail for the VS Code walkthrough, e.g. `serve-conflict`. */
+  code?: string;
 }
 
 const URLS = {
@@ -49,7 +51,7 @@ function gitBash(): string | undefined {
  * Checks (and with `fix`, sets up what Rift may do on its own: `tailscale serve`) everything the
  * phone needs to reach this computer. Shared by `rift setup` and the VS Code walkthrough.
  */
-export async function* setupSteps(cfg: RiftConfig, opts: { fix?: boolean; skipAccount?: boolean } = {}): AsyncGenerator<SetupStep> {
+export async function* setupSteps(cfg: RiftConfig, opts: { fix?: boolean; skipAccount?: boolean; resetServe?: boolean } = {}): AsyncGenerator<SetupStep> {
   // Claude Code itself (the user's install, where they sign in).
   if (IS_WIN) {
     const bash = gitBash();
@@ -91,16 +93,23 @@ export async function* setupSteps(cfg: RiftConfig, opts: { fix?: boolean; skipAc
       for (const s of ['tailscale.serve', 'https']) yield { step: s, status: 'skipped', message: 'Needs Tailscale signed in' };
     } else {
       yield { step: 'tailscale.running', status: 'ok', message: `Signed in as ${ts.loginName ?? 'your account'} (${ts.dnsName})` };
-      yield await serveStep(cfg, !!opts.fix);
+      yield await serveStep(cfg, ts.dnsName, !!opts.fix, !!opts.resetServe);
       if (!health?.ok) {
         yield { step: 'https', status: 'skipped', message: 'Needs the agent running' };
       } else {
+        let certError: string | undefined;
         const remote = await fetch(`https://${ts.dnsName}/healthz`, { signal: AbortSignal.timeout(10_000) })
           .then((r) => r.json() as Promise<{ ok?: boolean }>)
-          .catch(() => undefined);
+          .catch((e) => {
+            const code = String(e?.cause?.code ?? '');
+            if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) certError = code;
+            return undefined;
+          });
         yield remote?.ok
           ? { step: 'https', status: 'ok', message: `Reachable at https://${ts.dnsName}` }
-          : { step: 'https', status: 'waiting', message: 'Waiting for HTTPS (the first certificate can take a minute). If it stays here, turn on HTTPS Certificates in the Tailscale admin console.', url: URLS.https };
+          : certError
+            ? { step: 'https', status: 'action', code: 'serve-conflict', message: `Something other than Tailscale Serve answers on https://${ts.dnsName} (${certError}). Reset Tailscale Serve and turn on secure access again.` }
+            : { step: 'https', status: 'waiting', message: 'Waiting for HTTPS (the first certificate can take a minute). If it stays here, turn on HTTPS Certificates in the Tailscale admin console.', url: URLS.https };
       }
     }
   }
@@ -116,17 +125,45 @@ export async function* setupSteps(cfg: RiftConfig, opts: { fix?: boolean; skipAc
     : { step: 'android', status: 'optional', message: 'Install Android Studio and create an emulator to preview Android apps', url: URLS.androidStudio };
 }
 
-/** `tailscale serve` → 127.0.0.1:port. With `fix`, turns it on and reports the approval link if the tailnet needs one. */
-async function serveStep(cfg: RiftConfig, fix: boolean): Promise<SetupStep> {
-  const target = `127.0.0.1:${cfg.port}`;
-  const configured = async () => ((await run(TOOLS.tailscale, ['serve', 'status', '--json']).catch(() => undefined))?.stdout ?? '').includes(target);
-  if (await configured()) return { step: 'tailscale.serve', status: 'ok', message: 'Secure access is on (tailscale serve)' };
-  if (!fix) return { step: 'tailscale.serve', status: 'action', message: 'Turn on secure access for your phone (tailscale serve)' };
+/** What `tailscale serve` does with HTTPS on 443: proxies to the agent, something else, or nothing. */
+async function serveState(dnsName: string, port: number): Promise<'ours' | 'other' | 'none'> {
+  const r = await run(TOOLS.tailscale, ['serve', 'status', '--json']).catch(() => undefined);
+  let j: any;
+  try {
+    j = JSON.parse(r?.stdout || '{}') ?? {};
+  } catch {
+    return 'none';
+  }
+  const proxy = String(j.Web?.[`${dnsName}:443`]?.Handlers?.['/']?.Proxy ?? '');
+  if (j.TCP?.['443']?.HTTPS && [`http://127.0.0.1:${port}`, `http://localhost:${port}`, `127.0.0.1:${port}`].includes(proxy.replace(/\/$/, ''))) return 'ours';
+  return j.TCP?.['443'] || j.Web?.[`${dnsName}:443`] ? 'other' : 'none';
+}
+
+/**
+ * `tailscale serve` HTTPS 443 → 127.0.0.1:port. With `fix`, turns it on and reports the approval
+ * link if the tailnet needs one. Another setup on 443 (a TCP/TLS forward, a different target) is
+ * only replaced with `resetServe`, which the user confirms: `tailscale serve reset` clears all of it.
+ */
+async function serveStep(cfg: RiftConfig, dnsName: string, fix: boolean, resetServe: boolean): Promise<SetupStep> {
+  const ok: SetupStep = { step: 'tailscale.serve', status: 'ok', message: 'Secure access is on (tailscale serve)' };
+  const conflict: SetupStep = {
+    step: 'tailscale.serve',
+    status: 'action',
+    code: 'serve-conflict',
+    message: 'Tailscale Serve on this computer is set up for something else. Reset it to use Rift (tailscale serve reset).',
+  };
+  // A confirmed reset also covers Serve that looks right but answers with the wrong certificate.
+  if (fix && resetServe) await run(TOOLS.tailscale, ['serve', 'reset'], { timeout: 20_000 }).catch(() => undefined);
+  let state = await serveState(dnsName, cfg.port);
+  if (state === 'ours') return ok;
+  if (!fix) return state === 'other' ? conflict : { step: 'tailscale.serve', status: 'action', message: 'Turn on secure access for your phone (tailscale serve)' };
+  if (state === 'other') return conflict;
   // When Serve isn't enabled for the tailnet yet, the CLI prints an approval link and waits.
   const r = await run(TOOLS.tailscale, ['serve', '--bg', String(cfg.port)], { timeout: 20_000 }).catch(() => undefined);
-  if (await configured()) return { step: 'tailscale.serve', status: 'ok', message: 'Secure access is on (tailscale serve)' };
+  state = await serveState(dnsName, cfg.port);
+  if (state === 'ours') return ok;
   const url = /https:\/\/login\.tailscale\.com\/\S+/.exec(`${r?.stdout ?? ''}\n${r?.stderr ?? ''}`)?.[0];
-  return url
-    ? { step: 'tailscale.serve', status: 'action', message: 'Approve Tailscale Serve for your tailnet, then come back', url }
-    : { step: 'tailscale.serve', status: 'action', message: `Could not turn on tailscale serve: ${(r?.stderr || r?.stdout || 'no output').trim().split('\n').pop()}` };
+  if (url) return { step: 'tailscale.serve', status: 'action', message: 'Approve Tailscale Serve for your tailnet, then come back', url };
+  if (state === 'other') return conflict;
+  return { step: 'tailscale.serve', status: 'action', message: `Could not turn on tailscale serve: ${(r?.stderr || r?.stdout || 'no output').trim().split('\n').pop()}` };
 }

@@ -158,7 +158,7 @@ async function main(): Promise<void> {
     case 'setup': {
       const json = rest.includes('--json');
       let pending = 0;
-      for await (const step of setupSteps(loadConfig(), { fix: rest.includes('--fix'), skipAccount: rest.includes('--skip-account') })) {
+      for await (const step of setupSteps(loadConfig(), { fix: rest.includes('--fix'), skipAccount: rest.includes('--skip-account'), resetServe: rest.includes('--reset-serve') })) {
         if (step.status === 'action' || step.status === 'waiting') pending++;
         if (json) console.log(JSON.stringify(step));
         else console.log(`${{ ok: '✓', action: '✗', waiting: '…', optional: '○', skipped: '-' }[step.status]} ${step.message}${step.url ? `\n    ${step.url}` : ''}`);
@@ -178,7 +178,7 @@ async function main(): Promise<void> {
       return console.log(JSON.stringify(cfg, null, 2));
     }
     default:
-      console.log('usage: rift [serve|setup [--json] [--fix]|pair|devices|revoke <id>|status|quota [clear|simulate <secs>]|doctor [--full]|config [set <key> <value>]]');
+      console.log('usage: rift [serve|setup [--json] [--fix [--reset-serve]]|pair|devices|revoke <id>|status|quota [clear|simulate <secs>]|doctor [--full]|config [set <key> <value>]]');
       process.exitCode = 2;
   }
 }

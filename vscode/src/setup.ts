@@ -154,7 +154,7 @@ export class Setup {
   }
 
   /** Re-runs `rift setup` and updates the walkthrough checkmarks. */
-  async refresh(fix = false): Promise<SetupStep[]> {
+  async refresh(fix: boolean | 'reset-serve' = false): Promise<SetupStep[]> {
     if (!(this.installer.bundled || process.env.RIFT_AGENT_DIR)) return [...this.steps.values()];
     // One `rift setup` at a time. A plain check can share the running one; a fix (a button click)
     // waits for it and then runs its own, or the click would be dropped while a poll is running.
@@ -166,7 +166,7 @@ export class Setup {
     return this.inflight;
   }
 
-  private async runSetup(fix: boolean): Promise<SetupStep[]> {
+  private async runSetup(fix: boolean | 'reset-serve'): Promise<SetupStep[]> {
     try {
       // Reading the account starts Claude Code once (no tokens); skip it after it succeeded.
       const steps = await this.installer.setup(fix, this.accountOk);
@@ -220,7 +220,20 @@ export class Setup {
   }
 
   private async enableServe(): Promise<void> {
-    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Turning on secure access (tailscale serve)…' }, () => this.refresh(true));
+    const turnOn = (fix: true | 'reset-serve') =>
+      vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Turning on secure access (tailscale serve)…' }, () => this.refresh(fix));
+    await turnOn(true);
+    // Serve already set up for something else (an earlier attempt, another app): resetting clears
+    // all of it, so ask first.
+    if ([this.steps.get('tailscale.serve'), this.steps.get('https')].some((s) => s?.code === 'serve-conflict')) {
+      const pick = await vscode.window.showWarningMessage(
+        'Tailscale Serve on this computer is set up for something else. Reset it so your phone reaches Rift? Anything else this computer shares through Tailscale Serve stops.',
+        { modal: true },
+        'Reset and Turn On',
+      );
+      if (pick !== 'Reset and Turn On') return;
+      await turnOn('reset-serve');
+    }
     const serve = this.steps.get('tailscale.serve');
     if (serve?.status === 'ok') {
       const https = this.steps.get('https');
