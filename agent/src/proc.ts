@@ -77,5 +77,8 @@ export function toolEnv(): NodeJS.ProcessEnv {
   // Gradle needs a JDK; Android Studio bundles one that terminals usually pick up via JAVA_HOME.
   const jbr = '/Applications/Android Studio.app/Contents/jbr/Contents/Home';
   const JAVA_HOME = process.env.JAVA_HOME ?? (existsSync(jbr) ? jbr : undefined);
-  return { ...process.env, PATH: path, ANDROID_HOME, ...(JAVA_HOME ? { JAVA_HOME } : {}) };
+  // The Mac app's bundled tailscale binary only acts as a CLI when TERM is set; launchd sets none,
+  // so without this it tries to start the GUI and every `tailscale` call fails.
+  const TERM = process.env.TERM ?? 'dumb';
+  return { ...process.env, PATH: path, TERM, ANDROID_HOME, ...(JAVA_HOME ? { JAVA_HOME } : {}) };
 }

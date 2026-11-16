@@ -116,7 +116,8 @@ connectivity() {
   if [ -n "$login" ]; then RIFT_HOME="$RIFT_HOME" "$NODE" "$AGENT/dist/cli.js" config set tailscaleLogin "$login" >/dev/null; fi
   after=$(cat "$RIFT_HOME/config.json" 2>/dev/null || true)
   install_launch_agent
-  [ "$before" = "$after" ] || launchctl kickstart -k "gui/$UID/com.rift.agent" >/dev/null 2>&1 || true
+  # Restart when the config changed or a fresh build was just installed (the old process lacks new routes).
+  { [ "$before" = "$after" ] && [ -z "${RIFT_REBUILT:-}" ]; } || launchctl kickstart -k "gui/$UID/com.rift.agent" >/dev/null 2>&1 || true
   for _ in $(seq 1 30); do curl -fs "http://127.0.0.1:$PORT/healthz" >/dev/null && break; sleep 1; done
   curl -fs "http://127.0.0.1:$PORT/healthz" >/dev/null || die "Agent didn't start. See $RIFT_HOME/logs/agent.log"
   ok "Rift agent running (LaunchAgent com.rift.agent, logs in $RIFT_HOME/logs)"
@@ -154,7 +155,7 @@ connectivity() {
 }
 
 case "${1:-}" in
-  --install) install_deps; connectivity ;;
+  --install) install_deps; RIFT_REBUILT=1 connectivity ;;
   --full) "$NODE" "$AGENT/dist/cli.js" doctor --full ;;
   ""|--connect) connectivity ;;
   *) echo "usage: $0 [--install|--full]"; exit 2 ;;
