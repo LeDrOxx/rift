@@ -39,7 +39,7 @@ export function userClaude(): string | undefined {
   return undefined;
 }
 
-let cached: { path?: string } | undefined;
+let cached: { path?: string; bundled?: boolean } | undefined;
 
 /**
  * Which Claude Code binary sessions run. Dev checkouts use the SDK's bundled one. The packaged
@@ -48,8 +48,16 @@ let cached: { path?: string } | undefined;
  */
 export function claudeExecutable(): string | undefined {
   if (process.env.RIFT_CLAUDE) return process.env.RIFT_CLAUDE;
-  if (!cached) cached = { path: sdkBinaryBundled() ? undefined : userClaude() };
+  // Cache a hit only: Claude Code may be installed while the agent runs.
+  if (!cached?.path && !cached?.bundled) cached = sdkBinaryBundled() ? { bundled: true } : { path: userClaude() };
   return cached.path;
+}
+
+/** True when sessions have a Claude Code to run (the user's, the SDK's bundled one, or `RIFT_CLAUDE`). */
+export function claudeAvailable(): boolean {
+  if (process.env.RIFT_CLAUDE) return true;
+  claudeExecutable();
+  return !!cached?.bundled || !!cached?.path;
 }
 
 /** Spread into SDK `query()` options. */

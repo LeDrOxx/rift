@@ -2,7 +2,7 @@
   "name": "rift",
   "displayName": "Rift",
   "description": "Claude Code chat shared live with the Rift phone app: the same session on your computer and your phone.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "rift-local",
   "icon": "media/icon.png",
   "private": true,
@@ -158,32 +158,9 @@
         "description": "Set up Rift on this computer and connect your phone.",
         "steps": [
           {
-            "id": "git",
-            "title": "Install Git for Windows",
-            "description": "Claude Code needs Git Bash on Windows.\n[Download Git for Windows](https://git-scm.com/downloads/win)\n[Check again](command:rift.setup.refresh)",
-            "media": {
-              "markdown": "media/walkthrough/git.md"
-            },
-            "completionEvents": [
-              "onContext:rift.step.git"
-            ],
-            "when": "isWindows"
-          },
-          {
-            "id": "claude",
-            "title": "Sign in to Claude Code",
-            "description": "Rift uses your own Claude subscription, never an API key.\n[Install Claude Code](command:rift.setup.installClaude)\n[Sign in](command:rift.setup.claudeLogin)",
-            "media": {
-              "markdown": "media/walkthrough/claude.md"
-            },
-            "completionEvents": [
-              "onContext:rift.step.claude"
-            ]
-          },
-          {
             "id": "agent",
             "title": "Install the Rift agent",
-            "description": "The background service that runs Claude and your previews.\n[Install agent](command:rift.installAgent)",
+            "description": "The background service that runs your device previews, web previews and Claude.\n[Install agent](command:rift.installAgent)",
             "media": {
               "markdown": "media/walkthrough/agent.md"
             },
@@ -212,6 +189,29 @@
             "completionEvents": [
               "onContext:rift.step.phone"
             ]
+          },
+          {
+            "id": "claude",
+            "title": "Chat with Claude (optional)",
+            "description": "Install Claude Code and sign in to chat from your phone. Rift uses your own Claude subscription, never an API key. Devices and previews work without it.\n[Install Claude Code](command:rift.setup.installClaude)\n[Sign in](command:rift.setup.claudeLogin)",
+            "media": {
+              "markdown": "media/walkthrough/claude.md"
+            },
+            "completionEvents": [
+              "onContext:rift.step.claude"
+            ]
+          },
+          {
+            "id": "git",
+            "title": "Install Git for Windows (for Claude)",
+            "description": "Only needed to chat: Claude Code needs Git Bash on Windows.\n[Download Git for Windows](https://git-scm.com/downloads/win)\n[Check again](command:rift.setup.refresh)",
+            "media": {
+              "markdown": "media/walkthrough/git.md"
+            },
+            "completionEvents": [
+              "onContext:rift.step.git"
+            ],
+            "when": "isWindows"
           },
           {
             "id": "tools",

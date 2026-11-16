@@ -17,7 +17,10 @@ type FromView =
   | { t: 'notify'; level: 'info' | 'error'; text: string }
   | { t: 'pickFiles' }
   | { t: 'copy'; text: string }
+  | { t: 'command'; id: string }
   | { t: 'openAttachment'; session: string; ref: string; name: string; kind: string };
+
+const VIEW_COMMANDS = new Set(['rift.setup.installClaude', 'rift.setup.claudeLogin']);
 
 export function activate(ctx: vscode.ExtensionContext): void {
   const client = new RiftClient({
@@ -232,6 +235,10 @@ class ChatPanel {
         return;
       case 'copy':
         await vscode.env.clipboard.writeText(m.text);
+        return;
+      case 'command':
+        // Only the Claude Code setup actions offered by the "set up Claude" screen.
+        if (VIEW_COMMANDS.has(m.id)) await vscode.commands.executeCommand(m.id);
         return;
       case 'openFile': {
         const uri = this.resolve(m.path);

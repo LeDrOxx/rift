@@ -1,4 +1,6 @@
-# Claude Code
+# Claude Code (optional)
+
+Claude Code is only needed to chat with Claude from your phone. Without it, Rift still streams your emulators, simulators and web previews.
 
 Rift uses **your own Claude Code install and your Claude subscription** (Pro or Max). It never uses an API key.
 

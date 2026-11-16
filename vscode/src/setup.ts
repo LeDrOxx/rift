@@ -58,12 +58,16 @@ export class Setup {
 
   /**
    * On activation: check what's already set up (so done steps are ticked right away), install or
-   * upgrade the agent once Claude Code is ready (it can't start without it), open the walkthrough
+   * upgrade the agent (Claude Code is optional: without it the phone still gets devices and
+   * previews, and chat asks for it), open the walkthrough
    * the first time, start polling.
    */
   async start(): Promise<void> {
-    if (this.installer.bundled && !this.ctx.globalState.get('rift.walkthroughShown')) {
-      await this.ctx.globalState.update('rift.walkthroughShown', true);
+    // Open "Get started" on first install and again after each extension update (new steps,
+    // changed wording), once per version.
+    const version = String(this.ctx.extension.packageJSON.version ?? '');
+    if (this.installer.bundled && this.ctx.globalState.get('rift.walkthroughShown') !== version) {
+      await this.ctx.globalState.update('rift.walkthroughShown', version);
       this.openWalkthrough();
     }
     await this.refresh();
@@ -73,9 +77,9 @@ export class Setup {
 
   private autoInstalled = false;
 
-  /** Installs the agent on its own once, as soon as Claude Code is installed and signed in. */
+  /** Installs the agent on its own once. */
   private async autoInstall(): Promise<void> {
-    if (this.autoInstalled || !(this.stepDone('claude') || this.stepDone('agent'))) return;
+    if (this.autoInstalled || !this.installer.bundled) return;
     this.autoInstalled = true;
     await this.install(false);
   }
@@ -142,8 +146,9 @@ export class Setup {
     }, POLL_MS);
   }
 
+  /** Claude Code (and Git for Windows, which only Claude Code needs) is optional: it enables chat. */
   private requiredDone(): boolean {
-    return ['agent', 'claude', 'tailscale', ...(process.platform === 'win32' ? ['git'] : [])].every((s) => this.stepDone(s));
+    return ['agent', 'tailscale'].every((s) => this.stepDone(s));
   }
 
   private stepDone(step: string): boolean {

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class Host {
   static String _os = '';
   static List<String>? _caps;
+  static String? _claude;
 
   /// Loads the last known host OS (call once at startup).
   static Future<void> load() async => _os = (await SharedPreferences.getInstance()).getString('hostOs') ?? '';
@@ -18,6 +19,7 @@ class Host {
     final os = host is Map ? host['os'] as String? : null;
     final caps = hello['capabilities'];
     _caps = caps is List ? caps.cast<String>() : null;
+    _claude = hello['claude'] as String?;
     if (os != null && os != _os) {
       _os = os;
       SharedPreferences.getInstance().then((p) => p.setString('hostOs', os));
@@ -27,6 +29,7 @@ class Host {
   static void clear() {
     _os = '';
     _caps = null;
+    _claude = null;
     SharedPreferences.getInstance().then((p) => p.remove('hostOs'));
   }
 
@@ -37,6 +40,12 @@ class Host {
   static bool has(String cap) => _caps == null || _caps!.contains(cap);
 
   static bool get iosSim => has('ios-sim');
+
+  /// Claude Code on the computer: `missing` (not installed) or `signed-out`. Chat needs it; devices
+  /// and previews don't. Older agents don't say, and a check still running (`unknown`) counts as ready.
+  static String? get claudeProblem => (_claude == 'missing' || _claude == 'signed-out') ? _claude : null;
+
+  static bool get claudeReady => claudeProblem == null;
 }
 
 /// "iPhone" on iOS, "phone" elsewhere.

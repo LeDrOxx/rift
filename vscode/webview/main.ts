@@ -45,6 +45,8 @@ const S = {
   byId: new Map<string, Item>(),
   streaming: undefined as Item | undefined,
   quota: { status: 'ok' } as any,
+  /** Claude Code on this computer (`hello.claude`): `missing` / `signed-out` replace the chat with setup steps. */
+  claude: undefined as string | undefined,
   slash: [] as string[],
   loading: false,
   followHint: undefined as { sessionId: string } | undefined,
@@ -197,7 +199,71 @@ const STARTERS = [
   'Find and fix a bug in the file I have open',
 ];
 
+function claudeProblem(): 'missing' | 'signed-out' | undefined {
+  return S.claude === 'missing' || S.claude === 'signed-out' ? S.claude : undefined;
+}
+
+/** Replaces the chat when Claude Code isn't installed or signed in: what to do, with buttons. */
+function renderNoClaude(): boolean {
+  const w = $('welcome');
+  const problem = S.conn === 'connected' ? claudeProblem() : undefined;
+  $('composer').style.display = problem ? 'none' : '';
+  if (!problem) {
+    if (w.dataset.claude) {
+      delete w.dataset.claude;
+      delete w.dataset.project;
+    }
+    return false;
+  }
+  w.classList.add('on');
+  if (w.dataset.claude === problem) return true;
+  w.dataset.claude = problem;
+  delete w.dataset.project;
+  w.innerHTML = '';
+  const missing = problem === 'missing';
+  w.append(el('div', 'wtitle', missing ? 'Claude Code isn\'t installed' : 'Sign in to Claude Code'));
+  w.append(
+    el(
+      'div',
+      'wtext',
+      missing
+        ? 'Rift chats through your own Claude Code and Claude subscription. Install it on this computer, then sign in.'
+        : 'Claude Code is installed but not signed in to a Claude subscription (Pro or Max). Rift never uses an API key.',
+    ),
+  );
+  const steps = el('div', 'starters');
+  const action = (label: string, run: () => void) => {
+    const b = el('button', 'starter', label);
+    b.onclick = run;
+    steps.append(b);
+  };
+  if (missing) action('Install Claude Code', () => host.postMessage({ t: 'command', id: 'rift.setup.installClaude' }));
+  action(missing ? 'Sign in (after installing)' : 'Sign in', () => host.postMessage({ t: 'command', id: 'rift.setup.claudeLogin' }));
+  action('Check again', () => void checkClaude(true));
+  w.append(steps);
+  w.append(el('div', 'wtext dim', 'Your phone can still use device and web previews and see changes without Claude Code.'));
+  return true;
+}
+
+let claudeTimer: ReturnType<typeof setTimeout> | undefined;
+/** Asks the agent again (it rechecks the account every 30 s); polls while Claude isn't ready. */
+async function checkClaude(clicked = false): Promise<void> {
+  clearTimeout(claudeTimer);
+  if (S.conn !== 'connected') return;
+  try {
+    const st = await rpc('status.get');
+    if (st.claude) S.claude = st.claude;
+  } catch {
+    /* retried below */
+  }
+  const problem = claudeProblem();
+  if (clicked && problem) notify(problem === 'missing' ? 'Claude Code is still not found on this computer.' : 'Claude Code is still not signed in.', 'info');
+  renderChrome();
+  if (problem || S.claude === 'unknown') claudeTimer = setTimeout(() => void checkClaude(), 10_000);
+}
+
 function renderWelcome(): void {
+  if (renderNoClaude()) return;
   const w = $('welcome');
   const show = !!S.sessionId && !S.loading && S.items.length === 0;
   w.classList.toggle('on', show);
@@ -240,7 +306,8 @@ function copyButton(text: () => string, cls = 'copy'): HTMLButtonElement {
 
 let busySince: number | undefined;
 function renderWorking(): void {
-  const busy = isBusy();
+  // No Claude Code: nothing can be running, whatever an old session state says.
+  const busy = isBusy() && !claudeProblem();
   const waitingForUser = S.sessionState === 'waiting';
   if (busy && busySince === undefined) busySince = Date.now();
   if (!busy) busySince = undefined;
@@ -1478,7 +1545,11 @@ async function send(): Promise<void> {
     renderAttachments();
     input.value = text;
     updateSend();
-    notify(e.message);
+    if (e.code === 'NO_CLAUDE') {
+      S.claude = 'missing';
+      renderChrome();
+      void checkClaude();
+    } else notify(e.message);
   }
 }
 
@@ -1600,6 +1671,8 @@ window.addEventListener('message', (e) => {
       S.conn = m.state;
       S.connError = m.error;
       if (m.hello?.quota) S.quota = m.hello.quota;
+      if (m.hello && 'claude' in m.hello) S.claude = m.hello.claude;
+      if (S.conn === 'connected' && (claudeProblem() || S.claude === 'unknown')) void checkClaude();
       if (notificationsOn === undefined && typeof m.hello?.settings?.notifications === 'boolean') notificationsOn = m.hello.settings.notifications;
       renderMute();
       renderChrome();

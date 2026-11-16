@@ -278,6 +278,8 @@ button.segb.on { background: var(--rift-accent); border-color: var(--rift-accent
 .welcome { display: none; position: absolute; inset: 0; flex-direction: column; justify-content: center; gap: 14px; padding: 24px 18px; overflow-y: auto; }
 .welcome.on { display: flex; }
 .wtitle { font-size: 15px; font-weight: 600; }
+.wtext { font-size: 12.5px; line-height: 1.5; }
+.wtext.dim { color: var(--vscode-descriptionForeground); }
 .starters { display: flex; flex-direction: column; gap: 6px; }
 button.starter {
   text-align: left; padding: 9px 12px; font-size: 12.5px; border-radius: 8px;

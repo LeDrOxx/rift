@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { claudeExecutable, userClaude } from './claudeBin.js';
+import { claudeAvailable, claudeExecutable } from './claudeBin.js';
 import type { RiftConfig } from './config.js';
 import { IS_MAC, IS_WIN, run, toolEnv, TOOLS } from './proc.js';
 import { readAccount, tailscaleInfo } from './system.js';
@@ -57,9 +57,8 @@ export async function* setupSteps(cfg: RiftConfig, opts: { fix?: boolean; skipAc
     const bash = gitBash();
     yield bash ? { step: 'git', status: 'ok', message: 'Git for Windows is installed' } : { step: 'git', status: 'action', message: 'Install Git for Windows (Claude Code needs Git Bash)', url: URLS.gitWin };
   }
-  const claude = claudeExecutable() ?? userClaude();
-  const bundledSdk = !claudeExecutable() && !userClaude();
-  if (!claude && !bundledSdk) {
+  const claude = claudeExecutable();
+  if (!claudeAvailable()) {
     yield { step: 'claude.installed', status: 'action', message: 'Install Claude Code', url: URLS.claude };
     yield { step: 'claude.login', status: 'skipped', message: 'Sign in after installing Claude Code' };
   } else {

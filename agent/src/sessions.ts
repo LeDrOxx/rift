@@ -23,7 +23,7 @@ import type { Notifier } from './notify.js';
 import type { QuotaGuard } from './quota.js';
 import { RpcError } from './rpcError.js';
 import { toolEnv } from './proc.js';
-import { claudeExecOption } from './claudeBin.js';
+import { claudeAvailable, claudeExecOption } from './claudeBin.js';
 
 const PERMISSION_REMINDER_MS = 10 * 60_000;
 const IDLE_CLOSE_MS = 30 * 60_000;
@@ -208,7 +208,25 @@ export class Session {
     this.mgr.bus.publish(type, data, { sessionId: this.id, project: this.project });
   }
 
+  /**
+   * Starts Claude Code for this session. Without Claude Code on the computer the session stays
+   * idle with no query (history still opens) and `send` starts it once Claude Code is there. A
+   * launch that throws leaves it idle too, never stuck in `starting`.
+   */
   start(): void {
+    if (!claudeAvailable()) return this.setState('idle');
+    try {
+      this.startQuery();
+    } catch (e) {
+      const message = (e as Error).message ?? String(e);
+      this.mgr.log(`[claude ${this.id.slice(0, 6)}] could not start: ${message}`);
+      this.q = undefined;
+      this.publish('session.error', { message: `Could not start Claude Code: ${message}` });
+      this.setState('idle');
+    }
+  }
+
+  private startQuery(): void {
     const cfg = this.mgr.cfg;
     const connectors = cfg.connectors ? this.mgr.connectors.current() : undefined;
     this.q = query({
@@ -254,6 +272,11 @@ export class Session {
   async send(text: string, images: Upload[] = [], files: git.Attachment[] = [], uploads: Upload[] = []): Promise<void> {
     if (this.state === 'closed') throw new RpcError('SESSION_CLOSED', 'Session closed');
     this.mgr.quota.assertCanSend();
+    if (!this.q) {
+      if (!claudeAvailable()) throw new RpcError('NO_CLAUDE', "Claude Code isn't installed on this computer. Install it and sign in to chat; devices and previews work without it.");
+      this.start();
+      if (!this.q) throw new RpcError('CLAUDE_FAILED', 'Claude Code could not be started. Run "Rift: Show Agent Log" in VS Code for details.');
+    }
     // Read attachments up front so a bad path or upload fails the send instead of reaching Claude.
     const attached = files.slice(0, MAX_ATTACHMENTS).map((f) => git.readAttachment(this.project, f));
     const phone = uploadBlocks(images, uploads);

@@ -28,6 +28,7 @@ import { UsageTracker } from './usage.js';
 import type { InputEvent, Quality } from './stream/source.js';
 import { readAccount, tailscaleInfo, type AccountSummary } from './system.js';
 import { pairLink } from './pairing.js';
+import { claudeAvailable } from './claudeBin.js';
 import { ProjectWatcher } from './watcher.js';
 
 export { AGENT_VERSION };
@@ -152,11 +153,37 @@ export class RiftServer {
       if (this.conns.size) void this.publishDevices();
     }, 5_000).unref();
     await this.listenAdmin();
-    if (process.env.RIFT_SKIP_ACCOUNT !== '1') void readAccount(process.cwd()).then((a) => {
-      this.account = a;
-      if (!a.ok) console.error('[rift] account check:', a.error);
-    });
+    this.checkAccount();
     if (this.cfg.connectors && process.env.RIFT_SKIP_ACCOUNT !== '1') void this.sessions.connectors.refresh();
+  }
+
+  private accountCheck?: Promise<void>;
+  private accountCheckedAt = 0;
+
+  /** Reads the Claude account in the background (no tokens). Rechecked while it isn't ready. */
+  private checkAccount(): void {
+    if (process.env.RIFT_SKIP_ACCOUNT === '1' || this.accountCheck || !claudeAvailable()) return;
+    if (Date.now() - this.accountCheckedAt < 30_000) return;
+    this.accountCheckedAt = Date.now();
+    this.accountCheck = readAccount(process.cwd())
+      .then((a) => {
+        this.account = a;
+        if (!a.ok) console.error('[rift] account check:', a.error);
+      })
+      .finally(() => (this.accountCheck = undefined));
+  }
+
+  /**
+   * Whether chat can run: `missing` (no Claude Code on this computer), `signed-out` (not signed in
+   * to a Claude subscription) or `ready`. `unknown` while the first check runs. Devices, previews
+   * and services work either way.
+   */
+  private claudeStatus(): 'ready' | 'missing' | 'signed-out' | 'unknown' {
+    if (!claudeAvailable()) return 'missing';
+    if (process.env.RIFT_SKIP_ACCOUNT === '1') return 'ready';
+    if (!this.account?.ok) this.checkAccount();
+    if (!this.account) return 'unknown';
+    return this.account.ok ? 'ready' : 'signed-out';
   }
 
   /** If configured, require that tailscale serve identified the request as the owner's login. */
@@ -231,7 +258,7 @@ export class RiftServer {
     if (p.protocolVersion !== PROTOCOL_VERSION) {
       throw new RpcError('PROTOCOL', `Rift app speaks protocol ${p.protocolVersion}, agent speaks ${PROTOCOL_VERSION}. Update the older one.`);
     }
-    if (p.token === undefined) return { paired: false, agentVersion: AGENT_VERSION, protocolVersion: PROTOCOL_VERSION, host: hostInfo(), capabilities: capabilities() };
+    if (p.token === undefined) return { paired: false, agentVersion: AGENT_VERSION, protocolVersion: PROTOCOL_VERSION, host: hostInfo(), capabilities: capabilities(), claude: this.claudeStatus() };
     this.throttle(ip);
     const dev = this.auth.verify(p.token);
     if (!dev) {
@@ -251,6 +278,7 @@ export class RiftServer {
       protocolVersion: PROTOCOL_VERSION,
       host: hostInfo(),
       capabilities: capabilities(),
+      claude: this.claudeStatus(),
       lastSeq: this.bus.lastSeq(),
       replaying: missed.length,
       quota: this.quota.get(),
@@ -373,6 +401,7 @@ export class RiftServer {
       'status.get': async () => ({
         agentVersion: AGENT_VERSION,
         account: this.account,
+        claude: this.claudeStatus(),
         quota: this.quota.get(),
         tailscale: await tailscaleInfo(),
         settings: this.publicSettings(),
@@ -434,6 +463,7 @@ export class RiftServer {
         return { ...s.summary(), pending: this.pendingOf(s.id) };
       },
       'session.send': async (p) => {
+        if (!claudeAvailable()) throw new RpcError('NO_CLAUDE', "Claude Code isn't installed on this computer. Install it and sign in to chat; devices and previews work without it.");
         const s = this.sessions.ensure(String(p.id));
         const upload = (i: any) => ({ name: i?.name == null ? undefined : String(i.name), mediaType: String(i?.mediaType ?? ''), data: String(i?.data ?? '') });
         const images = Array.isArray(p.images) ? p.images.map(upload) : [];

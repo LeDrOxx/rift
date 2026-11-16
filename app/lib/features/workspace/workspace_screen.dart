@@ -29,7 +29,8 @@ class WorkspaceScreen extends ConsumerStatefulWidget {
 }
 
 class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
-  late int _tab = _tabs.indexOf(widget.initialTab).clamp(0, 2);
+  // Without Claude Code on the computer there's no chat: open on the preview.
+  late int _tab = widget.initialTab == 'chat' && !Host.claudeReady ? 2 : _tabs.indexOf(widget.initialTab).clamp(0, 2);
   ProjectInfo? _info;
   ChatController? _chat;
   String? _error;
@@ -189,7 +190,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           if (info?.branch != null) Text('⎇ ${info!.branch}', style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
         ]),
         actions: [
-          if (_tab == 0) ...[
+          if (_tab == 0 && Host.claudeReady) ...[
             const UsageGauge(),
             const _MuteButton(),
             IconButton(tooltip: 'Sessions', icon: const Icon(Icons.history), onPressed: info == null ? null : _sessions),
@@ -205,14 +206,17 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           child: info == null || _chat == null
               ? const Center(child: CircularProgressIndicator())
               : IndexedStack(index: _tab, children: [
-                  ChatTab(
-                    key: ValueKey(_chat!.sessionId),
-                    controller: _chat!,
-                    onShowTurnChanges: (b, a) => setState(() {
-                      _turn = TurnRange(b, a);
-                      _tab = 1;
-                    }),
-                  ),
+                  if (!Host.claudeReady)
+                    const _NoClaude()
+                  else
+                    ChatTab(
+                      key: ValueKey(_chat!.sessionId),
+                      controller: _chat!,
+                      onShowTurnChanges: (b, a) => setState(() {
+                        _turn = TurnRange(b, a);
+                        _tab = 1;
+                      }),
+                    ),
                   ChangesTab(project: info.path, turn: _turn, onClearTurn: () => setState(() => _turn = null)),
                   _preview(info, mode),
                 ]),
@@ -250,6 +254,47 @@ class _MuteButton extends ConsumerWidget {
       onPressed: () => ref.read(settingsProvider.notifier).toggleMute().catchError((Object e) {
         if (context.mounted) showError(context, e);
       }),
+    );
+  }
+}
+
+/// Shown in place of the chat when the computer has no Claude Code (or isn't signed in).
+class _NoClaude extends StatelessWidget {
+  const _NoClaude();
+
+  @override
+  Widget build(BuildContext context) {
+    final missing = Host.claudeProblem == 'missing';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.chat_bubble_outline, size: 40, color: RiftColors.textDim),
+            const SizedBox(height: 16),
+            Text(
+              missing ? 'Claude Code isn\'t set up on your ${Host.word}' : 'Claude Code isn\'t signed in on your ${Host.word}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              missing
+                  ? 'To chat with Claude, install Claude Code on your ${Host.word} and sign in with your Claude subscription. In VS Code: "Get started with Rift" › "Chat with Claude".'
+                  : 'Run `claude` on your ${Host.word} and sign in with /login using your Claude subscription.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: RiftColors.textDim, height: 1.5),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Devices, previews and changes work without it.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: RiftColors.textDim, height: 1.5),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

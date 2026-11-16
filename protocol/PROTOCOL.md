@@ -16,6 +16,8 @@ Errors use string codes: `{ code, message, data? }`.
 
 Both `hello` replies carry `host: {os, name}` (`os` is Node's platform: `darwin`, `win32`, `linux`) and `capabilities: string[]` (`android-emu`, `ios-sim`, `web-preview`, `services`, `attachments`, `launch-configs`). Clients hide features the agent doesn't list (no iOS Simulator on Windows or Linux). An agent without `capabilities` is older and supports everything its version had.
 
+Both `hello` replies (and `status.get`) also carry `claude`: `ready`, `missing` (no Claude Code on the computer), `signed-out` (no Claude subscription login) or `unknown` (first check still running). Claude Code is optional: devices, previews, services and changes work without it. Clients show a "set up Claude Code" notice instead of the chat for `missing` and `signed-out`, and treat `unknown` or an absent field (older agents) as ready. `session.send` fails with `NO_CLAUDE` when Claude Code is missing.
+
 Five failed attempts from one address cause a 60-second lockout. Mismatched versions get `PROTOCOL`.
 
 ## Methods
