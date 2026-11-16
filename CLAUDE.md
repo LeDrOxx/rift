@@ -20,4 +20,5 @@ Monorepo: `agent/` (TypeScript, Node 22+, ESM) and `app/` (Flutter, iOS first). 
 - scrcpy-server and our client must match exactly (v5.0.1, SHA-256 pinned in `stream/scrcpySource.ts` and `scripts/setup.sh`).
 - node-datachannel's ESM build has no default export, so use named imports. Keep JS references to tracks and channels or they get garbage-collected.
 - Web preview: Rift's Chrome is driven over `--remote-debugging-pipe` (no port). Keep it that way. Screencast frames only come on change, so `BrowserSource` re-feeds the last JPEG at a steady rate to keep ffmpeg's 1 s keyframes flowing; ffmpeg needs `-flush_packets 1` or frames stall in the pipe buffer.
+- claude.ai connectors: `strictMcpConfig` drops them, so `agent/src/connectors.ts` discovers them (a prompt-less probe, no setting sources) and passes them in `mcpServers`. They only stay deferred while `ToolSearch` is in `tools`; without it every request carries every schema (~70k tokens). Rift's own server sets `alwaysLoad`.
 - Flutter debug builds launched without `flutter run` show a white screen in the simulator. Use `flutter run` or a release build.

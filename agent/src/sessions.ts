@@ -16,6 +16,7 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import { EFFORT_LEVELS, PERMISSION_MODES, pinModel, saveConfig, type EffortSetting, type PermissionModeSetting, type RiftConfig } from './config.js';
+import { ConnectorCache, discoverConnectors } from './connectors.js';
 import type { EventBus } from './events.js';
 import * as git from './git.js';
 import type { Notifier } from './notify.js';
@@ -89,11 +90,14 @@ export function pinnedModelList(models: ModelInfo[]): ModelInfo[] {
 
 /** Cost and scope limits applied to every Rift session (and to dev/usage-compare.mts). */
 export function sessionGuardrails(cfg: RiftConfig): Pick<Options, 'model' | 'effort' | 'maxTurns' | 'tools' | 'strictMcpConfig' | 'maxBudgetUsd'> {
+  // Outside MCP servers stay deferred only while ToolSearch is available. Without it Claude Code
+  // sends every tool schema on every request (~70k tokens with ClickUp + Gmail connected).
+  const tools = (cfg.connectors || cfg.extraMcp) && !cfg.tools.includes('ToolSearch') ? [...cfg.tools, 'ToolSearch'] : cfg.tools;
   return {
     model: pinModel(cfg.model),
     effort: cfg.effort,
     maxTurns: cfg.maxTurns,
-    tools: cfg.tools,
+    tools,
     strictMcpConfig: !cfg.extraMcp,
     maxBudgetUsd: cfg.maxBudgetUsd,
   };
@@ -205,6 +209,7 @@ export class Session {
 
   start(): void {
     const cfg = this.mgr.cfg;
+    const connectors = cfg.connectors ? this.mgr.connectors.current() : undefined;
     this.q = query({
       prompt: this.input,
       options: {
@@ -218,10 +223,16 @@ export class Session {
         ...sessionGuardrails(cfg),
         resume: this.sdkSessionId,
         canUseTool: this.canUseTool,
-        mcpServers: this.mgr.mcpServer ? { rift: this.mgr.mcpServer(this) } : undefined,
+        mcpServers: { ...connectors, ...(this.mgr.mcpServer ? { rift: this.mgr.mcpServer(this) } : {}) },
         stderr: (d) => this.mgr.log(`[claude ${this.id.slice(0, 6)}] ${d.trimEnd()}`),
       },
     });
+    // First session after the agent starts: add the connectors once discovery finishes.
+    if (cfg.connectors && !connectors) {
+      void this.mgr.connectors.refresh().then((c) => {
+        if (this.state !== 'closed' && this.q && Object.keys(c).length) return this.q.setMcpServers(c);
+      }).catch((e) => this.mgr.log(`[claude ${this.id.slice(0, 6)}] connectors: ${e?.message ?? e}`));
+    }
     this.mgr.log(`[claude ${this.id.slice(0, 6)}] start model=${pinModel(cfg.model)} effort=${cfg.effort ?? 'auto'}${this.sdkSessionId ? ' (resume)' : ''}`);
     void this.loop();
     this.setState('idle');
@@ -576,6 +587,8 @@ export class SessionManager {
   readonly attachments = new AttachmentStore();
   private modelCache?: { at: number; models: ModelInfo[] };
   mcpServer?: (s: Session) => McpSdkServerConfigWithInstance;
+  /** The account's claude.ai connectors, passed explicitly because sessions run with strictMcpConfig. */
+  readonly connectors = new ConnectorCache(() => discoverConnectors(subscriptionEnv()), (s) => this.log(s));
   hooks: TurnHooks = {};
 
   constructor(

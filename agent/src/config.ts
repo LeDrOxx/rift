@@ -34,6 +34,11 @@ export interface RiftConfig {
   tools: string[];
   /** Load MCP servers from user/project settings and plugins too. Off = only Rift's own server. */
   extraMcp: boolean;
+  /**
+   * Give sessions the account's claude.ai connectors (ClickUp, Gmail, …). Their tools stay
+   * deferred behind ToolSearch, so only their names cost tokens until Claude loads one.
+   */
+  connectors: boolean;
   /** Optional estimated-USD ceiling per session (cumulative); Claude stops when it is reached. */
   maxBudgetUsd?: number;
   autoHotReload: boolean;
@@ -93,6 +98,7 @@ function defaults(): RiftConfig {
     maxTurns: 40,
     tools: DEFAULT_TOOLS,
     extraMcp: false,
+    connectors: true,
     autoHotReload: true,
   };
 }

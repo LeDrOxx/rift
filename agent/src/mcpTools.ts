@@ -35,6 +35,8 @@ export function riftMcpServer(deps: McpDeps) {
     createSdkMcpServer({
       name: 'rift',
       version: '0.1.0',
+      // Rift's device and preview tools are core to the app: keep them loaded, not behind ToolSearch.
+      alwaysLoad: true,
       tools: [
         tool('list_devices', 'List iOS simulators and Android emulators on this Mac with their state.', {}, async () => {
           const list = await deps.devices.list({ all: true });

@@ -10,6 +10,7 @@ import { Projects } from '../src/projects.js';
 import * as git from '../src/git.js';
 import { QuotaGuard, parseResetFromText, looksLikeLimit, toPercent } from '../src/quota.js';
 import { NullNotifier } from '../src/notify.js';
+import { ConnectorCache } from '../src/connectors.js';
 import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems, uploadBlocks, blockAttachments, AttachmentStore } from '../src/sessions.js';
 import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
@@ -319,6 +320,39 @@ describe('session guardrails', () => {
     expect(g.tools).not.toContain('Agent');
     expect(g.tools).not.toContain('Skill');
     expect(g.tools).toContain('ExitPlanMode');
+  });
+
+  it('adds ToolSearch when connectors are on so their tools stay deferred', () => {
+    const base = { model: 'opus', maxTurns: 40, tools: DEFAULT_TOOLS, extraMcp: false } as RiftConfig;
+    expect(sessionGuardrails({ ...base, connectors: true }).tools).toContain('ToolSearch');
+    expect(sessionGuardrails({ ...base, connectors: true }).strictMcpConfig).toBe(true);
+    expect(sessionGuardrails({ ...base, connectors: false }).tools).not.toContain('ToolSearch');
+    expect(DEFAULT_TOOLS).not.toContain('ToolSearch');
+  });
+
+  it('caches connectors and shares one discovery between callers', async () => {
+    let calls = 0;
+    const cache = new ConnectorCache(async () => {
+      calls++;
+      return { 'claude.ai ClickUp': { type: 'claudeai-proxy', url: 'https://mcp.clickup.com/mcp', id: 'x' } } as any;
+    });
+    expect(cache.current()).toBeUndefined();
+    const [a, b] = await Promise.all([cache.refresh(), cache.refresh()]);
+    expect(calls).toBe(1);
+    expect(a).toBe(b);
+    expect(Object.keys(cache.current()!)).toEqual(['claude.ai ClickUp']);
+    expect(calls).toBe(1);
+  });
+
+  it('keeps the last connectors when discovery fails', async () => {
+    let fail = false;
+    const cache = new ConnectorCache(async () => {
+      if (fail) throw new Error('offline');
+      return { c: { type: 'claudeai-proxy', url: 'u', id: 'i' } } as any;
+    });
+    await cache.refresh();
+    fail = true;
+    expect(Object.keys(await cache.refresh())).toEqual(['c']);
   });
 
   it('keys the model picker by pinned IDs without a duplicate Default row', () => {

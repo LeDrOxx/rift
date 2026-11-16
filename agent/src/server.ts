@@ -150,6 +150,7 @@ export class RiftServer {
       this.account = a;
       if (!a.ok) console.error('[rift] account check:', a.error);
     });
+    if (this.cfg.connectors && process.env.RIFT_SKIP_ACCOUNT !== '1') void this.sessions.connectors.refresh();
   }
 
   /** If configured, require that tailscale serve identified the request as the owner's login. */
