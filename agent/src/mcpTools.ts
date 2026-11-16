@@ -4,7 +4,9 @@ import type { Devices } from './devices.js';
 import type { EventBus } from './events.js';
 import type { FlutterRunner } from './flutterRun.js';
 import { runBuffer, TOOLS } from './proc.js';
+import type { ServiceRunner } from './services.js';
 import type { Session } from './sessions.js';
+import type { BrowserPage, BrowserState } from './stream/browser.js';
 import type { StreamManager } from './stream/manager.js';
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
@@ -13,7 +15,22 @@ const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
  * In-process MCP server so prompts like "fire up the iPhone simulator and run the app" work.
  * Each tool calls the same code as the buttons in the app (the buttons cost no quota).
  */
-export function riftMcpServer(deps: { devices: Devices; runner: FlutterRunner; streams: StreamManager; bus: EventBus }) {
+export interface McpDeps {
+  devices: Devices;
+  runner: FlutterRunner;
+  streams: StreamManager;
+  bus: EventBus;
+  services: ServiceRunner;
+  openBrowser: (project: string, opts: { url?: string; viewport?: unknown }) => Promise<BrowserState>;
+  browserPage: (project: string) => BrowserPage | undefined;
+}
+
+const VIEWPORT = z
+  .union([z.enum(['phone', 'tablet', 'laptop', 'desktop']), z.object({ width: z.number(), height: z.number(), mobile: z.boolean().optional() })])
+  .optional()
+  .describe('phone | tablet | laptop | desktop, or {width, height}');
+
+export function riftMcpServer(deps: McpDeps) {
   return (session: Session) =>
     createSdkMcpServer({
       name: 'rift',
@@ -65,10 +82,75 @@ export function riftMcpServer(deps: { devices: Devices; runner: FlutterRunner; s
           return text(a ? JSON.stringify(a) : 'Not running');
         }),
         tool(
+          'list_services',
+          "List this project's dev servers and backends (from package.json scripts, .rift/services.json or Node launch configs) with their state and URL. Start them with start_service instead of running them through Bash, so they keep running and their logs reach the Rift app.",
+          {},
+          async () => {
+            const { services, errors } = deps.services.list(session.project);
+            const lines = services.map((s) => `${s.name}\t${s.state}\t${s.url ?? ''}\t${s.command.join(' ')}${s.cwd ? `  (in ${s.cwd})` : ''}`);
+            return text([...lines, ...errors.map((e) => `! ${e}`)].join('\n') || 'No services found. Add .rift/services.json: {"services":[{"name":"api","cwd":"backend","command":["npm","run","dev"]}]}');
+          },
+        ),
+        tool(
+          'start_service',
+          'Start a dev server or backend by name (from list_services). Returns once it is started; its URL appears when it prints one.',
+          { name: z.string() },
+          async ({ name }) => {
+            const s = await deps.services.start(session.project, name);
+            const url = await waitForUrl(deps.services, session.project, name, 20_000);
+            return text(`${name}: ${deps.services.get(session.project, name)?.state ?? s.state}${url ? ` at ${url}` : ' (no URL yet; check service_logs)'}`);
+          },
+        ),
+        tool('stop_service', 'Stop a running service by name.', { name: z.string() }, async ({ name }) => {
+          await deps.services.stop(session.project, name);
+          return text(`Stopped ${name}.`);
+        }),
+        tool('restart_service', 'Restart a service by name (e.g. after changing config or env files).', { name: z.string() }, async ({ name }) => {
+          await deps.services.restart(session.project, name);
+          const url = await waitForUrl(deps.services, session.project, name, 20_000);
+          return text(`Restarted ${name}${url ? ` at ${url}` : ''}.`);
+        }),
+        tool(
+          'service_logs',
+          "Read a service's recent output (stdout and stderr).",
+          { name: z.string(), lines: z.number().int().min(1).max(2000).optional() },
+          async ({ name, lines }) => {
+            const logs = deps.services.logs(session.project, name, lines ?? 200);
+            return text(logs.map((l) => (l.error ? `[err] ${l.line}` : l.line)).join('\n') || 'No output yet.');
+          },
+        ),
+        tool(
+          'open_in_browser',
+          "Open a URL (default: the project's running dev server) in Rift's Chrome preview and show it live on the phone. Optionally set the viewport size to check responsive layouts.",
+          { url: z.string().optional().describe('e.g. http://localhost:5173/settings'), viewport: VIEWPORT },
+          async ({ url, viewport }) => {
+            const st = await deps.openBrowser(session.project, { url, viewport });
+            deps.bus.publish('ui.navigate', { tab: 'device', preview: 'browser' }, { sessionId: session.id, project: session.project });
+            return text(`Showing ${st.url} at ${st.viewport.width}×${st.viewport.height}${st.viewport.mobile ? ' (mobile)' : ''}.`);
+          },
+        ),
+        tool(
+          'browser_console',
+          'Console messages, uncaught exceptions and failed network requests from the preview page (oldest first).',
+          { clear: z.boolean().optional().describe('Clear the buffer after reading') },
+          async ({ clear }) => {
+            const page = deps.browserPage(session.project);
+            if (!page) return text('The preview is not open. Call open_in_browser first.');
+            const items = page.console(!!clear);
+            return text(items.map((d) => `[${d.kind}:${d.level}] ${d.text}${d.url ? `  (${d.url})` : ''}`).join('\n') || `No messages. Page: ${page.url}`);
+          },
+        ),
+        tool(
           'screenshot',
-          'Take a screenshot of a booted simulator/emulator to look at the UI.',
+          'Take a screenshot of a booted simulator/emulator, or of the web preview with device_id "browser".',
           { device_id: z.string() },
           async ({ device_id }) => {
+            if (device_id === 'browser') {
+              const page = deps.browserPage(session.project);
+              if (!page) return text('The preview is not open. Call open_in_browser first.');
+              const png = await page.screenshot();
+              return { content: [{ type: 'image' as const, data: png.toString('base64'), mimeType: 'image/png' }] };
+            }
             const d = await deps.devices.find(device_id);
             const png = await screenshot(d.platform, d.platform === 'android' ? (d.serial ?? d.id) : d.id);
             return { content: [{ type: 'image' as const, data: png.toString('base64'), mimeType: 'image/png' }] };
@@ -81,4 +163,14 @@ export function riftMcpServer(deps: { devices: Devices; runner: FlutterRunner; s
 export async function screenshot(platform: 'ios' | 'android', id: string): Promise<Buffer> {
   if (platform === 'ios') return runBuffer(TOOLS.xcrun, ['simctl', 'io', id, 'screenshot', '--type=png', '-']);
   return runBuffer(TOOLS.adb, ['-s', id, 'exec-out', 'screencap', '-p']);
+}
+
+/** Waits (bounded) until a service prints its URL or stops. */
+async function waitForUrl(services: ServiceRunner, project: string, name: string, ms: number): Promise<string | undefined> {
+  const until = Date.now() + ms;
+  for (;;) {
+    const s = services.get(project, name);
+    if (!s || s.url || s.state === 'stopped' || s.state === 'crashed' || Date.now() > until) return s?.url;
+    await new Promise((r) => setTimeout(r, 250));
+  }
 }

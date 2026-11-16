@@ -149,9 +149,10 @@ class _FullscreenMirrorState extends State<FullscreenMirror> {
             duration: const Duration(milliseconds: 200),
             child: _Pill(children: [
               if (_controls) ...[
-                if (widget.platform == 'android') _Btn(Icons.arrow_back, 'Back', () => _button('back')),
-                _Btn(Icons.circle_outlined, 'Home', () => _button('home')),
-                _Btn(Icons.layers_outlined, 'App switcher', () => _button('appSwitch')),
+                if (widget.platform == 'android' || widget.platform == 'web') _Btn(Icons.arrow_back, 'Back', () => _button('back')),
+                // Web preview: Home goes back to the dev server.
+                _Btn(widget.platform == 'web' ? Icons.home_outlined : Icons.circle_outlined, 'Home', () => _button('home')),
+                if (widget.platform != 'web') _Btn(Icons.layers_outlined, 'App switcher', () => _button('appSwitch')),
                 _Btn(Icons.screen_rotation, 'Rotate', () => _button('rotate')),
                 if (widget.onRefresh != null)
                   _Btn(Icons.refresh, 'Refresh video', () {

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { DatabaseSync } from 'node:sqlite';
 import { Auth } from './auth.js';
-import { PERMISSION_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
+import { PERMISSION_MODES, PREVIEW_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
 import { Devices } from './devices.js';
 import { EventBus, type RiftEvent } from './events.js';
 import { FlutterRunner } from './flutterRun.js';
@@ -15,7 +15,9 @@ import type { NtfyNotifier } from './notify.js';
 import { Projects } from './projects.js';
 import { QuotaGuard } from './quota.js';
 import { RpcError } from './rpcError.js';
+import { ServiceRunner, serviceRank } from './services.js';
 import { SessionManager, attachmentRef } from './sessions.js';
+import { ChromeBrowser, normalizeUrl, normalizeViewport, urlAllowed, type BrowserPage, type BrowserState } from './stream/browser.js';
 import { StreamManager, tailscaleIp } from './stream/manager.js';
 import { UsageTracker } from './usage.js';
 import type { InputEvent, Quality } from './stream/source.js';
@@ -46,6 +48,8 @@ export class RiftServer {
   readonly sessions: SessionManager;
   readonly devices = new Devices();
   readonly runner: FlutterRunner;
+  readonly services: ServiceRunner;
+  readonly browser = new ChromeBrowser();
   readonly streams: StreamManager;
   readonly usage: UsageTracker;
   private conns = new Map<string, Conn>();
@@ -63,6 +67,17 @@ export class RiftServer {
     this.quota = new QuotaGuard(db, this.bus, notifier);
     this.sessions = new SessionManager(db, cfg, this.bus, this.quota, notifier);
     this.runner = new FlutterRunner(this.bus);
+    this.services = new ServiceRunner(this.bus);
+    // A dev server came up: load it if the project's page is blank, shows an error, or shows a
+    // lower-ranked service (e.g. the API's JSON before the frontend finished starting).
+    this.services.onUrl = (project, svc) => {
+      const page = this.browser.get(project);
+      if (!page || !svc.url) return;
+      const blank = page.url === 'about:blank' || page.url.startsWith('chrome-error:');
+      const showing = blank ? undefined : this.services.serviceAt(project, page.url);
+      if (blank || (showing && showing.name !== svc.name && serviceRank(svc.name) > serviceRank(showing.name))) void page.navigate(svc.url).catch(() => undefined);
+    };
+    this.browser.on('state', (st: BrowserState) => this.bus.publish('browser.state', st, { project: st.project }));
     this.streams = new StreamManager(this.bus);
     this.usage = new UsageTracker(
       () => this.sessions.liveSessions().find((x) => x.liveQuery)?.liveQuery,
@@ -72,7 +87,15 @@ export class RiftServer {
     this.bus.on('event', (ev: RiftEvent) => {
       if (ev.type === 'turn.result' || ev.type === 'quota.state') setTimeout(() => void this.usage.get(true), 1500);
     });
-    this.sessions.mcpServer = riftMcpServer({ devices: this.devices, runner: this.runner, streams: this.streams, bus: this.bus });
+    this.sessions.mcpServer = riftMcpServer({
+      devices: this.devices,
+      runner: this.runner,
+      streams: this.streams,
+      bus: this.bus,
+      services: this.services,
+      openBrowser: (project, opts) => this.openBrowser(project, opts),
+      browserPage: (project) => this.browser.get(project),
+    });
     this.sessions.hooks.onTurnEnd = (s, changed) => this.autoReload(s.project, changed);
     this.devices.on('change', () => void this.publishDevices(true));
     // Pushes are for when you're away from the desk: only an iPhone with Rift on screen suppresses
@@ -140,7 +163,9 @@ export class RiftServer {
   async close(): Promise<void> {
     this.sessions.closeAll();
     this.runner.stopAll();
+    this.services.stopAll();
     await this.streams.shutdown();
+    await this.browser.shutdown();
     for (const w of this.watchers.values()) w.stop();
     for (const c of this.conns.values()) c.ws.close();
     this.http?.close();
@@ -300,7 +325,36 @@ export class RiftServer {
       ntfyTopic: this.cfg.ntfyTopic,
       ntfyServer: this.cfg.ntfyServer,
       allowedRoots: this.cfg.allowedRoots,
+      previewMode: this.cfg.previewMode ?? null,
+      browserAvailable: ChromeBrowser.available(),
     };
+  }
+
+  /**
+   * Opens (or reuses) the project's Chrome page, optionally navigates it, and streams it. With no
+   * URL, a blank page goes to the project's running dev server.
+   */
+  async openBrowser(project: string, opts: { url?: string; viewport?: unknown; quality?: Quality; restart?: boolean } = {}): Promise<BrowserState> {
+    const page = await this.browser.page(project, opts.viewport !== undefined ? normalizeViewport(opts.viewport) : undefined);
+    if (opts.viewport !== undefined) {
+      const v = normalizeViewport(opts.viewport, page.viewport);
+      if (JSON.stringify(v) !== JSON.stringify(page.viewport)) await page.setViewport(v);
+    }
+    const url = opts.url ? normalizeUrl(opts.url, page.url) : page.url === 'about:blank' ? this.services.primaryUrl(project) : undefined;
+    await this.streams.startBrowser(page, opts.quality ?? this.streams.current().quality, !!opts.restart, () => this.services.primaryUrl(project));
+    if (url) await this.navigate(page, url);
+    return page.state();
+  }
+
+  private async navigate(page: BrowserPage, url: string): Promise<void> {
+    if (!urlAllowed(url, !!this.cfg.browserAnyUrl)) throw new RpcError('URL_NOT_ALLOWED', 'The preview only opens localhost URLs (set browserAnyUrl in ~/.rift/config.json to allow others)');
+    await page.navigate(url);
+  }
+
+  private pageOf(p: any): BrowserPage {
+    const page = this.browser.get(this.project(p));
+    if (!page) throw new RpcError('NO_PAGE', 'Open the preview first');
+    return page;
   }
 
   private async deviceTarget(id: string) {
@@ -332,7 +386,13 @@ export class RiftServer {
         const info = this.projects.open(String(p.path));
         this.watch(info.path);
         const isRepo = await git.isRepo(info.path);
-        return { project: info, isRepo, app: this.runner.get(info.path) ?? null };
+        return {
+          project: info,
+          isRepo,
+          app: this.runner.get(info.path) ?? null,
+          services: this.services.list(info.path),
+          browser: this.browser.get(info.path)?.state() ?? null,
+        };
       },
       'projects.createFlutter': (p) => this.projects.createFlutter(String(p.root), String(p.name)),
       'projects.clone': (p) => this.projects.clone(String(p.root), String(p.url), p.name ? String(p.name) : undefined),
@@ -464,6 +524,53 @@ export class RiftServer {
       },
       'app.get': (p) => this.runner.get(this.project(p)) ?? null,
 
+      // services (dev servers and backends)
+      'services.list': (p) => this.services.list(this.project(p)),
+      'services.start': (p) => this.services.start(this.project(p), String(p.name ?? '')),
+      'services.stop': async (p) => {
+        await this.services.stop(this.project(p), String(p.name ?? ''));
+        return this.services.get(this.project(p), String(p.name ?? '')) ?? null;
+      },
+      'services.restart': (p) => this.services.restart(this.project(p), String(p.name ?? '')),
+      'services.logs': (p) => this.services.logs(this.project(p), String(p.name ?? ''), Number(p.limit ?? 500)),
+
+      // web preview (Rift's headless Chrome)
+      'browser.open': (p) =>
+        this.openBrowser(this.project(p), {
+          url: typeof p.url === 'string' && p.url ? p.url : undefined,
+          viewport: p.viewport,
+          quality: p.quality as Quality | undefined,
+          restart: p.restart === true,
+        }),
+      'browser.get': (p) => this.browser.get(this.project(p))?.state() ?? null,
+      'browser.viewport': async (p) => {
+        const page = this.pageOf(p);
+        await page.setViewport(normalizeViewport(p.viewport ?? p, page.viewport));
+        return page.state();
+      },
+      'browser.navigate': async (p) => {
+        const page = this.pageOf(p);
+        await this.navigate(page, normalizeUrl(String(p.url ?? ''), page.url));
+        return page.state();
+      },
+      'browser.back': async (p) => {
+        const page = this.pageOf(p);
+        await page.back();
+        return page.state();
+      },
+      'browser.reload': async (p) => {
+        const page = this.pageOf(p);
+        await page.reload();
+        return page.state();
+      },
+      'browser.console': (p) => this.pageOf(p).console(p.clear === true),
+      'browser.close': async (p) => {
+        const project = this.project(p);
+        if (this.streams.currentPage()?.project === project) await this.streams.stop();
+        await this.browser.close(project);
+        return { ok: true };
+      },
+
       // stream
       'stream.start': async (p) => {
         const d = await this.devices.find(String(p.deviceId));
@@ -505,6 +612,7 @@ export class RiftServer {
         if (PERMISSION_MODES.includes(p.permissionMode)) this.cfg.permissionMode = p.permissionMode;
         if (typeof p.autoHotReload === 'boolean') this.cfg.autoHotReload = p.autoHotReload;
         if (typeof p.notifications === 'boolean') this.cfg.notifications = p.notifications;
+        if (PREVIEW_MODES.includes(p.previewMode)) this.cfg.previewMode = p.previewMode;
         saveConfig(this.cfg);
         const s = this.publicSettings();
         // Keeps every screen's toggles (e.g. the mute bell in VS Code and the app) in sync.

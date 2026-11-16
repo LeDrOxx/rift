@@ -11,6 +11,7 @@ import 'core/providers.dart';
 import 'core/storage.dart';
 import 'core/theme.dart';
 import 'features/home/home_screen.dart';
+import 'features/onboarding/role_screen.dart';
 import 'features/pair/pair_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/workspace/workspace_screen.dart';
@@ -30,11 +31,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       final atPair = state.matchedLocation == '/pair';
       if (!paired && !atPair) return '/pair${state.uri.hasQuery ? '?${state.uri.query}' : ''}';
       if (paired && atPair) return '/home';
+      // First connection after pairing (or an existing install meeting preview modes): ask once.
+      final atRole = state.matchedLocation == '/onboarding';
+      if (paired && ref.read(needsOnboardingProvider) && !atRole) return '/onboarding';
+      if (atRole && !ref.read(needsOnboardingProvider)) return '/home';
       return null;
     },
     routes: [
       GoRoute(path: '/pair', builder: (_, s) => PairScreen(initialLink: s.uri.queryParameters['link'])),
       GoRoute(path: '/home', builder: (_, _) => const HomeScreen()),
+      GoRoute(path: '/onboarding', builder: (_, _) => const RoleScreen()),
       GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
       GoRoute(
         path: '/w',
@@ -47,6 +53,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     ],
   );
   ref.listen(pairingProvider, (_, _) => router.refresh());
+  ref.listen(needsOnboardingProvider, (_, _) => router.refresh());
   return router;
 });
 

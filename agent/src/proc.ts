@@ -51,6 +51,9 @@ export const TOOLS = {
   flutter: process.env.RIFT_FLUTTER ?? 'flutter',
   idbCompanion: process.env.RIFT_IDB_COMPANION ?? '/opt/homebrew/bin/idb_companion',
   tailscale: process.env.RIFT_TAILSCALE ?? 'tailscale',
+  /** Web preview: Rift's own headless Chrome, and ffmpeg to encode its frames to H.264. */
+  chrome: process.env.RIFT_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ffmpeg: process.env.RIFT_FFMPEG ?? 'ffmpeg',
 };
 
 /**

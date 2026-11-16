@@ -1,0 +1,407 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/models.dart';
+import '../../core/providers.dart';
+import '../../core/rpc_client.dart';
+import '../../core/storage.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
+import '../device/device_keyboard.dart';
+import '../device/mirror_view.dart';
+import '../device/video_client.dart';
+import 'services_panel.dart';
+
+const _presetLabels = {'phone': ('Phone', Icons.smartphone), 'tablet': ('Tablet', Icons.tablet_mac), 'laptop': ('Laptop', Icons.laptop_mac), 'desktop': ('Desktop', Icons.desktop_mac)};
+
+/// Web preview: a page in Rift's headless Chrome on the Mac, streamed live, with a URL bar, a
+/// size picker for responsive checks and the project's dev servers. No simulator or emulator UI.
+class BrowserTab extends ConsumerStatefulWidget {
+  const BrowserTab({super.key, required this.project});
+  final String project;
+  @override
+  ConsumerState<BrowserTab> createState() => _BrowserTabState();
+}
+
+class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAliveClientMixin {
+  BrowserState? _page;
+  bool _streaming = false;
+  bool _busy = false;
+  bool _keyboardOpen = false;
+  String _quality = 'balanced';
+  late final VideoClient _video;
+  late final ServicesModel _services;
+  final _url = TextEditingController();
+  final _urlFocus = FocusNode();
+  StreamSubscription? _sub;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  RiftClient get _c => ref.read(clientProvider)!;
+
+  @override
+  void initState() {
+    super.initState();
+    _video = VideoClient(_c);
+    _services = ServicesModel(_c, widget.project);
+    Prefs.quality().then((q) => _quality = q);
+    _sub = _c.events.listen((e) {
+      _services.onEvent(e);
+      switch (e.type) {
+        case 'browser.state' when e.project == widget.project:
+          _setPage(BrowserState.fromJson(e.map));
+        case 'stream.state':
+          final mine = e.map['kind'] == 'browser' && e.map['project'] == widget.project;
+          if (mine != _streaming) setState(() => _streaming = mine);
+          if (mine && _video.state == 'idle') _video.connect().catchError((_) {});
+          if (mine) _video.knownSize((e.map['width'] as num?)?.toInt() ?? 0, (e.map['height'] as num?)?.toInt() ?? 0);
+      }
+    });
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _video.dispose();
+    _services.dispose();
+    _url.dispose();
+    _urlFocus.dispose();
+    super.dispose();
+  }
+
+  void _setPage(BrowserState s) {
+    setState(() => _page = s);
+    if (!_urlFocus.hasFocus) _url.text = s.url == 'about:blank' ? '' : s.url;
+  }
+
+  Future<void> _refresh() async {
+    try {
+      await _services.refresh();
+      final page = await _c.call('browser.get', {'project': widget.project});
+      final stream = await _c.call('stream.get') as Map;
+      if (!mounted) return;
+      if (page != null) _setPage(BrowserState.fromJson(Map<String, dynamic>.from(page as Map)));
+      setState(() => _streaming = stream['kind'] == 'browser' && stream['project'] == widget.project);
+      if (_streaming) {
+        _video.knownSize((stream['width'] as num?)?.toInt() ?? 0, (stream['height'] as num?)?.toInt() ?? 0);
+        if (_video.state == 'idle') await _video.connect();
+      }
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  Future<void> _guard(Future<void> Function() fn) async {
+    setState(() => _busy = true);
+    try {
+      await fn();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Opens (or re-shows) the project's page and streams it. Also used to load a URL.
+  Future<void> _open({String? url, PageSize? viewport, bool restart = false}) => _guard(() async {
+        final r = await _c.call('browser.open', {
+          'project': widget.project,
+          'url': ?url,
+          'viewport': ?viewport?.toJson(),
+          'quality': _quality,
+          'restart': restart,
+        }, const Duration(seconds: 60)) as Map;
+        _setPage(BrowserState.fromJson(Map<String, dynamic>.from(r)));
+        setState(() => _streaming = true);
+        await _video.connect(force: restart);
+      });
+
+  Future<void> _navigate(String url) async {
+    if (url.trim().isEmpty) return;
+    _urlFocus.unfocus();
+    if (!_streaming) return _open(url: url);
+    await _guard(() async {
+      final r = await _c.call('browser.navigate', {'project': widget.project, 'url': url}) as Map;
+      _setPage(BrowserState.fromJson(Map<String, dynamic>.from(r)));
+    });
+  }
+
+  Future<void> _pageCall(String method) => _guard(() async {
+        HapticFeedback.selectionClick();
+        await _c.call(method, {'project': widget.project});
+      });
+
+  Future<void> _setViewport(PageSize v) async {
+    if (!_streaming) return _open(viewport: v);
+    await _guard(() async {
+      final r = await _c.call('browser.viewport', {'project': widget.project, 'viewport': v.toJson()}) as Map;
+      _setPage(BrowserState.fromJson(Map<String, dynamic>.from(r)));
+    });
+  }
+
+  Future<void> _customSize() async {
+    final cur = _page?.viewport ?? PageSize.presets['laptop']!;
+    final w = TextEditingController(text: '${cur.width}');
+    final h = TextEditingController(text: '${cur.height}');
+    var mobile = cur.mobile;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: const Text('Custom size'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              Expanded(child: TextField(controller: w, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Width'))),
+              const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('×')),
+              Expanded(child: TextField(controller: h, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Height'))),
+            ]),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Mobile'),
+              subtitle: const Text('Mobile user agent and meta viewport', style: TextStyle(fontSize: 12)),
+              value: mobile,
+              onChanged: (v) => set(() => mobile = v),
+            ),
+            const Text('240 to 2560 CSS pixels', style: TextStyle(fontSize: 12, color: RiftColors.textDim)),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Apply')),
+          ],
+        ),
+      ),
+    );
+    final width = int.tryParse(w.text.trim());
+    final height = int.tryParse(h.text.trim());
+    w.dispose();
+    h.dispose();
+    if (ok != true || width == null || height == null) return;
+    await _setViewport(PageSize(width, height, dpr: mobile ? 2 : 1, mobile: mobile));
+  }
+
+  void _rotate() {
+    final v = _page?.viewport;
+    if (v == null) return;
+    _setViewport(PageSize(v.height, v.width, dpr: v.dpr, mobile: v.mobile));
+  }
+
+  Future<void> _setQuality(String q) async {
+    setState(() => _quality = q);
+    await Prefs.setQuality(q);
+    if (_streaming) await _open(restart: false);
+  }
+
+  Future<void> _close() => _guard(() async {
+        await _video.disconnect();
+        await _c.call('browser.close', {'project': widget.project});
+        setState(() {
+          _streaming = false;
+          _page = null;
+          _url.clear();
+        });
+      });
+
+  Widget _menu() => PopupMenuButton<String>(
+        tooltip: 'More',
+        icon: const Icon(Icons.more_vert),
+        onSelected: (v) {
+          if (v == 'refresh') {
+            _open(restart: true);
+          } else if (v == 'close') {
+            _close();
+          } else if (v.startsWith('q:')) {
+            _setQuality(v.substring(2));
+          }
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem(enabled: false, height: 32, child: Text('Video quality', style: TextStyle(fontSize: 12, color: RiftColors.textDim))),
+          for (final (q, label) in const [('low', 'Low (cellular)'), ('balanced', 'Balanced'), ('sharp', 'Sharp')])
+            CheckedPopupMenuItem(value: 'q:$q', checked: _quality == q, child: Text(label)),
+          if (_streaming) ...[
+            const PopupMenuDivider(),
+            const PopupMenuItem(value: 'refresh', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.videocam_outlined), title: Text('Refresh video'))),
+            const PopupMenuItem(value: 'close', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.close), title: Text('Close page'))),
+          ],
+        ],
+      );
+
+  Widget _urlBar() {
+    final p = _page;
+    return Material(
+      color: RiftColors.sidebar,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 0, 4),
+        child: Row(children: [
+          IconButton(
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _busy || !_streaming || p?.canGoBack != true ? null : () => _pageCall('browser.back'),
+          ),
+          Expanded(
+            child: SizedBox(
+              height: 38,
+              child: TextField(
+                controller: _url,
+                focusNode: _urlFocus,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                textInputAction: TextInputAction.go,
+                style: const TextStyle(fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: 'localhost:3000',
+                  isDense: true,
+                  filled: true,
+                  fillColor: RiftColors.bg,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(19), borderSide: BorderSide.none),
+                  prefixIcon: p?.loading == true
+                      ? const Padding(padding: EdgeInsets.all(11), child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)))
+                      : const Icon(Icons.language, size: 18, color: RiftColors.textDim),
+                  prefixIconConstraints: const BoxConstraints(minWidth: 38),
+                ),
+                onSubmitted: _navigate,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Reload',
+            icon: const Icon(Icons.refresh),
+            onPressed: _busy || !_streaming ? null : () => _pageCall('browser.reload'),
+          ),
+          _menu(),
+        ]),
+      ),
+    );
+  }
+
+  Widget _sizeBar() {
+    final v = _page?.viewport;
+    final preset = v?.preset;
+    return Material(
+      color: RiftColors.bg,
+      child: SizedBox(
+        height: 44,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          children: [
+            for (final e in _presetLabels.entries)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  avatar: Icon(e.value.$2, size: 16),
+                  label: Text(e.value.$1, style: const TextStyle(fontSize: 12)),
+                  selected: preset == e.key,
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: _busy ? null : (_) => _setViewport(PageSize.presets[e.key]!),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                avatar: const Icon(Icons.aspect_ratio, size: 16),
+                label: Text(v != null && preset == null ? v.label : 'Custom', style: const TextStyle(fontSize: 12)),
+                selected: v != null && preset == null,
+                showCheckmark: false,
+                visualDensity: VisualDensity.compact,
+                onSelected: _busy ? null : (_) => _customSize(),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Rotate',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.screen_rotation, size: 20),
+              onPressed: _busy || v == null ? null : _rotate,
+            ),
+            if (v != null)
+              Center(child: Padding(padding: const EdgeInsets.only(left: 4, right: 8), child: Text(v.label, style: const TextStyle(fontSize: 12, color: RiftColors.textDim)))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _idle() {
+    return ListenableBuilder(
+      listenable: _services,
+      builder: (context, _) {
+        final running = _services.services.where((s) => s.state == 'running' && s.url != null).toList();
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.web, size: 44, color: RiftColors.textDim),
+              const SizedBox(height: 12),
+              Text(
+                running.isEmpty ? 'Start a dev server below, then open the preview.' : 'Preview ${running.first.shortUrl} in Chrome on your Mac.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: RiftColors.textDim),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _open(url: running.firstOrNull?.url),
+                icon: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow),
+                label: const Text('Open preview'),
+              ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final available = ref.watch(settingsProvider)['browserAvailable'] != false;
+    return Column(children: [
+      _urlBar(),
+      _sizeBar(),
+      const Divider(height: 1),
+      Expanded(
+        child: !available
+            ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('Google Chrome is not installed on the Mac. Install it to use the web preview.', textAlign: TextAlign.center, style: TextStyle(color: RiftColors.textDim)),
+                ),
+              )
+            : ListenableBuilder(
+                listenable: _video,
+                builder: (context, _) => _streaming ? ColoredBox(color: Colors.black, child: MirrorSurface(video: _video)) : _idle(),
+              ),
+      ),
+      if (_streaming && _keyboardOpen) DeviceKeyboardBar(video: _video, onClose: () => setState(() => _keyboardOpen = false)),
+      Material(
+        color: RiftColors.sidebar,
+        child: SafeArea(
+          top: false,
+          child: Row(children: [
+            Expanded(child: ServicesStrip(model: _services, onOpenUrl: (u) => _streaming ? _navigate(u) : _open(url: u))),
+            if (_streaming) ...[
+              IconButton(
+                tooltip: _keyboardOpen ? 'Hide keyboard' : 'Type into the page',
+                icon: Icon(_keyboardOpen ? Icons.keyboard : Icons.keyboard_outlined, color: _keyboardOpen ? RiftColors.accentText : null),
+                onPressed: () => setState(() => _keyboardOpen = !_keyboardOpen),
+              ),
+              IconButton(
+                tooltip: 'Full screen',
+                icon: const Icon(Icons.fullscreen),
+                onPressed: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute(fullscreenDialog: true, builder: (_) => FullscreenMirror(video: _video, platform: 'web', onRefresh: () => _open(restart: true))),
+                ),
+              ),
+            ],
+          ]),
+        ),
+      ),
+    ]);
+  }
+}

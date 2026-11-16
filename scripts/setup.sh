@@ -1,7 +1,7 @@
 #!/bin/bash
 # Rift setup. No Claude usage.
 #   scripts/setup.sh            connectivity only (seconds): Tailscale up, `tailscale serve`, agent running, pairing QR
-#   scripts/setup.sh --install  first time: build the agent, fetch scrcpy-server, install idb-companion + `rift`, then the above
+#   scripts/setup.sh --install  first time: build the agent, fetch scrcpy-server, install idb-companion, ffmpeg + `rift`, then the above
 #   scripts/setup.sh --full     full environment check (rift doctor --full); installs nothing
 set -euo pipefail
 
@@ -46,6 +46,10 @@ install_deps() {
     brew install idb-companion >/dev/null
   fi
   ok "idb_companion"
+
+  # Web preview: Rift's headless Chrome frames are encoded to H.264 with ffmpeg (VideoToolbox).
+  command -v ffmpeg >/dev/null 2>&1 || brew install ffmpeg >/dev/null
+  ok "ffmpeg"
 
   mkdir -p "$HOME/.local/bin"
   ln -sf "$ROOT/scripts/rift" "$HOME/.local/bin/rift"

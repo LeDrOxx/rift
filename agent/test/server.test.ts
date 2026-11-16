@@ -115,4 +115,29 @@ describe('server', () => {
     expect(status.status).toBe('exhausted');
     c2.ws.close();
   });
+
+  it('stores the preview mode picked at onboarding, broadcasts it and lists services', async () => {
+    const c = new Client();
+    await c.open();
+    const { token } = await c.call('pair.claim', { code: await adminPairCode(), deviceName: 'Web phone' });
+    const hello = await c.call('hello', { protocolVersion: 1, token });
+    expect(hello.settings.previewMode).toBeNull(); // not picked yet: the app shows onboarding
+
+    const s = await c.call('settings.set', { previewMode: 'web' });
+    expect(s.previewMode).toBe('web');
+    await c.call('settings.set', { previewMode: 'tv' }); // ignored
+    expect((await c.call('settings.get')).previewMode).toBe('web');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(c.events.filter((e) => e.type === 'settings.changed').at(-1)?.data.previewMode).toBe('web');
+    const { readFileSync } = await import('node:fs');
+    expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).previewMode).toBe('web');
+
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
+    const opened = await c.call('projects.open', { path: repo });
+    expect(opened.services.services.map((x: any) => [x.name, x.state])).toEqual([['dev', 'stopped']]);
+    expect(opened.browser).toBeNull();
+    await expect(c.call('services.start', { project: repo, name: 'nope' })).rejects.toMatchObject({ code: 'NO_SERVICE' });
+    await expect(c.call('browser.navigate', { project: repo, url: 'http://localhost:1' })).rejects.toMatchObject({ code: 'NO_PAGE' });
+    c.ws.close();
+  });
 });

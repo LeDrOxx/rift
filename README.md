@@ -1,21 +1,22 @@
 # Rift
 
-Code on your Mac from your iPhone, from any network. You can chat with Claude Code, review the changed files, and watch and control the iOS Simulator or Android emulator live, all in one app.
+Code on your Mac from your iPhone, from any network. You can chat with Claude Code, review the changed files, and watch and control the iOS Simulator or Android emulator live, all in one app. For web projects you instead run your dev servers and backends and get a live Chrome preview of the page at phone, tablet, laptop or desktop size.
 
 ```
 iPhone (Rift app) ──Tailscale──► Mac: rift agent ──► Claude Agent SDK (your Claude login)
-   Chat · Changes · Device          git snapshots · flutter run · idb / scrcpy → WebRTC
+   Chat · Changes · Preview         git snapshots · flutter run / dev servers · idb / scrcpy / headless Chrome → WebRTC
 ```
 
 - **Your Claude subscription, no API keys.** The agent removes API-key variables from Claude's environment and refuses to run if a key would be used.
 - **Quota guard.** When the plan limit is hit, or the account would start using extra paid usage, prompting stops and your phone is notified. It resumes only after the reset time.
 - **Mirroring works with the Mac locked.** Video comes from the simulator or emulator itself (idb_companion / scrcpy-server), not from the Mac screen.
+- **Web projects too.** At onboarding you pick what you build (mobile, web or both). Web projects get their `dev` scripts (or `.rift/services.json`) as start/stop buttons with logs, and a Chrome page on the Mac streamed to the phone, with a size picker for responsive checks. Claude can read the page's console errors and take screenshots.
 - **Routine actions use no quota.** Boot, run, hot reload, diffs, commit and push are buttons. Auto hot reload runs after Claude edits Dart files.
 
 ## Setup
 
 **Prerequisites:**
-- macOS with Xcode, Flutter, the Android SDK (optional) and Node 22+.
+- macOS with Node 22+. For mobile: Xcode, Flutter and the Android SDK (optional). For web: Google Chrome and ffmpeg (`--install` adds ffmpeg).
 - Claude Code logged in (`claude`, then `/login`).
 - Tailscale on the Mac and the iPhone, logged in to the same account, with **HTTPS Certificates** enabled at login.tailscale.com/admin/dns.
 
@@ -50,8 +51,9 @@ iPhone (Rift app) ──Tailscale──► Mac: rift agent ──► Claude Agen
 
 ## Layout
 - `agent/`: TypeScript daemon (`src/server.ts` RPC, `sessions.ts` Claude, `quota.ts`, `git.ts`, `stream/` video)
-- `app/`: Flutter app (`lib/features/{pair,home,chat,changes,device,settings}`)
+- `agent/src/services.ts`: dev servers and backends; `stream/browser.ts` + `browserSource.ts`: the web preview (Chrome over CDP → ffmpeg → H.264)
+- `app/`: Flutter app (`lib/features/{pair,onboarding,home,chat,changes,device,preview,settings}`)
 - `protocol/PROTOCOL.md`: wire protocol
 - `scripts/`: setup, reinstall, uninstall
 
-Development: `cd agent && npm test` (17 tests) · `npx tsx dev/stream-loopback.mts <ios|android> <id>` (video pipeline without a phone) · `cd app && flutter analyze`.
+Development: `cd agent && npm test` (65 tests) · `npx tsx dev/stream-loopback.mts <ios|android> <id>` or `web <phone|tablet|laptop|desktop>` (video pipeline without a phone) · `cd app && flutter analyze`.

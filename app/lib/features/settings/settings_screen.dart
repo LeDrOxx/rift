@@ -13,6 +13,7 @@ import '../../core/storage.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../chat/usage_gauge.dart';
+import '../onboarding/role_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -118,6 +119,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           leading: Icon(Icons.info_outline, size: 18),
           title: Text('To never pay beyond your plan, keep "extra usage" off in claude.ai settings. Rift also stops when it sees extra usage start.', style: TextStyle(fontSize: 12, color: RiftColors.textDim)),
         ),
+        if (s.containsKey('previewMode')) ...[
+          const SectionHeader('Preview'),
+          ListTile(
+            title: const Text('I build'),
+            subtitle: Text(
+              previewModes.where((m) => m.value == ref.watch(previewModeProvider)).first.subtitle,
+              style: const TextStyle(fontSize: 12),
+            ),
+            trailing: DropdownButton<String>(
+              value: ref.watch(previewModeProvider),
+              underline: const SizedBox(),
+              items: [for (final m in previewModes) DropdownMenuItem(value: m.value, child: Text(m.title))],
+              onChanged: (v) => _set({'previewMode': v}),
+            ),
+          ),
+        ],
         const SectionHeader('Claude behaviour'),
         ListTile(
           title: const Text('Permission mode'),

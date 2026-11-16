@@ -8,6 +8,9 @@ export const PROTOCOL_VERSION = 1;
 
 export type PermissionModeSetting = 'default' | 'acceptEdits' | 'auto' | 'plan';
 export const PERMISSION_MODES: readonly PermissionModeSetting[] = ['default', 'acceptEdits', 'auto', 'plan'];
+/** What the preview tab shows: simulators/emulators, a Chrome page, or both (chosen at onboarding). */
+export type PreviewMode = 'mobile' | 'web' | 'both';
+export const PREVIEW_MODES: readonly PreviewMode[] = ['mobile', 'web', 'both'];
 export type EffortSetting = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export const EFFORT_LEVELS: readonly EffortSetting[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -34,6 +37,10 @@ export interface RiftConfig {
   /** Optional estimated-USD ceiling per session (cumulative); Claude stops when it is reached. */
   maxBudgetUsd?: number;
   autoHotReload: boolean;
+  /** Unset until the user picks it on the phone's onboarding screen. */
+  previewMode?: PreviewMode;
+  /** Let the web preview open any http(s) URL, not just the Mac's localhost dev servers. */
+  browserAnyUrl?: boolean;
   /** Optional: require the Tailscale-User-Login header from `tailscale serve` to match. */
   tailscaleLogin?: string;
   /** Hostname printed in the pairing QR (MagicDNS name). Filled by setup.sh. */

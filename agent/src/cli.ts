@@ -120,6 +120,12 @@ async function doctor(full: boolean): Promise<number> {
     add({ name: 'idb_companion', ok: !!idb, detail: idb ? 'installed' : 'missing', fix: 'brew tap facebook/fb && brew trust --formula facebook/fb/idb-companion && brew install idb-companion' });
     const jarOk = existsSync(SCRCPY_JAR) && createHash('sha256').update(readFileSync(SCRCPY_JAR)).digest('hex') === SCRCPY_JAR_SHA256;
     add({ name: 'scrcpy-server', ok: jarOk, detail: jarOk ? 'v5.0.1, checksum OK' : 'missing or checksum mismatch', fix: 'scripts/setup.sh --install' });
+    // Web preview (optional: only needed when the preview mode is Web or Both, so never a failure).
+    const chrome = existsSync(TOOLS.chrome);
+    add({ name: 'Chrome (web preview)', ok: true, detail: chrome ? 'installed' : 'not found — optional, needed for the web preview (or set RIFT_CHROME)' });
+    const ffmpeg = await run(TOOLS.ffmpeg, ['-hide_banner', '-encoders']).catch(() => undefined);
+    const vt = !!ffmpeg?.stdout.includes('h264_videotoolbox');
+    add({ name: 'ffmpeg (web preview)', ok: true, detail: ffmpeg ? `installed${vt ? ', VideoToolbox H.264' : ', software H.264'}` : 'not found — optional, needed for the web preview: brew install ffmpeg' });
     const acct = await readAccount(process.cwd());
     add({ name: 'Claude login', ok: acct.ok, detail: acct.ok ? `${acct.subscriptionType} (${acct.email ?? 'account'}) via subscription, no API key` : (acct.error ?? 'unknown'), fix: 'Run `claude` once and use /login with your Claude account' });
     const envKey = !!process.env.ANTHROPIC_API_KEY;

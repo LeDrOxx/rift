@@ -95,6 +95,19 @@ class SettingsNotifier extends Notifier<Map<String, dynamic>> {
 
 final settingsProvider = NotifierProvider<SettingsNotifier, Map<String, dynamic>>(SettingsNotifier.new);
 
+/// What the preview tab shows: `mobile` (simulators/emulators), `web` (Rift's Chrome) or `both`.
+/// Picked once at onboarding and changeable in Settings; stored on the Mac so every screen agrees.
+final previewModeProvider = Provider<String>((ref) {
+  final m = ref.watch(settingsProvider)['previewMode'];
+  return m is String && const ['mobile', 'web', 'both'].contains(m) ? m : 'mobile';
+});
+
+/// True when the agent supports preview modes and the user hasn't picked one yet.
+final needsOnboardingProvider = Provider<bool>((ref) {
+  final s = ref.watch(settingsProvider);
+  return s.containsKey('previewMode') && s['previewMode'] == null;
+});
+
 /// Plan usage windows (5-hour, weekly…): fetched on connect, pushed by the agent after each turn,
 /// and refreshed every 2 minutes while connected.
 class UsageNotifier extends Notifier<UsageSnapshot?> {

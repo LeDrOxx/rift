@@ -1,12 +1,24 @@
-// Manual check: device → source → VideoPeer → local receiver. Usage: npx tsx dev/stream-loopback.mts <ios|android> <udid|serial>
+// Manual check: device → source → VideoPeer → local receiver.
+// Usage: npx tsx dev/stream-loopback.mts <ios|android> <udid|serial>
+//        npx tsx dev/stream-loopback.mts web <phone|tablet|laptop|desktop> [url]   (Rift's headless Chrome)
 import * as ndc from 'node-datachannel';
+import { ChromeBrowser, VIEWPORT_PRESETS } from '../src/stream/browser.js';
+import { BrowserSource } from '../src/stream/browserSource.js';
 import { IdbSource } from '../src/stream/idbSource.js';
 import { ScrcpySource } from '../src/stream/scrcpySource.js';
 import { VideoPeer } from '../src/stream/webrtc.js';
 const { PeerConnection, Video } = ndc as any;
 
-const [platform, id] = process.argv.slice(2);
-const src = platform === 'ios' ? new IdbSource(id) : new ScrcpySource(id);
+const [platform, id, url] = process.argv.slice(2);
+const browser = platform === 'web' ? new ChromeBrowser() : undefined;
+// A long page, so the swipes below scroll it and the screencast has changes to send.
+const DEMO = 'data:text/html,' + encodeURIComponent('<meta name=viewport content="width=device-width"><body style="font:24px system-ui">' + Array.from({ length: 80 }, (_, i) => `<p style="background:hsl(${i * 9} 70% 80%)">Row ${i}</p>`).join('') + '</body>');
+let page;
+if (browser) {
+  page = await browser.page('/loopback', VIEWPORT_PRESETS[id] ?? VIEWPORT_PRESETS.laptop);
+  await page.send('Page.navigate', { url: url ?? DEMO });
+}
+const src = page ? new BrowserSource(page, () => undefined) : platform === 'ios' ? new IdbSource(id) : new ScrcpySource(id);
 const sender = new VideoPeer({});
 const recv = new PeerConnection('recv', { iceServers: [] });
 let rtp = 0, bytes = 0, frames = 0, keyframes = 0, inputs = 0;
@@ -32,4 +44,5 @@ for (let i = 0; i < 3; i++) {
 }
 await new Promise((r) => setTimeout(r, 1500));
 console.log({ platform, frames, keyframes, rtpPackets: rtp, rtpKB: Math.round(bytes / 1024), swipes: inputs });
-await src.stop(); sender.close(); recv.close(); process.exit(0);
+if (page) console.log('page scrolled to', (await page.send('Runtime.evaluate', { expression: 'scrollY', returnByValue: true })).result.value);
+await src.stop(); await browser?.shutdown(); sender.close(); recv.close(); process.exit(0);

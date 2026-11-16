@@ -20,15 +20,17 @@ Five failed attempts from one address cause a 60-second lockout. Mismatched vers
 | Area | Methods |
 |---|---|
 | status | `status.get`, `app.visibility {foreground}` (notifications are suppressed while a phone is in the foreground) |
-| projects | `projects.list`, `projects.browse {path?}`, `projects.open {path}`, `projects.createFlutter {root,name}`, `projects.clone {root,url,name?}` |
+| projects | `projects.list`, `projects.browse {path?}`, `projects.open {path}` (→ `{project,isRepo,app,services,browser}`), `projects.createFlutter {root,name}`, `projects.clone {root,url,name?}` |
 | files | `fs.list {project,path?}`, `fs.read {project,path}`, `fs.search {project,query,limit?}` → `[{path,dir}]` (for @-mentions) |
 | sessions | `session.list {project}`, `session.start {project,resumeSdkId?}`, `session.resumeLast {project}`, `session.open {id}`, `session.send {id,text,images?,files?,uploads?}`, `session.configure {id,model?,effort?,permissionMode?}` → settings, `session.commands {id}` → `[{name,description,argumentHint}]`, `session.models {id}` → `[{value,resolvedModel?,displayName,description,supportedEffortLevels?}]`, `session.attachment {id,ref}` → `{ref,kind,name,mediaType,size,data}`, `session.interrupt {id}`, `session.history {id,beforeSeq?,limit?}`, `session.close {id}` |
 | interactive | `permission.respond {sessionId,id,decision: allow\|always\|deny,message?}`, `question.answer {sessionId,id,answers}` |
 | changes | `changes.get`, `changes.between {from,to}`, `changes.diff {file,from?,to?}`, `changes.discard {file}` → `{undo}`, `changes.undoDiscard {tree,file}`, `changes.commit {message,files?}`, `changes.push`, `changes.init` (all take `project`) |
 | devices | `devices.list {all?}` (default, per platform: the running simulators/emulators, or the most recently used one when none runs; `all: true` lists every simulator and emulator. `devices.changed` is also pushed when devices start or stop outside Rift), `devices.boot {id,headless?}`, `devices.shutdown {id}` |
 | app | `app.configs {project}` → `{configs:[{name,cwd,program?,mode,args,env}],selected?}` (Dart configurations from `.vscode/launch.json`), `app.run {project,deviceId,release?,config?}` (`config` = launch configuration name, remembered per project; omitted = last picked or first; `''` = none), `app.reload {project,full?}`, `app.stop {project}`, `app.get {project}` |
+| services | `services.list {project}` → `{services:[{name,cwd,command,env,source: rift\|package\|launch,state: starting\|running\|stopped\|crashed,url?,pid?,startedAt?,exitCode?}],errors}`, `services.start {project,name}`, `services.stop {project,name}`, `services.restart {project,name}`, `services.logs {project,name,limit?}` → `[{line,error,ts}]` (see *Services* below) |
+| browser | `browser.open {project,url?,viewport?,quality?,restart?}` → `BrowserState`, `browser.get {project}`, `browser.viewport {project,viewport}`, `browser.navigate {project,url}`, `browser.back {project}`, `browser.reload {project}`, `browser.console {project,clear?}` → `[{ts,kind: console\|exception\|log\|network,level,text,url?}]`, `browser.close {project}` (see *Web preview* below) |
 | stream | `stream.start {deviceId,quality,restart?}` (`restart: true` replaces the capture even if already streaming, e.g. a frozen picture), `stream.stop`, `stream.get`, `stream.connect`, `stream.answer {sdp}`, `stream.ice {candidate,mid}`, `stream.disconnect`, `stream.input {event}` (`event`: touch `{action,x,y,pointer?}`, text `{text}`, key `{key: enter|backspace|tab|escape|up|down|left|right|delete|space}`, button `{button: home|back|lock|volumeUp|volumeDown|rotate|appSwitch}`) |
-| settings | `quota.get`, `settings.get`, `settings.set {permissionMode?,autoHotReload?,notifications?}` (broadcasts `settings.changed` with the new settings; `notifications: false` mutes phone pushes), `devices.paired`, `devices.revoke {id}` |
+| settings | `quota.get`, `settings.get`, `settings.set {permissionMode?,autoHotReload?,notifications?,previewMode?}` (broadcasts `settings.changed` with the new settings; `notifications: false` mutes phone pushes; `previewMode` is `mobile\|web\|both`, `null` until the user picks it at onboarding; settings also carry `browserAvailable`), `devices.paired`, `devices.revoke {id}` |
 
 ## Events
 - **Chat:**
@@ -47,8 +49,20 @@ Five failed attempts from one address cause a 60-second lockout. Mismatched vers
 - **Workspace:**
   - `changes.updated {files}`, `devices.changed`
   - `app.state`, `app.log`, `app.reloaded`
-  - `stream.state`
+  - `stream.state` (`kind: device|browser`; for `browser` also `project`)
+  - `service.state` (a `services.list` item), `service.log {name,line,error}`, `browser.state` (`BrowserState`); all transient and scoped by `project`
   - `ui.navigate {tab}` (Claude booted a device from a prompt)
+
+## Services
+Long-running dev processes (frontend dev server, backend API…), several per project. Sources, in order: `.rift/services.json` (`{"services":[{"name","command":["argv",…],"cwd?","env?","url?"}]}`, which replaces discovery when present; `command` must be an array, never a shell string, and `cwd` must stay in the project), otherwise `dev`/`start`/`serve` scripts from `package.json` at the root and in `frontend/ backend/ web/ client/ server/ api/ app/ site/` (plus `apps/* packages/* services/*` when the root has none), plus `.vscode/launch.json` `node` configurations. The package manager comes from `packageManager` or the lockfile. Each service runs in its own process group (Stop ends its children too). The first local URL a service prints (`http://localhost:5173/`, `0.0.0.0` becomes `localhost`) becomes its `url` and moves it to `running`.
+
+## Web preview
+Rift runs its own headless Chrome (profile in `~/.rift/chrome-profile`), driven over `--remote-debugging-pipe`, so no debugging port is opened. Each project has one page; pages survive switching projects. `browser.open` creates or reuses the page and streams it through the same WebRTC peer as devices (one stream at a time). Without `url`, a blank page goes to the project's running dev server, and it also follows automatically when a service first reports its URL.
+
+- `BrowserState`: `{project,url,title,canGoBack,loading,viewport}`.
+- `viewport`: a preset `phone` (390×844 @3, mobile) · `tablet` (820×1180 @2, mobile) · `laptop` (1280×800) · `desktop` (1440×900), or `{width,height,dpr?,mobile?}` clamped to 240–2560. `mobile` defaults to `width < 768`. Touch emulation is always on, so drags scroll.
+- URLs are limited to `http(s)://localhost`, `127.0.0.1`, `[::1]` and `*.localhost` (`URL_NOT_ALLOWED`) unless `browserAnyUrl` is set in `~/.rift/config.json`. The phone may send `localhost:3000`, `:3000` or `/path`.
+- Input uses the same `InputEvent`s: touch → touch events, text → inserted text, keys → key events; buttons `back` (history back), `home` (the dev server URL) and `rotate` (swap width and height). Other buttons are ignored.
 
 ## Video (WebRTC)
 1. Call `stream.connect`. The agent creates a peer and sends an **offer** via `webrtc.signal`. It contains a send-only H.264 video track (PT 96, packetization-mode 1) and a data channel named `input`.

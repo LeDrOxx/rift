@@ -14,9 +14,10 @@ Monorepo: `agent/` (TypeScript, Node 22+, ESM) and `app/` (Flutter, iOS first). 
 ## Checks
 - Agent: `cd agent && npx tsc -p . --noEmit && RIFT_SKIP_ACCOUNT=1 npm test`
 - App: `cd app && flutter analyze`
-- Video pipeline without a phone: `cd agent && npx tsx dev/stream-loopback.mts ios <udid>` (or `android emulator-5554`)
+- Video pipeline without a phone: `cd agent && npx tsx dev/stream-loopback.mts ios <udid>` (or `android emulator-5554`, or `web phone`)
 
 ## Gotchas
 - scrcpy-server and our client must match exactly (v5.0.1, SHA-256 pinned in `stream/scrcpySource.ts` and `scripts/setup.sh`).
 - node-datachannel's ESM build has no default export, so use named imports. Keep JS references to tracks and channels or they get garbage-collected.
+- Web preview: Rift's Chrome is driven over `--remote-debugging-pipe` (no port). Keep it that way. Screencast frames only come on change, so `BrowserSource` re-feeds the last JPEG at a steady rate to keep ffmpeg's 1 s keyframes flowing; ffmpeg needs `-flush_packets 1` or frames stall in the pipe buffer.
 - Flutter debug builds launched without `flutter run` show a white screen in the simulator. Use `flutter run` or a release build.

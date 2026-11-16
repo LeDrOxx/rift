@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
+import '../../core/storage.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../changes/changes_tab.dart';
@@ -13,6 +14,7 @@ import '../chat/chat_controller.dart';
 import '../chat/chat_tab.dart';
 import '../chat/usage_gauge.dart';
 import '../device/device_tab.dart';
+import '../preview/browser_tab.dart';
 
 const _tabs = ['chat', 'changes', 'device'];
 
@@ -32,12 +34,17 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   String? _error;
   TurnRange? _turn;
   String? _navDevice;
+  /// Which preview shows when the preview mode is "both" (`device` or `browser`).
+  String _previewKind = 'device';
   StreamSubscription? _nav;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _open());
+    Prefs.previewKind(widget.project).then((k) {
+      if (k != null && mounted) setState(() => _previewKind = k);
+    });
   }
 
   Future<void> _open({String? sessionId, String? resumeSdkId, bool fresh = false}) async {
@@ -62,11 +69,46 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         final tab = _tabs.indexOf(e.map['tab'] as String? ?? '');
         if (tab >= 0) setState(() => _tab = tab);
         _navDevice = e.map['deviceId'] as String?;
+        // Claude opened the web preview (or booted a device): show that preview when both are on.
+        final kind = e.map['preview'] == 'browser' ? 'browser' : (_navDevice != null ? 'device' : null);
+        if (kind != null) _setPreviewKind(kind);
       });
       setState(() => _error = null);
     } catch (e) {
       setState(() => _error = e.toString());
     }
+  }
+
+  void _setPreviewKind(String kind) {
+    if (kind == _previewKind) return;
+    setState(() => _previewKind = kind);
+    Prefs.setPreviewKind(widget.project, kind);
+  }
+
+  /// The preview tab, by the user's preview mode: devices, the browser, or a switch between them.
+  /// Only one is built at a time: they share this connection's single video peer.
+  Widget _preview(ProjectInfo info, String mode) {
+    final kind = mode == 'both' ? _previewKind : (mode == 'web' ? 'browser' : 'device');
+    final tab = kind == 'browser'
+        ? BrowserTab(key: ValueKey('browser:${info.path}'), project: info.path)
+        : DeviceTab(key: ValueKey('device:${info.path}'), project: info.path, isFlutter: info.kind == 'flutter', preferDeviceId: _navDevice);
+    if (mode != 'both') return tab;
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+        child: SegmentedButton<String>(
+          showSelectedIcon: false,
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          segments: const [
+            ButtonSegment(value: 'device', icon: Icon(Icons.phone_iphone, size: 16), label: Text('Device')),
+            ButtonSegment(value: 'browser', icon: Icon(Icons.language, size: 16), label: Text('Browser')),
+          ],
+          selected: {kind},
+          onSelectionChanged: (s) => _setPreviewKind(s.first),
+        ),
+      ),
+      Expanded(child: tab),
+    ]);
   }
 
   @override
@@ -137,6 +179,8 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       if (next == ConnState.connected && _chat == null) _open();
     });
     final info = _info;
+    final mode = ref.watch(previewModeProvider);
+    final web = mode == 'web';
     return Scaffold(
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -169,17 +213,21 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                     }),
                   ),
                   ChangesTab(project: info.path, turn: _turn, onClearTurn: () => setState(() => _turn = null)),
-                  DeviceTab(project: info.path, isFlutter: info.kind == 'flutter', preferDeviceId: _navDevice),
+                  _preview(info, mode),
                 ]),
         ),
       ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'Chat'),
-          NavigationDestination(icon: Icon(Icons.difference_outlined), selectedIcon: Icon(Icons.difference), label: 'Changes'),
-          NavigationDestination(icon: Icon(Icons.phone_iphone_outlined), selectedIcon: Icon(Icons.phone_iphone), label: 'Device'),
+        destinations: [
+          const NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'Chat'),
+          const NavigationDestination(icon: Icon(Icons.difference_outlined), selectedIcon: Icon(Icons.difference), label: 'Changes'),
+          NavigationDestination(
+            icon: Icon(web ? Icons.web_outlined : Icons.phone_iphone_outlined),
+            selectedIcon: Icon(web ? Icons.web : Icons.phone_iphone),
+            label: mode == 'mobile' ? 'Device' : 'Preview',
+          ),
         ],
       ),
     );

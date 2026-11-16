@@ -184,3 +184,89 @@ class UsageSnapshot {
         stale: j['stale'] == true,
       );
 }
+
+/// A dev server or backend the agent runs for a web project (`services.*`).
+class ServiceInfo {
+  ServiceInfo({required this.name, required this.cwd, required this.command, required this.state, required this.source, this.url, this.exitCode});
+  final String name;
+  final String cwd;
+  final List<String> command;
+  final String state; // starting | running | stopped | crashed
+  final String source; // rift | package | launch
+  final String? url;
+  final int? exitCode;
+
+  bool get active => state == 'starting' || state == 'running';
+
+  /// `localhost:5173` for chips.
+  String? get shortUrl {
+    final u = url == null ? null : Uri.tryParse(url!);
+    return u == null ? null : '${u.host}:${u.port}';
+  }
+
+  factory ServiceInfo.fromJson(Map<String, dynamic> j) => ServiceInfo(
+        name: j['name'] as String,
+        cwd: j['cwd'] as String? ?? '',
+        command: [for (final a in (j['command'] as List?) ?? const []) a.toString()],
+        state: j['state'] as String? ?? 'stopped',
+        source: j['source'] as String? ?? 'package',
+        url: j['url'] as String?,
+        exitCode: (j['exitCode'] as num?)?.toInt(),
+      );
+}
+
+/// Size of the web preview page (CSS pixels).
+class PageSize {
+  const PageSize(this.width, this.height, {this.dpr = 1, this.mobile = false});
+  final int width;
+  final int height;
+  final double dpr;
+  final bool mobile;
+
+  static const presets = <String, PageSize>{
+    'phone': PageSize(390, 844, dpr: 3, mobile: true),
+    'tablet': PageSize(820, 1180, dpr: 2, mobile: true),
+    'laptop': PageSize(1280, 800),
+    'desktop': PageSize(1440, 900),
+  };
+
+  /// The preset this size matches, in either orientation.
+  String? get preset {
+    for (final e in presets.entries) {
+      final p = e.value;
+      if ((p.width == width && p.height == height) || (p.width == height && p.height == width)) return e.key;
+    }
+    return null;
+  }
+
+  String get label => '$width×$height';
+
+  Map<String, dynamic> toJson() => {'width': width, 'height': height, 'dpr': dpr, 'mobile': mobile};
+
+  factory PageSize.fromJson(Map<String, dynamic>? j) => j == null
+      ? presets['laptop']!
+      : PageSize(
+          (j['width'] as num?)?.toInt() ?? 1280,
+          (j['height'] as num?)?.toInt() ?? 800,
+          dpr: (j['dpr'] as num?)?.toDouble() ?? 1,
+          mobile: j['mobile'] == true,
+        );
+}
+
+/// The project's page in Rift's Chrome (`browser.state`).
+class BrowserState {
+  BrowserState({required this.url, required this.title, required this.canGoBack, required this.loading, required this.viewport});
+  final String url;
+  final String title;
+  final bool canGoBack;
+  final bool loading;
+  final PageSize viewport;
+
+  factory BrowserState.fromJson(Map<String, dynamic> j) => BrowserState(
+        url: j['url'] as String? ?? 'about:blank',
+        title: j['title'] as String? ?? '',
+        canGoBack: j['canGoBack'] == true,
+        loading: j['loading'] == true,
+        viewport: PageSize.fromJson((j['viewport'] as Map?)?.cast<String, dynamic>()),
+      );
+}

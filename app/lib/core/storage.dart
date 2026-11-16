@@ -38,4 +38,7 @@ class Prefs {
   static Future<void> setFaceIdLock(bool v) async => (await SharedPreferences.getInstance()).setBool('faceIdLock', v);
   static Future<String> quality() async => (await SharedPreferences.getInstance()).getString('quality') ?? 'balanced';
   static Future<void> setQuality(String v) async => (await SharedPreferences.getInstance()).setString('quality', v);
+  /// With preview mode "both": the last preview (`device` or `browser`) shown for a project.
+  static Future<String?> previewKind(String project) async => (await SharedPreferences.getInstance()).getString('previewKind:$project');
+  static Future<void> setPreviewKind(String project, String v) async => (await SharedPreferences.getInstance()).setString('previewKind:$project', v);
 }
