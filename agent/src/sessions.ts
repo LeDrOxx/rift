@@ -222,6 +222,7 @@ export class Session {
         stderr: (d) => this.mgr.log(`[claude ${this.id.slice(0, 6)}] ${d.trimEnd()}`),
       },
     });
+    this.mgr.log(`[claude ${this.id.slice(0, 6)}] start model=${pinModel(cfg.model)} effort=${cfg.effort ?? 'auto'}${this.sdkSessionId ? ' (resume)' : ''}`);
     void this.loop();
     this.setState('idle');
   }
@@ -273,6 +274,13 @@ export class Session {
     this.publish('session.settings', this.settings());
   }
 
+  /** Switches the running Claude's effort; takes effect from its next request. */
+  private async applyEffort(effort: EffortSetting | undefined): Promise<void> {
+    if (this.state === 'closed' || !this.q) return;
+    await this.q.applyFlagSettings({ effortLevel: effort ?? null });
+    this.effort = effort;
+  }
+
   /**
    * Live-switches model, effort or permission mode (the composer pickers). Model and effort are
    * also remembered as the defaults for new sessions, like Claude Code's own pickers.
@@ -297,10 +305,17 @@ export class Session {
     if (p.effort !== undefined) {
       const effort = p.effort ? (String(p.effort) as EffortSetting) : undefined;
       if (effort && !EFFORT_LEVELS.includes(effort)) throw new RpcError('BAD_EFFORT', `Unknown effort ${p.effort}`);
-      await this.q.applyFlagSettings({ effortLevel: effort ?? null });
-      this.effort = effort;
+      await this.applyEffort(effort);
       cfg.effort = effort;
       save = true;
+      // One effort everywhere: other open sessions follow, so no picker shows a stale value and new
+      // sessions start with exactly what the picker shows.
+      for (const other of this.mgr.liveSessions()) {
+        if (other !== this && other.effort !== effort) {
+          await other.applyEffort(effort).then(() => other.publishSettings(), (e) => this.mgr.log(`[claude ${other.id.slice(0, 6)}] effort change failed: ${(e as Error).message}`));
+        }
+      }
+      this.mgr.log(`[claude ${this.id.slice(0, 6)}] effort=${effort ?? 'auto'} (all sessions)`);
     }
     if (save) saveConfig(cfg);
     this.publishSettings();
