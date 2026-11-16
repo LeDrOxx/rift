@@ -1,46 +1,37 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { EventBus } from './events.js';
-import { launchArgs, readLaunchConfigs, type LaunchConfig } from './launchConfigs.js';
-import { TOOLS, toolEnv } from './proc.js';
-import { RpcError } from './rpcError.js';
+import type { Device } from '../devices.js';
+import { launchArgs, readLaunchConfigs, type LaunchConfig } from '../launchConfigs.js';
+import { TOOLS, toolEnv } from '../proc.js';
+import { RpcError } from '../rpcError.js';
+import { RunnerBase } from './base.js';
+import type { AppRunner, RunCaps, RunningApp, RunOpts } from './types.js';
 
-export type AppState = 'starting' | 'running' | 'reloading' | 'stopped' | 'failed';
+type Entry = { info: RunningApp; proc: ChildProcessWithoutNullStreams; nextId: number; waiters: Map<number, (r: any) => void> };
 
-export interface RunningApp {
-  project: string;
-  deviceId: string;
-  appId?: string;
-  state: AppState;
-  /** Launch configuration name from .vscode/launch.json, if one was used. */
-  config?: string;
-  dtdUri?: string;
-  vmServiceUri?: string;
-  startedAt: number;
-}
+const CAPS: RunCaps = { hotReload: true, restart: true, rebuild: false };
 
 /**
  * Drives `flutter run --machine` (the daemon JSON-RPC protocol on stdin/stdout) so hot reload and
  * restart are buttons, not prompts. One running app per project.
  */
-export class FlutterRunner {
-  private apps = new Map<string, { info: RunningApp; proc: ChildProcessWithoutNullStreams; nextId: number; waiters: Map<number, (r: any) => void> }>();
+export class FlutterRunner extends RunnerBase<Entry> implements AppRunner {
+  readonly kind = 'flutter' as const;
 
-  /** Last launch configuration picked per project, so the next Run (or Claude's run_app) reuses it. */
-  private picked = new Map<string, string>();
+  detect(project: string): boolean {
+    return existsSync(join(project, 'pubspec.yaml'));
+  }
 
-  constructor(private bus: EventBus) {}
+  wantsAutoReload(paths: string[]): boolean {
+    return paths.some((p) => p.endsWith('.dart'));
+  }
 
   /** The project's Dart launch configurations and the one Run will use. */
   configs(project: string): { configs: LaunchConfig[]; selected?: string } {
     const configs = readLaunchConfigs(project);
     const want = this.picked.get(project);
     return { configs, selected: configs.find((c) => c.name === want)?.name ?? configs[0]?.name };
-  }
-
-  get(project: string): RunningApp | undefined {
-    return this.apps.get(project)?.info;
   }
 
   list(): RunningApp[] {
@@ -51,7 +42,8 @@ export class FlutterRunner {
    * `config` names a launch.json configuration; omitted = the last one picked (or the first).
    * Pass `config: ''` to run without one.
    */
-  async run(project: string, deviceId: string, opts: { release?: boolean; config?: string } = {}): Promise<RunningApp> {
+  async run(project: string, device: Device, opts: RunOpts = {}): Promise<RunningApp> {
+    const deviceId = device.platform === 'android' ? (device.serial ?? device.id) : device.id;
     const { configs, selected } = this.configs(project);
     const name = opts.config ?? selected;
     const cfg: LaunchConfig | undefined = name ? configs.find((c) => c.name === name) : undefined;
@@ -68,24 +60,12 @@ export class FlutterRunner {
     if (cfg) args.push(...launchArgs(cfg));
     if (opts.release && !args.includes('--release')) args.push('--release');
     const proc = spawn(TOOLS.flutter, args, { cwd, env: { ...toolEnv(), ...cfg?.env } });
-    const info: RunningApp = { project, deviceId, config: cfg?.name, state: 'starting', startedAt: Date.now() };
+    const info: RunningApp = { project, kind: 'flutter', caps: { ...CAPS }, deviceId, config: cfg?.name, state: 'starting', startedAt: Date.now() };
     const entry = { info, proc, nextId: 1, waiters: new Map<number, (r: any) => void>() };
     this.apps.set(project, entry);
     this.emitState(info);
 
-    let buf = '';
-    proc.stdout.setEncoding('utf8');
-    proc.stdout.on('data', (chunk: string) => {
-      buf += chunk;
-      let nl: number;
-      while ((nl = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, nl).trim();
-        buf = buf.slice(nl + 1);
-        this.onLine(entry, line);
-      }
-    });
-    proc.stderr.setEncoding('utf8');
-    proc.stderr.on('data', (d: string) => this.log(project, d, true));
+    this.pipe(project, proc, (line) => this.onLine(entry, line.trim()));
     proc.on('exit', (code) => {
       info.state = code === 0 || info.state === 'stopped' ? 'stopped' : 'failed';
       this.emitState(info);
@@ -194,15 +174,5 @@ export class FlutterRunner {
 
   stopAll(): void {
     for (const e of this.apps.values()) e.proc.kill('SIGTERM');
-  }
-
-  private emitState(info: RunningApp): void {
-    this.bus.publish('app.state', { ...info }, { project: info.project });
-  }
-
-  private log(project: string, text: string, error = false): void {
-    for (const line of String(text).split('\n')) {
-      if (line.trim()) this.bus.publish('app.log', { line: line.slice(0, 2000), error }, { project });
-    }
   }
 }

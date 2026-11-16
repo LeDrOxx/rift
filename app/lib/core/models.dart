@@ -130,12 +130,15 @@ class SessionSummary {
 }
 
 class RunningApp {
-  RunningApp({required this.deviceId, required this.state, this.dtdUri});
+  RunningApp({required this.deviceId, required this.state, this.kind = 'flutter', this.dtdUri});
   final String deviceId;
   final String state; // starting running reloading stopped failed
+  /// flutter | react-native | ios | android (older agents only ran Flutter and omit it).
+  final String kind;
   final String? dtdUri;
 
-  factory RunningApp.fromJson(Map<String, dynamic> j) => RunningApp(deviceId: j['deviceId'] as String, state: j['state'] as String, dtdUri: j['dtdUri'] as String?);
+  factory RunningApp.fromJson(Map<String, dynamic> j) =>
+      RunningApp(deviceId: j['deviceId'] as String, state: j['state'] as String, kind: j['kind'] as String? ?? 'flutter', dtdUri: j['dtdUri'] as String?);
 
   bool get active => state == 'starting' || state == 'running' || state == 'reloading';
 }

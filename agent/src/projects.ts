@@ -5,11 +5,12 @@ import type { DatabaseSync } from 'node:sqlite';
 import { expandHome, type RiftConfig } from './config.js';
 import { run, runOk, TOOLS } from './proc.js';
 import { RpcError } from './rpcError.js';
+import { gradleRoot, reactNativeFlavor, xcodeContainer } from './runners/detect.js';
 
 export interface ProjectInfo {
   path: string;
   name: string;
-  kind: 'flutter' | 'node' | 'git' | 'folder';
+  kind: 'flutter' | 'react-native' | 'native' | 'node' | 'git' | 'folder';
   branch?: string;
   dirty?: boolean;
   lastOpened?: number;
@@ -17,10 +18,13 @@ export interface ProjectInfo {
   source: 'recent' | 'claude' | 'scan';
 }
 
-const MARKERS: Array<[string, ProjectInfo['kind']]> = [
-  ['pubspec.yaml', 'flutter'],
-  ['package.json', 'node'],
-  ['.git', 'git'],
+/** Checked in order; the first match wins (a Flutter app has ios/ and android/ folders too). */
+const MARKERS: Array<[(dir: string) => boolean, ProjectInfo['kind']]> = [
+  [(d) => existsSync(join(d, 'pubspec.yaml')), 'flutter'],
+  [(d) => reactNativeFlavor(d) !== null, 'react-native'],
+  [(d) => xcodeContainer(d) !== null || gradleRoot(d) !== null, 'native'],
+  [(d) => existsSync(join(d, 'package.json')), 'node'],
+  [(d) => existsSync(join(d, '.git')), 'git'],
 ];
 
 export class Projects {
@@ -58,7 +62,7 @@ export class Projects {
   }
 
   kindOf(dir: string): ProjectInfo['kind'] | null {
-    for (const [file, kind] of MARKERS) if (existsSync(join(dir, file))) return kind;
+    for (const [test, kind] of MARKERS) if (test(dir)) return kind;
     return null;
   }
 

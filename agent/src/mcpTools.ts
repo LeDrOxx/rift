@@ -2,7 +2,7 @@ import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { Devices } from './devices.js';
 import type { EventBus } from './events.js';
-import type { FlutterRunner } from './flutterRun.js';
+import type { AppRunners } from './runners/index.js';
 import { runBuffer, TOOLS } from './proc.js';
 import type { ServiceRunner } from './services.js';
 import type { Session } from './sessions.js';
@@ -17,7 +17,7 @@ const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
  */
 export interface McpDeps {
   devices: Devices;
-  runner: FlutterRunner;
+  runner: AppRunners;
   streams: StreamManager;
   bus: EventBus;
   services: ServiceRunner;
@@ -55,31 +55,32 @@ export function riftMcpServer(deps: McpDeps) {
         ),
         tool(
           'run_app',
-          'Run the current Flutter project on a booted device (flutter run, managed by Rift so hot reload works).',
+          'Build and run the current project (Flutter, React Native/Expo, or native iOS/Android) on a booted device, managed by Rift so reload and logs work. Returns once the build has started; check app_status.',
           { device_id: z.string().describe('Booted device id from list_devices') },
           async ({ device_id }) => {
             const d = await deps.devices.find(device_id);
-            const target = d.platform === 'android' ? (d.serial ?? d.id) : d.id;
-            const app = await deps.runner.run(session.project, target);
+            const app = await deps.runner.run(session.project, d);
             await deps.streams.start(d).catch(() => undefined);
             deps.bus.publish('ui.navigate', { tab: 'device', deviceId: d.id }, { sessionId: session.id, project: session.project });
-            return text(`flutter run started on ${d.name} (state: ${app.state}). Logs stream to the Rift app.${app.dtdUri ? ` DTD: ${app.dtdUri}` : ''}`);
+            return text(`${app.kind} app starting on ${d.name} (state: ${app.state}). Logs stream to the Rift app.${app.dtdUri ? ` DTD: ${app.dtdUri}` : ''}`);
           },
         ),
         tool(
           'hot_reload',
-          'Hot reload (or hot restart with full=true) the Flutter app Rift is running for this project.',
-          { full: z.boolean().optional().describe('true = hot restart') },
+          'Reload the app Rift is running. Flutter: hot reload, full=true hot restart. React Native: reload JS, full=true rebuild and reinstall (needed after native changes). Native iOS/Android: relaunch, full=true rebuild and reinstall.',
+          { full: z.boolean().optional().describe('true = the heavier action (hot restart / rebuild)') },
           async ({ full }) => {
             const r = await deps.runner.reload(session.project, !!full);
-            return text(r.ok ? `${full ? 'Hot restart' : 'Hot reload'} done.` : `Reload reported: ${r.message ?? 'error'}`);
+            const kind = deps.runner.get(session.project)?.kind;
+            const what = kind === 'flutter' || !kind ? (full ? 'Hot restart' : 'Hot reload') : (r.message ?? 'Reload');
+            return text(r.ok ? `${what} done.` : `Reload reported: ${r.message ?? 'error'}`);
           },
         ),
-        tool('stop_app', 'Stop the Flutter app Rift is running for this project.', {}, async () => {
+        tool('stop_app', 'Stop the app Rift is running for this project.', {}, async () => {
           await deps.runner.stop(session.project);
           return text('Stopped.');
         }),
-        tool('app_status', 'Show whether Rift is running the app for this project, on which device, and its DTD URI.', {}, async () => {
+        tool('app_status', 'Show whether Rift is running the app for this project: kind, state, device (and DTD URI for Flutter).', {}, async () => {
           const a = deps.runner.get(session.project);
           return text(a ? JSON.stringify(a) : 'Not running');
         }),

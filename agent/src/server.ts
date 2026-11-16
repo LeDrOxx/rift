@@ -8,7 +8,11 @@ import { Auth } from './auth.js';
 import { PERMISSION_MODES, PREVIEW_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
 import { Devices } from './devices.js';
 import { EventBus, type RiftEvent } from './events.js';
-import { FlutterRunner } from './flutterRun.js';
+import { AppRunners } from './runners/index.js';
+import { FlutterRunner } from './runners/flutter.js';
+import { ReactNativeRunner } from './runners/reactNative.js';
+import { IosRunner } from './runners/ios.js';
+import { AndroidRunner } from './runners/android.js';
 import * as git from './git.js';
 import { riftMcpServer } from './mcpTools.js';
 import type { NtfyNotifier } from './notify.js';
@@ -47,7 +51,7 @@ export class RiftServer {
   readonly quota: QuotaGuard;
   readonly sessions: SessionManager;
   readonly devices = new Devices();
-  readonly runner: FlutterRunner;
+  readonly runner: AppRunners;
   readonly services: ServiceRunner;
   readonly browser = new ChromeBrowser();
   readonly streams: StreamManager;
@@ -66,7 +70,7 @@ export class RiftServer {
     this.projects = new Projects(db, cfg);
     this.quota = new QuotaGuard(db, this.bus, notifier);
     this.sessions = new SessionManager(db, cfg, this.bus, this.quota, notifier);
-    this.runner = new FlutterRunner(this.bus);
+    this.runner = new AppRunners([new FlutterRunner(this.bus), new ReactNativeRunner(this.bus), new IosRunner(this.bus), new AndroidRunner(this.bus)]);
     this.services = new ServiceRunner(this.bus);
     // A dev server came up: load it if the project's page is blank, shows an error, or shows a
     // lower-ranked service (e.g. the API's JSON before the frontend finished starting).
@@ -312,8 +316,7 @@ export class RiftServer {
 
   private async autoReload(project: string, changed: git.ChangedFile[]): Promise<void> {
     if (!this.cfg.autoHotReload) return;
-    if (!changed.some((f) => f.path.endsWith('.dart'))) return;
-    if (this.runner.get(project)?.state !== 'running') return;
+    if (!this.runner.wantsAutoReload(project, changed.map((f) => f.path))) return;
     const r = await this.runner.reload(project, false).catch((e) => ({ ok: false, message: (e as Error).message }));
     this.bus.publish('app.reloaded', { auto: true, ...r }, { project });
   }
@@ -356,11 +359,6 @@ export class RiftServer {
     const page = this.browser.get(this.project(p));
     if (!page) throw new RpcError('NO_PAGE', 'Open the preview first');
     return page;
-  }
-
-  private async deviceTarget(id: string) {
-    const d = await this.devices.find(id);
-    return { device: d, target: d.platform === 'android' ? (d.serial ?? d.id) : d.id };
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -514,10 +512,10 @@ export class RiftServer {
       },
       'app.run': async (p) => {
         const project = this.project(p);
-        const { target } = await this.deviceTarget(String(p.deviceId));
-        return this.runner.run(project, target, { release: !!p.release, config: typeof p.config === 'string' ? p.config : undefined });
+        const device = await this.devices.find(String(p.deviceId));
+        return this.runner.run(project, device, { release: !!p.release, config: typeof p.config === 'string' ? p.config : undefined });
       },
-      'app.configs': (p) => this.runner.configs(this.project(p)),
+      'app.configs': (p) => this.runner.configs(this.project(p), p.platform === 'ios' || p.platform === 'android' ? p.platform : undefined),
       'app.reload': (p) => this.runner.reload(this.project(p), !!p.full),
       'app.stop': async (p) => {
         await this.runner.stop(this.project(p));

@@ -146,7 +146,7 @@ class _ProjectTile extends StatelessWidget {
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
-    final icon = switch (p.kind) { 'flutter' => Icons.flutter_dash, 'node' => Icons.javascript, 'git' => Icons.source_outlined, _ => Icons.folder_outlined };
+    final icon = switch (p.kind) { 'flutter' => Icons.flutter_dash, 'react-native' || 'native' => Icons.smartphone, 'node' => Icons.javascript, 'git' => Icons.source_outlined, _ => Icons.folder_outlined };
     return ListTile(
       leading: Icon(icon, color: RiftColors.textDim),
       title: Row(children: [

@@ -16,9 +16,10 @@ import 'video_client.dart';
 
 /// Live simulator/emulator + run controls. Buttons here never use Claude quota.
 class DeviceTab extends ConsumerStatefulWidget {
-  const DeviceTab({super.key, required this.project, required this.isFlutter, this.preferDeviceId});
+  const DeviceTab({super.key, required this.project, required this.projectKind, this.preferDeviceId});
   final String project;
-  final bool isFlutter;
+  /// The project's kind from the agent: flutter, react-native and native projects get the run bar.
+  final String projectKind;
   final String? preferDeviceId;
   @override
   ConsumerState<DeviceTab> createState() => _DeviceTabState();
@@ -31,7 +32,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
   DeviceInfo? _picked;
   String _quality = 'balanced';
   RunningApp? _app;
-  /// Launch configurations from the project's .vscode/launch.json (shared with VS Code).
+  /// Run configurations: Flutter launch.json configs (shared with VS Code) or Xcode schemes.
   List<String> _configs = [];
   String? _config;
   String? _streamingId;
@@ -103,7 +104,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
       final r = await _c.call('devices.list') as List;
       final app = await _c.call('app.get', {'project': widget.project});
       final stream = await _c.call('stream.get') as Map;
-      final cfg = widget.isFlutter ? await _c.call('app.configs', {'project': widget.project}).catchError((_) => null) as Map? : null;
+      final cfg = _runnable ? await _c.call('app.configs', {'project': widget.project, 'platform': ?_device?.platform}).catchError((_) => null) as Map? : null;
       setState(() {
         _app = app == null ? null : RunningApp.fromJson(Map<String, dynamic>.from(app as Map));
         _streamingId = (stream['device'] as Map?)?['id'] as String?;
@@ -235,9 +236,22 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
     );
   }
 
-  /// Picks the launch.json configuration Run uses. Changing it while the app runs restarts with it.
+  bool get _runnable => const {'flutter', 'react-native', 'native'}.contains(widget.projectKind);
+
+  /// What the two reload buttons do, by kind: (light action, heavy action) as (icon, tooltip).
+  /// Light = app.reload, heavy = app.reload full.
+  ((IconData, Color?, String), (IconData, Color?, String)) get _reloadActions {
+    final kind = _app?.kind ?? (widget.projectKind == 'native' ? 'native' : widget.projectKind);
+    return switch (kind) {
+      'flutter' => ((Icons.bolt, RiftColors.warning, 'Hot reload'), (Icons.restart_alt, null, 'Hot restart')),
+      'react-native' => ((Icons.refresh, RiftColors.warning, 'Reload JS'), (Icons.build_outlined, null, 'Rebuild and reinstall')),
+      _ => ((Icons.restart_alt, RiftColors.warning, 'Relaunch'), (Icons.build_outlined, null, 'Rebuild and reinstall')),
+    };
+  }
+
+  /// Picks the configuration Run uses. Changing it while the app runs restarts with it.
   Widget _configPicker(bool appActive) => PopupMenuButton<String>(
-        tooltip: 'Launch configuration',
+        tooltip: 'Run configuration',
         enabled: !_busy,
         initialValue: _config,
         onSelected: (name) {
@@ -373,23 +387,19 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
             ),
           ),
         ),
-        if (widget.isFlutter)
+        if (_runnable)
           Material(
             color: RiftColors.bg,
             child: Row(
               children: [
                 const SizedBox(width: 4),
                 _runButton(d),
-                IconButton(
-                  tooltip: 'Hot reload',
-                  icon: const Icon(Icons.bolt, color: RiftColors.warning),
-                  onPressed: _app?.state == 'running' ? () => _guard(() async => _c.call('app.reload', {'project': widget.project})) : null,
-                ),
-                IconButton(
-                  tooltip: 'Hot restart',
-                  icon: const Icon(Icons.restart_alt),
-                  onPressed: _app?.state == 'running' ? () => _guard(() async => _c.call('app.reload', {'project': widget.project, 'full': true})) : null,
-                ),
+                for (final (full, (icon, color, tip)) in [(false, _reloadActions.$1), (true, _reloadActions.$2)])
+                  IconButton(
+                    tooltip: tip,
+                    icon: Icon(icon, color: color),
+                    onPressed: _app?.state == 'running' ? () => _guard(() async => _c.call('app.reload', {'project': widget.project, if (full) 'full': true}, const Duration(minutes: 10))) : null,
+                  ),
                 if (_configs.isNotEmpty) Flexible(child: _configPicker(appActive)),
                 const Spacer(),
                 IconButton(

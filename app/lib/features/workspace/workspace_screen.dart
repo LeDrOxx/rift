@@ -91,7 +91,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     final kind = mode == 'both' ? _previewKind : (mode == 'web' ? 'browser' : 'device');
     final tab = kind == 'browser'
         ? BrowserTab(key: ValueKey('browser:${info.path}'), project: info.path)
-        : DeviceTab(key: ValueKey('device:${info.path}'), project: info.path, isFlutter: info.kind == 'flutter', preferDeviceId: _navDevice);
+        : DeviceTab(key: ValueKey('device:${info.path}'), project: info.path, projectKind: info.kind, preferDeviceId: _navDevice);
     if (mode != 'both') return tab;
     return Column(children: [
       Padding(

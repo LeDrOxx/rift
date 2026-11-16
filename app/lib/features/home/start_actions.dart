@@ -62,7 +62,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
         child: ListView(children: [
           for (final e in entries)
             ListTile(
-              leading: Icon(e['kind'] == 'flutter' ? Icons.flutter_dash : e['kind'] != null ? Icons.source_outlined : Icons.folder_outlined, color: RiftColors.textDim),
+              leading: Icon(e['kind'] == 'flutter' ? Icons.flutter_dash : e['kind'] == 'react-native' || e['kind'] == 'native' ? Icons.smartphone : e['kind'] != null ? Icons.source_outlined : Icons.folder_outlined, color: RiftColors.textDim),
               title: Text(e['name'] as String),
               trailing: e['kind'] != null && !widget.forParent
                   ? TextButton(onPressed: () => Navigator.pop(context, e['path'] as String), child: const Text('Open'))

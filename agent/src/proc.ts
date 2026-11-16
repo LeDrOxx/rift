@@ -1,4 +1,5 @@
 import { execFile, type ExecFileOptions } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -49,6 +50,9 @@ export const TOOLS = {
   xcrun: '/usr/bin/xcrun',
   git: '/usr/bin/git',
   flutter: process.env.RIFT_FLUTTER ?? 'flutter',
+  /** React Native / Expo CLIs run through the project's own node_modules. */
+  npx: process.env.RIFT_NPX ?? 'npx',
+  xcodebuild: '/usr/bin/xcodebuild',
   idbCompanion: process.env.RIFT_IDB_COMPANION ?? '/opt/homebrew/bin/idb_companion',
   tailscale: process.env.RIFT_TAILSCALE ?? 'tailscale',
   /** Web preview: Rift's own headless Chrome, and ffmpeg to encode its frames to H.264. */
@@ -70,5 +74,8 @@ export function toolEnv(): NodeJS.ProcessEnv {
     '/Applications/Tailscale.app/Contents/MacOS',
   ];
   const path = [...new Set([...(process.env.PATH ?? '').split(':'), ...extra])].filter(Boolean).join(':');
-  return { ...process.env, PATH: path, ANDROID_HOME };
+  // Gradle needs a JDK; Android Studio bundles one that terminals usually pick up via JAVA_HOME.
+  const jbr = '/Applications/Android Studio.app/Contents/jbr/Contents/Home';
+  const JAVA_HOME = process.env.JAVA_HOME ?? (existsSync(jbr) ? jbr : undefined);
+  return { ...process.env, PATH: path, ANDROID_HOME, ...(JAVA_HOME ? { JAVA_HOME } : {}) };
 }
