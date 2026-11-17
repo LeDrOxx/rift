@@ -65,6 +65,24 @@ export class AgentController extends EventEmitter {
     return this.installer.registered || (!!v && existsSync(this.installer.paths(v).cli));
   }
 
+  /**
+   * The launch-time install/check (`installer.ensure()`). While the agent isn't answering this
+   * shows as 'starting', so the UI doesn't offer "Start Agent" in the middle of an install.
+   */
+  async ensureInstalled(): Promise<Awaited<ReturnType<AgentInstaller['ensure']>>> {
+    const showBusy = !this.busy && !(await health()).ok;
+    if (showBusy) {
+      this.busy = 'starting';
+      await this.refresh();
+    }
+    try {
+      return await this.installer.ensure();
+    } finally {
+      if (showBusy && this.busy === 'starting') this.busy = undefined;
+      await this.refresh();
+    }
+  }
+
   /** Runs one action with a transitional state shown meanwhile; errors end up in `info.error`. */
   async act(action: 'install' | 'start' | 'stop' | 'restart' | 'update'): Promise<AgentInfo> {
     this.busy = action === 'stop' ? 'stopping' : 'starting';

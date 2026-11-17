@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { appendFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +34,25 @@ function exec(file: string, args: string[], timeout = 30_000): Promise<{ code: n
       resolve({ code: err ? Number((err as any).code ?? 1) || 1 : 0, stdout: String(stdout), stderr: String(stderr) });
     });
   });
+}
+
+/**
+ * Recursive delete that rides out Windows' transient EBUSY/EPERM/ENOTEMPTY (Defender and the
+ * search indexer briefly hold freshly written files); Node retries those only with maxRetries.
+ */
+function rmDir(path: string): Promise<void> {
+  return rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}
+
+async function renameRetry(from: string, to: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    try {
+      return await rename(from, to);
+    } catch (e: any) {
+      if (i >= 10 || !['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(e?.code)) throw e;
+      await sleep(200 * (i + 1));
+    }
+  }
 }
 
 /** a < b for dotted versions. */
@@ -141,7 +160,25 @@ export class AgentInstaller {
    * done, 'installed' after a fresh install or upgrade, 'outdated' when a running agent is older
    * and `upgrade` is false (the caller asks first: restarting ends running Claude turns).
    */
-  async ensure(opts: { upgrade?: boolean } = {}): Promise<'running' | 'installed' | 'outdated' | 'dev'> {
+  ensure(opts: { upgrade?: boolean } = {}): Promise<'running' | 'installed' | 'outdated' | 'dev'> {
+    // One install at a time: the launch-time install and a "Start agent" click used to run
+    // concurrently, both copying into and deleting the same folder (ENOTEMPTY on Windows).
+    const key = opts.upgrade ? 'upgrade' : 'plain';
+    const prev = this.ensuring;
+    if (prev && (prev.key === key || prev.key === 'upgrade')) return prev.p;
+    const p = (async () => {
+      if (prev) await prev.p.catch(() => undefined);
+      return this.doEnsure(opts);
+    })().finally(() => {
+      if (this.ensuring?.p === p) this.ensuring = undefined;
+    });
+    this.ensuring = { key, p };
+    return p;
+  }
+
+  private ensuring?: { key: 'upgrade' | 'plain'; p: Promise<'running' | 'installed' | 'outdated' | 'dev'> };
+
+  private async doEnsure(opts: { upgrade?: boolean }): Promise<'running' | 'installed' | 'outdated' | 'dev'> {
     if (!this.bundled) return 'dev';
     const version = this.bundledVersion!;
     const h = await health();
@@ -151,12 +188,13 @@ export class AgentInstaller {
     const { dir } = this.paths(version);
     if (!existsSync(join(dir, 'agent', 'dist', 'cli.js'))) {
       await mkdir(join(RIFT_DIR, 'runtime'), { recursive: true, mode: 0o700 });
-      const tmp = `${dir}.partial`;
-      await rm(tmp, { recursive: true, force: true });
+      // Copy to a fresh temp folder, then rename into place. A leftover from an earlier attempt is
+      // removed best-effort: on Windows, antivirus/indexer handles can keep it busy for a while.
+      await rmDir(`${dir}.partial`).catch(() => undefined);
+      const tmp = `${dir}.partial-${Date.now()}`;
       await cp(this.bundle, tmp, { recursive: true });
-      await rm(dir, { recursive: true, force: true });
-      await cp(tmp, dir, { recursive: true });
-      await rm(tmp, { recursive: true, force: true });
+      await rmDir(dir);
+      await renameRetry(tmp, dir);
     }
     await this.register(version);
     await this.waitHealthy(version, 30_000);
@@ -178,7 +216,7 @@ export class AgentInstaller {
     const { readdir } = await import('node:fs/promises');
     const root = join(RIFT_DIR, 'runtime');
     for (const v of await readdir(root).catch(() => [] as string[])) {
-      if (v !== keep && !v.endsWith('.partial')) await rm(join(root, v), { recursive: true, force: true }).catch(() => undefined);
+      if (v !== keep) await rmDir(join(root, v)).catch(() => undefined);
     }
   }
 
@@ -358,7 +396,7 @@ export class AgentInstaller {
       await exec('systemctl', ['--user', 'disable', '--now', UNIT]);
       await rm(join(homedir(), '.config', 'systemd', 'user', UNIT), { force: true });
     }
-    await rm(join(RIFT_DIR, 'runtime'), { recursive: true, force: true });
+    await rmDir(join(RIFT_DIR, 'runtime'));
   }
 
   async readLog(lines = 200): Promise<string> {

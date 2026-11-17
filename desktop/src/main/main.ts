@@ -217,7 +217,7 @@ async function agentAction(action: 'install' | 'start' | 'stop' | 'restart' | 'u
 /** First run installs the agent; after an app update, offers to restart the agent onto the new version. */
 async function ensureAgent(): Promise<void> {
   if (agent.dev) return;
-  const r = await agent.installer.ensure().catch((e: Error) => {
+  const r = await agent.ensureInstalled().catch((e: Error) => {
     void dialog.showMessageBox({ type: 'error', message: 'The Rift agent could not be installed', detail: `${e.message}\n\nOpen Logs in Rift for details.` });
     return undefined;
   });
