@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
+import '../../core/speech.dart';
 import '../../core/storage.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -183,6 +184,8 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     final info = _info;
     final mode = ref.watch(previewModeProvider);
     final web = mode == 'web';
+    // Replies are read aloud only while the chat tab is the one on screen.
+    _chat?.speechActive = _tab == 0 && Host.claudeReady;
     return Scaffold(
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -194,6 +197,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             IconButton(tooltip: 'Browse files', icon: const Icon(Icons.folder_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileBrowser(project: info.path)))),
           if (_tab == 0 && Host.claudeReady) ...[
             const UsageGauge(),
+            const _SpeakButton(),
             const _MuteButton(),
             IconButton(tooltip: 'Sessions', icon: const Icon(Icons.history), onPressed: info == null ? null : _sessions),
             IconButton(tooltip: 'New session', icon: const Icon(Icons.add_comment_outlined), onPressed: info == null ? null : _newSession),
@@ -236,6 +240,28 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             label: mode == 'mobile' ? 'Device' : 'Preview',
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Turns reading replies aloud on or off (a phone-only setting, also in Settings › Chat).
+/// While a reply is being spoken, a tap just stops it.
+class _SpeakButton extends StatelessWidget {
+  const _SpeakButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final s = SpeechService.instance;
+    return ListenableBuilder(
+      listenable: s,
+      builder: (context, _) => IconButton(
+        tooltip: s.speaking ? 'Stop reading' : (s.enabled ? 'Stop reading replies aloud' : 'Read replies aloud'),
+        icon: Icon(
+          s.speaking ? Icons.stop_circle_outlined : (s.enabled ? Icons.volume_up_outlined : Icons.volume_off_outlined),
+          color: s.enabled ? null : RiftColors.secondary,
+        ),
+        onPressed: () => s.speaking ? s.stop() : s.setEnabled(!s.enabled),
       ),
     );
   }

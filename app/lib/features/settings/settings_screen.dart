@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
+import '../../core/speech.dart';
 import '../../core/storage.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -72,6 +73,48 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _set(Map<String, dynamic> patch) => ref.read(settingsProvider.notifier).set(patch).catchError(_err);
 
+  /// Lists the phone's voices for its language; the first entry follows the Accessibility setting.
+  Future<void> _pickVoice(BuildContext context, SpeechService sp) async {
+    final voices = await sp.voices();
+    if (!context.mounted) return;
+    final current = sp.voice?['name'];
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        builder: (ctx, scroll) => ListView(
+          controller: scroll,
+          children: [
+            ListTile(
+              title: const Text('Phone voice'),
+              subtitle: Text(Platform.isIOS ? 'The voice set in Accessibility > Spoken Content' : "The system text-to-speech voice", style: const TextStyle(fontSize: 12)),
+              trailing: current == null ? const Icon(Icons.check) : null,
+              onTap: () => _chooseVoice(ctx, sp, null),
+            ),
+            const Divider(height: 1),
+            for (final v in voices)
+              ListTile(
+                title: Text(v['name']!),
+                subtitle: Text([v['locale'], if ((v['quality'] ?? '') != '' && v['quality'] != 'default') v['quality']].join(' · '), style: const TextStyle(fontSize: 12)),
+                trailing: v['name'] == current ? const Icon(Icons.check) : null,
+                onTap: () => _chooseVoice(ctx, sp, v),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _chooseVoice(BuildContext ctx, SpeechService sp, Map<String, String>? v) async {
+    Navigator.pop(ctx);
+    await sp.setVoice(v);
+    final was = sp.enabled;
+    if (was) sp.say('This is how replies will sound.');
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(settingsProvider);
@@ -84,184 +127,214 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final server = (s['ntfyServer'] as String?) ?? 'https://ntfy.sh';
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
-      body: ListView(children: [
-        SectionHeader('Claude account (on your ${Host.word})'),
-        ListTile(
-          leading: Icon(account['ok'] == true ? Icons.verified_outlined : Icons.error_outline, color: account['ok'] == true ? RiftColors.added : RiftColors.error),
-          title: Text(account['subscriptionType'] != null ? 'Claude ${account['subscriptionType']}' : 'Unknown'),
-          subtitle: Text(account['ok'] == true ? '${account['email'] ?? ''} · subscription login, no API key' : '${account['error'] ?? 'Checking…'}', style: const TextStyle(fontSize: 12)),
-        ),
-        ListTile(
-          leading: Icon(
-            Icons.speed,
-            color: w != null ? usageColor(quota.exhausted ? 100 : w.usedPercent) : null,
-          ),
-          title: Text(switch (quota.status) {
-            'exhausted' => 'Quota reached',
-            'warning' => 'Quota running low${w != null ? ' (${w.leftPercent}% left)' : ''}',
-            _ => w != null ? 'Quota: ${w.leftPercent}% left' : 'Quota OK',
-          }),
-          subtitle: Text(
-            w != null
-                ? '${w.label} · ${w.usedPercent}% used${w.resetsAt != null ? ' · ${resetIn(w.resetsAt)}' : ''}'
-                : resetText(quota).replaceFirst(' · ', ''),
-            style: const TextStyle(fontSize: 12),
-          ),
-          trailing: const Icon(Icons.chevron_right, size: 20, color: RiftColors.textDim),
-          onTap: () => showModalBottomSheet(
-            context: context,
-            backgroundColor: RiftColors.sidebar,
-            isScrollControlled: true,
-            builder: (_) => const UsageSheet(),
-          ),
-        ),
-        const ListTile(
-          dense: true,
-          leading: Icon(Icons.info_outline, size: 18),
-          title: Text('To never pay beyond your plan, keep "extra usage" off in claude.ai settings. Rift also stops when it sees extra usage start.', style: TextStyle(fontSize: 12, color: RiftColors.textDim)),
-        ),
-        if (s.containsKey('previewMode')) ...[
-          const SectionHeader('Preview'),
+      body: ListView(
+        children: [
+          SectionHeader('Claude account (on your ${Host.word})'),
           ListTile(
-            title: const Text('I build'),
+            leading: Icon(account['ok'] == true ? Icons.verified_outlined : Icons.error_outline, color: account['ok'] == true ? RiftColors.added : RiftColors.error),
+            title: Text(account['subscriptionType'] != null ? 'Claude ${account['subscriptionType']}' : 'Unknown'),
+            subtitle: Text(account['ok'] == true ? '${account['email'] ?? ''} · subscription login, no API key' : '${account['error'] ?? 'Checking…'}', style: const TextStyle(fontSize: 12)),
+          ),
+          ListTile(
+            leading: Icon(Icons.speed, color: w != null ? usageColor(quota.exhausted ? 100 : w.usedPercent) : null),
+            title: Text(switch (quota.status) {
+              'exhausted' => 'Quota reached',
+              'warning' => 'Quota running low${w != null ? ' (${w.leftPercent}% left)' : ''}',
+              _ => w != null ? 'Quota: ${w.leftPercent}% left' : 'Quota OK',
+            }),
             subtitle: Text(
-              previewModes.where((m) => m.value == ref.watch(previewModeProvider)).first.subtitle,
+              w != null ? '${w.label} · ${w.usedPercent}% used${w.resetsAt != null ? ' · ${resetIn(w.resetsAt)}' : ''}' : resetText(quota).replaceFirst(' · ', ''),
               style: const TextStyle(fontSize: 12),
             ),
+            trailing: const Icon(Icons.chevron_right, size: 20, color: RiftColors.textDim),
+            onTap: () => showModalBottomSheet(context: context, backgroundColor: RiftColors.sidebar, isScrollControlled: true, builder: (_) => const UsageSheet()),
+          ),
+          const ListTile(
+            dense: true,
+            leading: Icon(Icons.info_outline, size: 18),
+            title: Text(
+              'To never pay beyond your plan, keep "extra usage" off in claude.ai settings. Rift also stops when it sees extra usage start.',
+              style: TextStyle(fontSize: 12, color: RiftColors.textDim),
+            ),
+          ),
+          if (s.containsKey('previewMode')) ...[
+            const SectionHeader('Preview'),
+            ListTile(
+              title: const Text('I build'),
+              subtitle: Text(previewModes.where((m) => m.value == ref.watch(previewModeProvider)).first.subtitle, style: const TextStyle(fontSize: 12)),
+              trailing: DropdownButton<String>(
+                value: ref.watch(previewModeProvider),
+                underline: const SizedBox(),
+                items: [for (final m in previewModes) DropdownMenuItem(value: m.value, child: Text(m.title))],
+                onChanged: (v) => _set({'previewMode': v}),
+              ),
+            ),
+          ],
+          const SectionHeader('Claude behaviour'),
+          ListTile(
+            title: const Text('Permission mode'),
+            subtitle: const Text('Ask = approve each tool from the phone', style: TextStyle(fontSize: 12)),
             trailing: DropdownButton<String>(
-              value: ref.watch(previewModeProvider),
+              value: (s['permissionMode'] as String?) ?? 'default',
               underline: const SizedBox(),
-              items: [for (final m in previewModes) DropdownMenuItem(value: m.value, child: Text(m.title))],
-              onChanged: (v) => _set({'previewMode': v}),
+              items: const [
+                DropdownMenuItem(value: 'default', child: Text('Ask')),
+                DropdownMenuItem(value: 'acceptEdits', child: Text('Auto-accept edits')),
+                DropdownMenuItem(value: 'auto', child: Text('Auto (safety check)')),
+                DropdownMenuItem(value: 'plan', child: Text('Plan first')),
+              ],
+              onChanged: (v) => _set({'permissionMode': v}),
             ),
           ),
-        ],
-        const SectionHeader('Claude behaviour'),
-        ListTile(
-          title: const Text('Permission mode'),
-          subtitle: const Text('Ask = approve each tool from the phone', style: TextStyle(fontSize: 12)),
-          trailing: DropdownButton<String>(
-            value: (s['permissionMode'] as String?) ?? 'default',
-            underline: const SizedBox(),
-            items: const [
-              DropdownMenuItem(value: 'default', child: Text('Ask')),
-              DropdownMenuItem(value: 'acceptEdits', child: Text('Auto-accept edits')),
-              DropdownMenuItem(value: 'auto', child: Text('Auto (safety check)')),
-              DropdownMenuItem(value: 'plan', child: Text('Plan first')),
-            ],
-            onChanged: (v) => _set({'permissionMode': v}),
+          SwitchListTile(
+            title: const Text('Auto hot reload'),
+            subtitle: const Text('Reload the running app after Claude edits .dart files (no quota used)', style: TextStyle(fontSize: 12)),
+            value: s['autoHotReload'] == true,
+            onChanged: (v) => _set({'autoHotReload': v}),
           ),
-        ),
-        SwitchListTile(
-          title: const Text('Auto hot reload'),
-          subtitle: const Text('Reload the running app after Claude edits .dart files (no quota used)', style: TextStyle(fontSize: 12)),
-          value: s['autoHotReload'] == true,
-          onChanged: (v) => _set({'autoHotReload': v}),
-        ),
-        const SectionHeader('Notifications'),
-        SwitchListTile(
-          title: const Text('Push notifications'),
-          subtitle: const Text('Approvals, finished turns, quota. Generic text only.', style: TextStyle(fontSize: 12)),
-          value: s['notifications'] == true,
-          onChanged: (v) => _set({'notifications': v}),
-        ),
-        if (topic != null) ...[
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: RiftColors.sidebar,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: RiftColors.border),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.info_outline, size: 20, color: RiftColors.accentText),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Subscribe in ntfy to receive pushes',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          const SectionHeader('Voice'),
+          ListenableBuilder(
+            listenable: SpeechService.instance,
+            builder: (context, _) {
+              final sp = SpeechService.instance;
+              return Column(
+                children: [
+                  SwitchListTile(
+                    title: const Text('Read replies aloud'),
+                    subtitle: const Text("Speaks Claude's progress messages in the open chat. Commands and code stay silent. On-device voice, no quota used.", style: TextStyle(fontSize: 12)),
+                    value: sp.enabled,
+                    onChanged: sp.setEnabled,
+                  ),
+                  if (sp.enabled)
+                    ListTile(
+                      title: const Text('Voice'),
+                      subtitle: Text(sp.voice?['name'] ?? 'Phone voice (Accessibility settings)', style: const TextStyle(fontSize: 12)),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _pickVoice(context, sp),
+                    ),
+                  if (sp.enabled)
+                    ListTile(
+                      title: const Text('Speed'),
+                      subtitle: Slider(
+                        value: sp.rate,
+                        min: SpeechService.minRate,
+                        max: SpeechService.maxRate,
+                        divisions: 8,
+                        onChanged: sp.setRate,
+                        onChangeEnd: (_) => sp.say('This is how replies will sound.'),
                       ),
-                      const SizedBox(height: 3),
-                      const Text(
-                        'Free Apple signing cannot receive APNs pushes directly. Install the free ntfy app and subscribe to your private topic.',
-                        style: TextStyle(fontSize: 12, color: RiftColors.textDim),
-                      ),
-                      const SizedBox(height: 8),
-                      InkWell(
-                        onTap: () => launchUrl(
-                          Uri.parse('ntfy://${Uri.parse(server).host}/$topic'),
-                          mode: LaunchMode.externalApplication,
-                        ).catchError((_) => launchUrl(Uri.parse('https://apps.apple.com/app/ntfy/id1625396347'))),
-                        borderRadius: BorderRadius.circular(4),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 2),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('Subscribe in ntfy app', style: TextStyle(fontSize: 12, color: RiftColors.accentText, fontWeight: FontWeight.w600)),
-                              SizedBox(width: 4),
-                              Icon(Icons.open_in_new, size: 14, color: RiftColors.accentText),
-                            ],
+                    ),
+                ],
+              );
+            },
+          ),
+          const SectionHeader('Notifications'),
+          SwitchListTile(
+            title: const Text('Push notifications'),
+            subtitle: const Text('Approvals, finished turns, quota. Generic text only.', style: TextStyle(fontSize: 12)),
+            value: s['notifications'] == true,
+            onChanged: (v) => _set({'notifications': v}),
+          ),
+          if (topic != null) ...[
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: RiftColors.sidebar,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: RiftColors.border),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.info_outline, size: 20, color: RiftColors.accentText),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Subscribe in ntfy to receive pushes', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 3),
+                        const Text(
+                          'Free Apple signing cannot receive APNs pushes directly. Install the free ntfy app and subscribe to your private topic.',
+                          style: TextStyle(fontSize: 12, color: RiftColors.textDim),
+                        ),
+                        const SizedBox(height: 8),
+                        InkWell(
+                          onTap: () => launchUrl(
+                            Uri.parse('ntfy://${Uri.parse(server).host}/$topic'),
+                            mode: LaunchMode.externalApplication,
+                          ).catchError((_) => launchUrl(Uri.parse('https://apps.apple.com/app/ntfy/id1625396347'))),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'Subscribe in ntfy app',
+                                  style: TextStyle(fontSize: 12, color: RiftColors.accentText, fontWeight: FontWeight.w600),
+                                ),
+                                SizedBox(width: 4),
+                                Icon(Icons.open_in_new, size: 14, color: RiftColors.accentText),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
+            ListTile(
+              title: const Text('ntfy topic'),
+              subtitle: Text(topic, style: const TextStyle(fontFamily: monoFont, fontSize: 12)),
+              trailing: IconButton(
+                icon: const Icon(Icons.copy, size: 18),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: topic));
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Topic copied')));
+                },
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.notifications_active_outlined),
+              title: const Text('Test notifications'),
+              subtitle: const Text('Send a test push to your phone via ntfy', style: TextStyle(fontSize: 12)),
+              trailing: _testingNotif ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_outlined, size: 20, color: RiftColors.textDim),
+              onTap: _testingNotif ? null : () => _sendTestNotification(server, topic),
+            ),
+          ],
+          const SectionHeader('Security'),
+          SwitchListTile(
+            title: const Text('Face ID lock'),
+            subtitle: Text('Rift can run code on your ${Host.word}', style: const TextStyle(fontSize: 12)),
+            value: _faceId,
+            onChanged: (v) async {
+              await Prefs.setFaceIdLock(v);
+              setState(() => _faceId = v);
+            },
           ),
           ListTile(
-            title: const Text('ntfy topic'),
-            subtitle: Text(topic, style: const TextStyle(fontFamily: monoFont, fontSize: 12)),
-            trailing: IconButton(
-              icon: const Icon(Icons.copy, size: 18),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: topic));
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Topic copied')));
-              },
-            ),
+            leading: const Icon(Icons.link_off, color: RiftColors.error),
+            title: Text('Unpair this $phoneWord', style: const TextStyle(color: RiftColors.error)),
+            subtitle: Text(ref.watch(pairingProvider).value?.host ?? '', style: const TextStyle(fontSize: 12)),
+            onTap: () async {
+              if (!await confirm(context, 'Unpair?', 'You will need to scan a new QR code from the ${Host.word}. To also revoke it there run: rift revoke <id>.', ok: 'Unpair', destructive: true)) {
+                return;
+              }
+              await ref.read(pairingProvider.notifier).unpair();
+              if (context.mounted) context.go('/pair');
+            },
           ),
-          ListTile(
-            leading: const Icon(Icons.notifications_active_outlined),
-            title: const Text('Test notifications'),
-            subtitle: const Text('Send a test push to your phone via ntfy', style: TextStyle(fontSize: 12)),
-            trailing: _testingNotif
-                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.send_outlined, size: 20, color: RiftColors.textDim),
-            onTap: _testingNotif ? null : () => _sendTestNotification(server, topic),
+          const SizedBox(height: 24),
+          Center(
+            child: Text('Rift app 0.1.0 · agent ${client?.hello['agentVersion'] ?? '?'}', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
           ),
+          const SizedBox(height: 24),
         ],
-        const SectionHeader('Security'),
-        SwitchListTile(
-          title: const Text('Face ID lock'),
-          subtitle: Text('Rift can run code on your ${Host.word}', style: const TextStyle(fontSize: 12)),
-          value: _faceId,
-          onChanged: (v) async {
-            await Prefs.setFaceIdLock(v);
-            setState(() => _faceId = v);
-          },
-        ),
-        ListTile(
-          leading: const Icon(Icons.link_off, color: RiftColors.error),
-          title: Text('Unpair this $phoneWord', style: const TextStyle(color: RiftColors.error)),
-          subtitle: Text(ref.watch(pairingProvider).value?.host ?? '', style: const TextStyle(fontSize: 12)),
-          onTap: () async {
-            if (!await confirm(context, 'Unpair?', 'You will need to scan a new QR code from the ${Host.word}. To also revoke it there run: rift revoke <id>.', ok: 'Unpair', destructive: true)) return;
-            await ref.read(pairingProvider.notifier).unpair();
-            if (context.mounted) context.go('/pair');
-          },
-        ),
-        const SizedBox(height: 24),
-        Center(child: Text('Rift app 0.1.0 · agent ${client?.hello['agentVersion'] ?? '?'}', style: const TextStyle(fontSize: 12, color: RiftColors.textDim))),
-        const SizedBox(height: 24),
-      ]),
+      ),
     );
   }
 }

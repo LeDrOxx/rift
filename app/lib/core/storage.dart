@@ -3,9 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Pairing secrets live in the iOS Keychain; non-secret UI state in shared preferences.
 class PairingStore {
-  static const _secure = FlutterSecureStorage(
-    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
-  );
+  static const _secure = FlutterSecureStorage(iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device));
 
   static Future<({String host, String token, String? ip})?> load() async {
     final host = await _secure.read(key: 'host');
@@ -36,8 +34,34 @@ class Prefs {
   static Future<void> setLastSeq(int v) async => (await SharedPreferences.getInstance()).setInt('lastSeq', v);
   static Future<bool> faceIdLock() async => (await SharedPreferences.getInstance()).getBool('faceIdLock') ?? true;
   static Future<void> setFaceIdLock(bool v) async => (await SharedPreferences.getInstance()).setBool('faceIdLock', v);
+
+  /// Read Claude's replies aloud in the visible chat (on-device speech, off by default).
+  static Future<bool> speakReplies() async => (await SharedPreferences.getInstance()).getBool('speakReplies') ?? false;
+  static Future<void> setSpeakReplies(bool v) async => (await SharedPreferences.getInstance()).setBool('speakReplies', v);
+  static Future<double> speechRate() async => (await SharedPreferences.getInstance()).getDouble('speechRate') ?? 0.5;
+  static Future<void> setSpeechRate(double v) async => (await SharedPreferences.getInstance()).setDouble('speechRate', v);
+
+  /// Chosen reply voice as `{name, locale}`, or null for the phone's own voice (Accessibility > Spoken Content on iOS).
+  static Future<Map<String, String>?> speechVoice() async {
+    final p = await SharedPreferences.getInstance();
+    final name = p.getString('speechVoiceName'), locale = p.getString('speechVoiceLocale');
+    return name == null || locale == null ? null : {'name': name, 'locale': locale};
+  }
+
+  static Future<void> setSpeechVoice(Map<String, String>? v) async {
+    final p = await SharedPreferences.getInstance();
+    if (v == null) {
+      await p.remove('speechVoiceName');
+      await p.remove('speechVoiceLocale');
+    } else {
+      await p.setString('speechVoiceName', v['name']!);
+      await p.setString('speechVoiceLocale', v['locale']!);
+    }
+  }
+
   static Future<String> quality() async => (await SharedPreferences.getInstance()).getString('quality') ?? 'balanced';
   static Future<void> setQuality(String v) async => (await SharedPreferences.getInstance()).setString('quality', v);
+
   /// With preview mode "both": the last preview (`device` or `browser`) shown for a project.
   static Future<String?> previewKind(String project) async => (await SharedPreferences.getInstance()).getString('previewKind:$project');
   static Future<void> setPreviewKind(String project, String v) async => (await SharedPreferences.getInstance()).setString('previewKind:$project', v);

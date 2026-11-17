@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import UIKit
 
@@ -15,6 +16,20 @@ import UIKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftClipboard") {
       FlutterMethodChannel(name: "rift/clipboard", binaryMessenger: registrar.messenger())
         .setMethodCallHandler(RiftImages.handle)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftSpeech") {
+      FlutterMethodChannel(name: "rift/speech", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler { call, result in
+          guard call.method == "requestPersonalVoice" else { return result(FlutterMethodNotImplemented) }
+          // Personal Voices are hidden from speechVoices() until the user allows access (asked once).
+          if #available(iOS 17.0, *) {
+            AVSpeechSynthesizer.requestPersonalVoiceAuthorization { status in
+              DispatchQueue.main.async { result(status == .authorized) }
+            }
+          } else {
+            result(false)
+          }
+        }
     }
   }
 }

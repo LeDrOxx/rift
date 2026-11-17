@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'core/speech.dart';
 import 'core/providers.dart';
 import 'core/storage.dart';
 import 'core/theme.dart';
@@ -20,6 +21,7 @@ import 'core/host.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   unawaited(Host.load());
+  unawaited(SpeechService.instance.init());
   runApp(const ProviderScope(child: RiftApp()));
 }
 

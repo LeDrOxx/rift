@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/models.dart';
 import '../../core/rpc_client.dart';
+import '../../core/speech.dart';
 import '../../core/host.dart';
 
 enum ItemKind { user, assistant, tool, permission, question, result, changes, error }
@@ -131,7 +132,9 @@ class ChatController extends ChangeNotifier {
 
   Future<void> start() async {
     _sub = client.events.where((e) => e.sessionId == sessionId).listen((e) {
+      final dup = e.seq > 0 && _seen.contains(e.seq);
       _apply(e);
+      if (!dup) _maybeSpeak(e);
       notifyListeners();
     });
     await _loadTranscript();
@@ -151,6 +154,28 @@ class ChatController extends ChangeNotifier {
 
   /// The conversation so far comes from Claude Code's own transcript, so turns typed in VS Code or
   /// the terminal for this session show up too. Falls back to Rift's event log for brand-new ones.
+  /// True while this chat is the one on screen; only then are replies read aloud.
+  bool get speechActive => _speechActive;
+  bool _speechActive = false;
+  set speechActive(bool v) {
+    if (v == _speechActive) return;
+    _speechActive = v;
+    if (!v) unawaited(SpeechService.instance.stop());
+  }
+
+  /// Speaks Claude's prose replies as they arrive live. Transcript and history loads never come
+  /// through here, and the age check keeps the replay after a reconnect silent.
+  void _maybeSpeak(RiftEvent e) {
+    if (!_speechActive || e.type != 'assistant.message') return;
+    final d = e.map;
+    if (d['subagent'] == true) return;
+    final age = DateTime.now().millisecondsSinceEpoch - e.ts;
+    if (e.ts <= 0 || age > _speakMaxAgeMs) return;
+    SpeechService.instance.say(d['text'] as String? ?? '');
+  }
+
+  static const _speakMaxAgeMs = 60000;
+
   Future<void> _loadTranscript() async {
     loading = true;
     notifyListeners();
@@ -357,6 +382,7 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> send(String text, {List<Attachment> files = const [], List<Upload> uploads = const []}) {
+    unawaited(SpeechService.instance.stop());
     final images = uploads.where((u) => u.isImage).toList();
     final others = uploads.where((u) => !u.isImage).toList();
     return client.call('session.send', {
@@ -368,7 +394,10 @@ class ChatController extends ChangeNotifier {
     });
   }
 
-  Future<void> interrupt() => client.call('session.interrupt', {'id': sessionId});
+  Future<void> interrupt() {
+    unawaited(SpeechService.instance.stop());
+    return client.call('session.interrupt', {'id': sessionId});
+  }
 
   Future<void> respond(ChatItem it, String decision, {String? message}) async {
     await client.call('permission.respond', {'sessionId': sessionId, 'id': it.id, 'decision': decision, 'message': ?message});
@@ -385,6 +414,7 @@ class ChatController extends ChangeNotifier {
 
   @override
   void dispose() {
+    speechActive = false;
     _sub?.cancel();
     super.dispose();
   }
