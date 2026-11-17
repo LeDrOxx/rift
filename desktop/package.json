@@ -19,6 +19,7 @@
     "dist:mac": "npm run stage:mac && node build.mjs && electron-builder --mac --arm64",
     "dist:mac-local": "npm run stage:mac && node build.mjs && electron-builder --mac dir --arm64 -c.mac.identity=null",
     "dist:mac-intel": "npm run stage:mac-intel && node build.mjs && electron-builder --mac --x64",
+    "dist:mac-intel-local": "npm run stage:mac-intel && node build.mjs && electron-builder --mac dir --x64 -c.mac.identity=null",
     "dist:win": "npm run stage:win && node build.mjs && electron-builder --win --x64"
   },
   "dependencies": {

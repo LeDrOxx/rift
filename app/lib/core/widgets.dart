@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'errors.dart';
 import 'models.dart';
 import 'providers.dart';
 import 'rpc_client.dart';
@@ -26,14 +27,14 @@ class ConnectionBanner extends ConsumerWidget {
     }
     return _Strip(
       color: RiftColors.panel,
-      text: s == ConnState.connecting ? 'Connecting to your ${Host.word}…' : (client?.lastError ?? 'Offline — retrying…'),
+      text: s == ConnState.connecting ? 'Connecting to your ${Host.word}…' : (client?.lastError ?? "Can't reach your ${Host.word} — retrying. $setupHint"),
       action: s == ConnState.offline ? TextButton(onPressed: () => client?.reconnectNow(), child: const Text('Retry')) : null,
       busy: s == ConnState.connecting,
     );
   }
 }
 
-/// "Quota reached · resets 15:00" banner with a live countdown.
+/// Quota banner (5-hour vs weekly, warning vs reached) with a live countdown; dismissible per window.
 class QuotaBanner extends ConsumerStatefulWidget {
   const QuotaBanner({super.key});
   @override
@@ -57,11 +58,13 @@ class _QuotaBannerState extends ConsumerState<QuotaBanner> {
   /// The window the user closed the banner for (by its reset time); it comes back for the next one.
   static String? _dismissed;
 
-  Widget _closable(String key, Color color, String text) {
+  Widget _closable(String key, Color color, String title, String detail, {double? progress}) {
     if (_dismissed == key) return const SizedBox.shrink();
     return _Strip(
       color: color,
-      text: text,
+      text: title,
+      detail: detail,
+      progress: progress,
       action: IconButton(
         visualDensity: VisualDensity.compact,
         tooltip: 'Dismiss',
@@ -74,22 +77,36 @@ class _QuotaBannerState extends ConsumerState<QuotaBanner> {
   @override
   Widget build(BuildContext context) {
     final q = ref.watch(quotaProvider);
-    if (q.status == 'ok') return const SizedBox.shrink();
-    if (q.status == 'warning') {
-      // Only the 5-hour session window warns here; the weekly one is in the usage gauge.
-      final w = ref.watch(usageProvider)?.windows.where((w) => w.key == 'five_hour').firstOrNull;
-      final fiveHour = q.limitType == 'five_hour' || (w != null && w.usedPercent >= 80);
-      if (!fiveHour) return const SizedBox.shrink();
-      final used = w?.usedPercent ?? (q.limitType == 'five_hour' ? q.utilization?.round() : null);
-      final resetsAt = w?.resetsAt ?? (q.limitType == 'five_hour' ? q.resetsAt : null);
-      return _closable(
-        'warn:$resetsAt',
-        RiftColors.warning.withValues(alpha: 0.25),
-        '5-hour limit running low${used != null ? ' · $used% used' : ''}${resetText(QuotaState(status: 'warning', resetsAt: resetsAt))}',
-      );
+    final windows = ref.watch(usageProvider)?.windows ?? const <UsageWindow>[];
+    if (q.status == 'exhausted') {
+      final name = limitName(q.limitType);
+      final title = q.reason == 'extra_usage' ? 'Plan limit used up — Rift stopped before paid extra usage' : '${capitalize(name)} reached — prompting paused';
+      final when = resetText(q).replaceFirst(' · ', '');
+      return _closable('stop:${q.limitType}:${q.resetsAt}', RiftColors.error.withValues(alpha: 0.3), title,
+          '${when.isEmpty ? 'Resumes when the limit resets' : capitalize(when)}. Previews and devices keep working.');
     }
-    final why = q.reason == 'extra_usage' ? 'Plan quota used up — stopped before extra paid usage' : 'Claude quota reached — prompting paused';
-    return _closable('stop:${q.resetsAt}', RiftColors.error.withValues(alpha: 0.3), '$why${resetText(q)}');
+    // Warn for whichever window is running low: the agent's warning, else any window at 80 %+.
+    UsageWindow? low;
+    for (final w in windows) {
+      if ((w.key == 'five_hour' || isWeekly(w.key)) && w.usedPercent >= 80 && (low == null || w.usedPercent > low.usedPercent)) low = w;
+    }
+    final type = q.status == 'warning' && q.limitType != null ? q.limitType : low?.key;
+    if (type == null) return const SizedBox.shrink();
+    final w = windows.where((w) => w.key == type).firstOrNull;
+    final used = w?.usedPercent ?? q.utilization?.round();
+    final resetsAt = w?.resetsAt ?? q.resetsAt;
+    final when = resetText(QuotaState(status: 'warning', resetsAt: resetsAt)).replaceFirst(' · ', '');
+    final name = limitName(type);
+    final tip = isWeekly(type)
+        ? 'The weekly limit is shared by Claude apps and Claude Code, so plan bigger tasks around it.'
+        : "Shorter, focused prompts stretch what's left.";
+    return _closable(
+      'warn:$type:$resetsAt',
+      RiftColors.warning.withValues(alpha: 0.22),
+      used != null ? '$used% of your $name used' : 'Your $name is running low',
+      '${when.isEmpty ? '' : '${capitalize(when)}. '}$tip',
+      progress: used == null ? null : used / 100,
+    );
   }
 }
 
@@ -99,14 +116,22 @@ String resetText(QuotaState q) {
   final left = at.difference(DateTime.now());
   if (left.isNegative) return ' · resetting…';
   final hm = '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
-  final dur = left.inHours > 0 ? '${left.inHours}h ${left.inMinutes % 60}m' : '${left.inMinutes}m';
-  return ' · resets $hm (in $dur)';
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  final when = DateUtils.isSameDay(at, DateTime.now()) ? hm : '${days[at.weekday - 1]} $hm';
+  final dur = left.inDays > 0
+      ? '${left.inDays}d ${left.inHours % 24}h'
+      : left.inHours > 0
+          ? '${left.inHours}h ${left.inMinutes % 60}m'
+          : '${left.inMinutes}m';
+  return ' · resets $when (in $dur)';
 }
 
 class _Strip extends StatelessWidget {
-  const _Strip({required this.color, required this.text, this.action, this.busy = false});
+  const _Strip({required this.color, required this.text, this.detail, this.progress, this.action, this.busy = false});
   final Color color;
   final String text;
+  final String? detail;
+  final double? progress;
   final Widget? action;
   final bool busy;
   @override
@@ -116,7 +141,23 @@ class _Strip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           child: Row(children: [
             if (busy) const Padding(padding: EdgeInsets.only(right: 8), child: SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2))),
-            Expanded(child: Text(text, style: const TextStyle(fontSize: 12.5))),
+            Expanded(
+              child: detail == null
+                  ? Text(text, style: const TextStyle(fontSize: 12.5))
+                  : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                      Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(detail!, style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
+                      if (progress != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(2),
+                            child: LinearProgressIndicator(value: progress!.clamp(0, 1), minHeight: 3, color: RiftColors.warning, backgroundColor: RiftColors.border),
+                          ),
+                        ),
+                    ]),
+            ),
             ?action,
           ]),
         ),
@@ -125,7 +166,7 @@ class _Strip extends StatelessWidget {
 
 void showError(BuildContext context, Object e) {
   if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e is RpcException ? e.message : e.toString())));
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError(e))));
 }
 
 Future<bool> confirm(BuildContext context, String title, String body, {String ok = 'OK', bool destructive = false}) async {

@@ -32,6 +32,19 @@ body {
 /* banners & header */
 .banner { display: none; padding: 7px 14px; font-size: 12px; background: var(--rift-soft); border-bottom: 1px solid var(--rift-border); }
 .banner.warn { background: color-mix(in srgb, var(--rift-warn) 18%, transparent); }
+.banner .link { cursor: pointer; text-decoration: underline; }
+.banner.quota { align-items: flex-start; gap: 10px; padding: 9px 10px 9px 14px; border-left: 3px solid var(--rift-warn); }
+.banner.quota.warn { background: color-mix(in srgb, var(--rift-warn) 12%, transparent); }
+.banner.quota.err { background: color-mix(in srgb, var(--rift-err) 12%, transparent); border-left-color: var(--rift-err); }
+.banner.quota .q-icon { font-size: 14px; line-height: 18px; color: var(--rift-warn); }
+.banner.quota.err .q-icon { color: var(--rift-err); }
+.banner.quota .q-body { flex: 1; min-width: 0; }
+.banner.quota .q-title { font-weight: 600; line-height: 18px; }
+.banner.quota .q-detail { opacity: .8; margin-top: 1px; }
+.banner.quota .q-bar { height: 3px; margin-top: 6px; border-radius: 2px; background: color-mix(in srgb, var(--rift-warn) 25%, transparent); overflow: hidden; }
+.banner.quota .q-bar span { display: block; height: 100%; background: var(--rift-warn); }
+.banner.quota .q-close { background: none; border: 0; color: inherit; opacity: .6; cursor: pointer; font-size: 16px; line-height: 16px; padding: 1px 4px; border-radius: 4px; }
+.banner.quota .q-close:hover { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
 .header { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--rift-border); min-height: 20px; }
 .header .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 

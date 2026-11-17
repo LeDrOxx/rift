@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/errors.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
@@ -26,7 +27,7 @@ String ago(int ms) {
   return '${d.inDays ~/ 30}mo ago';
 }
 
-String _errText(Object e) => e is RpcException ? e.message : '$e';
+String _errText(Object e) => friendlyError(e);
 
 /// Pushes the current branch. When the remote has commits we no longer have (after a reset or a
 /// renamed commit), offers a force push with lease.

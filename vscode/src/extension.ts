@@ -20,7 +20,7 @@ type FromView =
   | { t: 'command'; id: string }
   | { t: 'openAttachment'; session: string; ref: string; name: string; kind: string };
 
-const VIEW_COMMANDS = new Set(['rift.setup.installClaude', 'rift.setup.claudeLogin']);
+const VIEW_COMMANDS = new Set(['rift.setup.installClaude', 'rift.setup.claudeLogin', 'rift.openDesktop', 'rift.reconnect']);
 
 export function activate(ctx: vscode.ExtensionContext): void {
   const client = new RiftClient({
@@ -96,7 +96,7 @@ class ChatPanel {
     // Agent missing or stopped: the status bar sends the user to the Rift desktop app.
     if (s === 'offline' && this.client.lastError?.startsWith(NOT_RUNNING)) {
       this.status.text = '$(debug-start) Rift: Start agent';
-      this.status.tooltip = 'The Rift agent is not running. Click to open the Rift desktop app, which installs and starts it.';
+      this.status.tooltip = "Rift isn't running on this computer. Click to open the Rift desktop app — make sure it's installed and its setup is complete.";
       this.status.command = 'rift.openDesktop';
       this.status.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
       return;
@@ -109,7 +109,9 @@ class ChatPanel {
     this.status.tooltip =
       s === 'connected'
         ? `Rift — ${busy ? 'Claude is working' : waiting ? 'Claude is waiting for you' : 'connected'} (shared live with your phone). Click to open.`
-        : `Rift — ${this.client.lastError ?? 'connecting…'}`;
+        : s === 'connecting'
+          ? 'Rift — connecting…'
+          : `Rift — can't connect (${this.client.lastError ?? 'unknown error'}). Make sure the Rift desktop app is running and its setup is complete. Click to open.`;
     this.status.backgroundColor = waiting ? new vscode.ThemeColor('statusBarItem.warningBackground') : s === 'offline' ? new vscode.ThemeColor('statusBarItem.errorBackground') : undefined;
   }
 
@@ -239,7 +241,7 @@ class ChatPanel {
         await vscode.env.clipboard.writeText(m.text);
         return;
       case 'command':
-        // Only the Claude Code setup actions offered by the "set up Claude" screen.
+        // Only the setup / reconnect actions the panel offers (Claude setup screen, offline banner).
         if (VIEW_COMMANDS.has(m.id)) await vscode.commands.executeCommand(m.id);
         return;
       case 'openFile': {
@@ -309,7 +311,7 @@ class ChatPanel {
     try {
       list = await this.client.call('session.list', { project });
     } catch (e) {
-      return void vscode.window.showErrorMessage(`Rift: ${(e as Error).message}`);
+      return void vscode.window.showErrorMessage(`Rift: couldn't load sessions. ${this.client.state === 'connected' ? (e as Error).message : 'Rift isn\'t connected — make sure the Rift desktop app is running and its setup is complete.'}`);
     }
     const ago = (ms: number) => {
       const m = Math.round((Date.now() - ms) / 60000);

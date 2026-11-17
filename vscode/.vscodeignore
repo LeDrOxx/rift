@@ -7,3 +7,4 @@ tsconfig.json
 **/*.map
 dev/**
 rift*.vsix
+runtime/**

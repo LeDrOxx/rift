@@ -16,6 +16,73 @@ function rpc<T = any>(method: string, params: Record<string, unknown> = {}): Pro
 }
 const notify = (text: string, level: 'info' | 'error' = 'error') => host.postMessage({ t: 'notify', level, text });
 
+const SETUP_HINT = 'Make sure the Rift desktop app is installed, running, and its setup is complete.';
+
+/** Plain-language text for an agent/transport error; codes whose agent message is already specific pass through. */
+function friendly(e: any): string {
+  const code: string | undefined = e?.code;
+  const raw: string = e?.message ?? String(e ?? 'Something went wrong');
+  switch (code) {
+    case 'OFFLINE':
+      return `Can't reach Rift on this computer. ${SETUP_HINT}`;
+    case 'DISCONNECTED':
+      return 'Lost the connection to Rift. Reconnecting — try again in a moment.';
+    case 'TIMEOUT':
+      return 'Rift took too long to answer. Try again; if it keeps happening, restart Rift from the desktop app.';
+    case 'NO_CLAUDE':
+      return "Claude Code isn't installed or signed in on this computer. Finish setup in the Rift desktop app to chat; devices and previews work without it.";
+    case 'CLAUDE_FAILED':
+      return "Claude Code couldn't start. Open the Rift desktop app and run Setup to check it.";
+    case 'UNAUTHENTICATED':
+    case 'BAD_TOKEN':
+      return 'VS Code is no longer paired with Rift. Run "Rift: Re-pair" from the command palette.';
+    case 'PROTOCOL':
+      return 'This extension and the Rift desktop app are different versions. Update both to the latest.';
+    case 'QUOTA_EXHAUSTED':
+      return `Your Claude ${limitName(S.quota.limitType)} is used up — prompting is paused${resetPhrase(S.quota.resetsAt, ' until it resets')}.`;
+    case 'SESSION_CLOSED':
+      return 'This session has ended. Start a new one or pick one from history.';
+    case 'RATE_LIMITED':
+      return 'Too many attempts. Wait a minute and try again.';
+    case 'NO_CHROME':
+      return 'Web previews need Google Chrome. Install it on this computer and try again.';
+    case 'INTERNAL':
+      return 'Something went wrong inside Rift. Try again; if it keeps happening, restart Rift from the desktop app.';
+    default:
+      return /not running|ECONNREFUSED|ENOENT|socket hang up/i.test(raw) ? `Rift isn't running on this computer. ${SETUP_HINT}` : raw;
+  }
+}
+
+/** "5-hour session limit", "weekly limit"… from the SDK's rate-limit type. */
+function limitName(t?: string): string {
+  switch (t) {
+    case 'five_hour':
+      return '5-hour session limit';
+    case 'seven_day':
+      return 'weekly limit';
+    case 'seven_day_opus':
+      return 'weekly Opus limit';
+    case 'seven_day_sonnet':
+      return 'weekly Sonnet limit';
+    default:
+      return 'plan limit';
+  }
+}
+
+/** " until it resets Mon 9:00 AM (in 3d 4h)" style suffix; empty without a reset time. */
+function resetPhrase(at: number | undefined, lead = 'Resets'): string {
+  if (!at) return '';
+  const left = at - Date.now();
+  if (left <= 0) return `${lead} any moment now`;
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const sameDay = d.toDateString() === new Date().toDateString();
+  const when = sameDay ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+  const mins = Math.ceil(left / 60000);
+  const dur = mins >= 1440 ? `${Math.floor(mins / 1440)}d ${Math.floor((mins % 1440) / 60)}h` : mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+  return `${lead} ${when} (in ${dur})`;
+}
+
 // ---------------------------------------------------------------------------------------------
 // state
 
@@ -101,7 +168,7 @@ const MODE_ICON: Record<string, string> = {
 const app = document.getElementById('app')!;
 app.innerHTML = `
   <div class="banner" id="conn"></div>
-  <div class="banner warn" id="quota"></div>
+  <div class="banner quota" id="quota"></div>
   <div class="banner info" id="follow"></div>
   <div class="header"><span class="title" id="title"></span></div>
   <div class="stage">
@@ -318,20 +385,79 @@ function renderWorking(): void {
 }
 setInterval(() => isBusy() && renderWorking(), 1000);
 
-function renderChrome(): void {
+function renderConn(): void {
   const conn = $('conn');
   conn.style.display = S.conn === 'connected' ? 'none' : 'block';
-  conn.textContent = S.conn === 'connecting' ? 'Connecting to the Rift agent…' : `Offline — ${S.connError ?? 'retrying…'}`;
+  conn.innerHTML = '';
+  if (S.conn === 'connecting') return void conn.append('Connecting to Rift…');
+  const notRunning = /not running|ECONNREFUSED|ENOENT/i.test(S.connError ?? '');
+  conn.append(
+    notRunning
+      ? `Rift isn't running on this computer. ${SETUP_HINT} This panel reconnects by itself.`
+      : `Can't connect to Rift${S.connError ? ` (${friendly({ message: S.connError })})` : ''}. Retrying… `,
+    ' ',
+  );
+  const link = (label: string, id: string) => {
+    const a = el('a', 'link', label);
+    a.onclick = () => host.postMessage({ t: 'command', id });
+    conn.append(a, ' ');
+  };
+  if (notRunning) link('Open Rift Desktop', 'rift.openDesktop');
+  link('Retry now', 'rift.reconnect');
+}
 
+/** Closed quota banners, keyed by status + window + reset time, so the next window shows again. */
+const dismissedQuota = new Set<string>();
+
+function renderQuota(): void {
   const q = $('quota');
-  if (S.quota.status === 'ok') q.style.display = 'none';
-  else {
-    q.style.display = 'block';
-    const reset = S.quota.resetsAt ? ` · resets ${new Date(S.quota.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
-    q.textContent = S.quota.status === 'exhausted'
-      ? `${S.quota.reason === 'extra_usage' ? 'Plan quota used up — stopped before extra paid usage' : 'Claude quota reached — prompting paused'}${reset}`
-      : `Claude quota running low${S.quota.utilization ? ` · ${Math.round(S.quota.utilization)}% used` : ''}${reset}`;
+  const st = S.quota;
+  const key = `${st.status}:${st.limitType ?? ''}:${st.resetsAt ?? ''}`;
+  if (st.status === 'ok' || dismissedQuota.has(key)) return void (q.style.display = 'none');
+  const exhausted = st.status === 'exhausted';
+  const weekly = /^seven_day/.test(st.limitType ?? '');
+  const name = limitName(st.limitType);
+  const pct = st.utilization ? Math.round(st.utilization) : undefined;
+  let title: string;
+  let detail: string;
+  if (exhausted && st.reason === 'extra_usage') {
+    title = 'Plan limit used up — Rift stopped before paid extra usage';
+    detail = `${resetPhrase(st.resetsAt)}. Previews and devices keep working.`;
+  } else if (exhausted) {
+    title = `${name[0].toUpperCase()}${name.slice(1)} reached — prompting paused`;
+    detail = `${resetPhrase(st.resetsAt) || 'Resumes when the limit resets'}. Previews and devices keep working.`;
+  } else {
+    title = pct ? `${pct}% of your ${name} used` : `Your ${name} is running low`;
+    detail = weekly
+      ? `${resetPhrase(st.resetsAt) || 'Resets weekly'}. The weekly limit is shared by Claude apps and Claude Code, so plan bigger tasks around it.`
+      : `${resetPhrase(st.resetsAt) || 'Resets within 5 hours'}. Shorter, focused prompts stretch what's left.`;
   }
+  q.className = `banner quota ${exhausted ? 'err' : 'warn'}`;
+  q.style.display = 'flex';
+  q.innerHTML = '';
+  const body = el('div', 'q-body');
+  body.append(el('div', 'q-title', title), el('div', 'q-detail', detail.replace(/^\. /, '')));
+  if (pct !== undefined && !exhausted) {
+    const bar = el('div', 'q-bar');
+    const fill = el('span');
+    fill.style.width = `${Math.min(100, pct)}%`;
+    bar.append(fill);
+    body.append(bar);
+  }
+  const close = el('button', 'q-close', '×') as HTMLButtonElement;
+  close.title = 'Dismiss';
+  close.setAttribute('aria-label', 'Dismiss');
+  close.onclick = () => {
+    dismissedQuota.add(key);
+    renderQuota();
+  };
+  q.append(el('span', 'q-icon', exhausted ? '⏸' : '◔'), body, close);
+}
+setInterval(() => S.quota.status !== 'ok' && renderQuota(), 30_000);
+
+function renderChrome(): void {
+  renderConn();
+  renderQuota();
 
   const f = $('follow');
   if (S.followHint) {
@@ -351,7 +477,7 @@ function renderChrome(): void {
   const blocked = S.quota.status === 'exhausted' || S.conn !== 'connected' || !S.sessionId;
   input.disabled = blocked;
   updateSend();
-  $('hint').textContent = S.quota.status === 'exhausted' ? 'Quota reached — prompting paused' : '';
+  $('hint').textContent = S.quota.status === 'exhausted' ? `${limitName(S.quota.limitType)[0].toUpperCase()}${limitName(S.quota.limitType).slice(1)} reached — prompting paused${resetPhrase(S.quota.resetsAt, ' · resets')}` : '';
   renderToolbar();
 }
 
@@ -465,7 +591,7 @@ $('muteBtn').onclick = async () => {
     notificationsOn = s.notifications;
     renderMute();
   } catch (e: any) {
-    notify(e.message);
+    notify(friendly(e));
   }
 };
 
@@ -684,7 +810,7 @@ async function addImages(blobs: Blob[]): Promise<void> {
     try {
       S.images.push(await encodeImage(b));
     } catch (e: any) {
-      notify(e.message);
+      notify(friendly(e));
     }
     renderAttachments();
     updateSend();
@@ -711,7 +837,7 @@ async function configure(p: Record<string, unknown>): Promise<boolean> {
     renderToolbar();
     return true;
   } catch (e: any) {
-    notify(e.message);
+    notify(friendly(e));
     return false;
   }
 }
@@ -1151,7 +1277,7 @@ function permissionCard(it: Item): HTMLElement {
         it.resolution = decision === 'deny' ? 'deny' : 'allow';
         renderItem(it);
       } catch (e: any) {
-        notify(e.message);
+        notify(friendly(e));
         row.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = false));
       }
     };
@@ -1216,7 +1342,7 @@ function questionCard(it: Item): HTMLElement {
     } catch (e: any) {
       s.sending = false;
       render();
-      notify(e.message);
+      notify(friendly(e));
     }
   };
   const go = (tab: number) => {
@@ -1481,7 +1607,7 @@ async function loadSession(summary: any): Promise<void> {
     }
     for (const p of summary.pending ?? []) apply({ type: p.type, data: p });
   } catch (e: any) {
-    notify(`Rift: ${e.message}`);
+    notify(`Rift: ${friendly(e)}`);
   } finally {
     S.loading = false;
     renderChrome();
@@ -1497,7 +1623,7 @@ async function openProject(): Promise<void> {
     await loadSession(s);
   } catch (e: any) {
     resetChat();
-    const msg = e.code === 'FORBIDDEN' ? `${e.message}. Add its parent folder to "allowedRoots" in ~/.rift/config.json.` : e.message;
+    const msg = e.code === 'FORBIDDEN' ? `Rift isn't allowed to open this folder. Add it (or a parent folder) to the allowed folders in the Rift desktop app, or to "allowedRoots" in ~/.rift/config.json.` : friendly(e);
     add({ kind: 'error', text: msg, data: {} });
   }
 }
@@ -1509,7 +1635,7 @@ async function openSession(s: any): Promise<void> {
       : await rpc('session.open', { id: s.id });
     await loadSession({ ...summary, title: s.title ?? summary.title });
   } catch (e: any) {
-    notify(e.message);
+    notify(friendly(e));
   }
 }
 
@@ -1519,7 +1645,7 @@ async function newSession(): Promise<void> {
     const s = await rpc('session.start', { project: S.project });
     await loadSession(s);
   } catch (e: any) {
-    notify(e.message);
+    notify(friendly(e));
   }
 }
 
@@ -1549,7 +1675,7 @@ async function send(): Promise<void> {
       S.claude = 'missing';
       renderChrome();
       void checkClaude();
-    } else notify(e.message);
+    } else notify(friendly(e));
   }
 }
 
@@ -1647,7 +1773,7 @@ $('menu').onclick = (e) => e.stopPropagation();
 document.addEventListener('click', () => S.menu && S.menu !== 'mention' && S.menu !== 'slash' && closeMenu());
 input.addEventListener('blur', () => (S.menu === 'mention' || S.menu === 'slash') && setTimeout(closeMenu, 100));
 $('jump').onclick = () => scrollToBottom(true);
-$('stop').onclick = () => S.sessionId && rpc('session.interrupt', { id: S.sessionId }).catch((e) => notify(e.message));
+$('stop').onclick = () => S.sessionId && rpc('session.interrupt', { id: S.sessionId }).catch((e) => notify(friendly(e)));
 
 // ---------------------------------------------------------------------------------------------
 // messages from the extension host

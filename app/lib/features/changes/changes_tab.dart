@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/errors.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
@@ -414,7 +415,7 @@ class _DiffScreenState extends ConsumerState<DiffScreen> {
       final r = await ref.read(clientProvider)!.call('changes.diff', {'project': widget.project, 'file': widget.file.path, 'from': ?widget.from, 'to': ?widget.to}) as Map;
       setState(() => _lines = parseUnifiedDiff(r['diff'] as String? ?? ''));
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     }
   }
 
@@ -424,7 +425,7 @@ class _DiffScreenState extends ConsumerState<DiffScreen> {
       final r = await ref.read(clientProvider)!.call('fs.read', {'project': widget.project, 'path': widget.file.path}) as Map;
       setState(() => _content = r['binary'] == true ? '(binary file)' : r['content'] as String);
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     }
   }
 
@@ -484,7 +485,7 @@ class _FileBrowserState extends ConsumerState<FileBrowser> {
   @override
   void initState() {
     super.initState();
-    ref.read(clientProvider)!.call('fs.list', {'project': widget.project, 'path': widget.path}).then((r) => setState(() => _entries = (r as List).cast<Map>()), onError: (e) => setState(() => _error = e.toString()));
+    ref.read(clientProvider)!.call('fs.list', {'project': widget.project, 'path': widget.path}).then((r) => setState(() => _entries = (r as List).cast<Map>()), onError: (e) => setState(() => _error = friendlyError(e)));
   }
 
   @override

@@ -275,7 +275,7 @@ export class Session {
     if (!this.q) {
       if (!claudeAvailable()) throw new RpcError('NO_CLAUDE', "Claude Code isn't installed on this computer. Install it and sign in to chat; devices and previews work without it.");
       this.start();
-      if (!this.q) throw new RpcError('CLAUDE_FAILED', 'Claude Code could not be started. Run "Rift: Show Agent Log" in VS Code for details.');
+      if (!this.q) throw new RpcError('CLAUDE_FAILED', 'Claude Code could not be started. Open the Rift desktop app and run Setup to check it.');
     }
     // Read attachments up front so a bad path or upload fails the send instead of reaching Claude.
     const attached = files.slice(0, MAX_ATTACHMENTS).map((f) => git.readAttachment(this.project, f));

@@ -9,6 +9,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'models.dart';
 import 'storage.dart';
+import 'errors.dart';
 import 'host.dart';
 
 const protocolVersion = 1;
@@ -104,7 +105,7 @@ class RiftClient extends ChangeNotifier {
       _set(ConnState.connected);
       unawaited(call('app.visibility', {'foreground': _foreground}).catchError((_) => null));
     } on RpcException catch (e) {
-      lastError = e.message;
+      lastError = friendlyError(e);
       if (e.code == 'BAD_TOKEN') {
         _set(ConnState.unpaired);
         await _close();
@@ -121,9 +122,11 @@ class RiftClient extends ChangeNotifier {
 
   String _friendly(Object e) {
     final s = e.toString();
-    if (s.contains('Failed host lookup')) return "Can't resolve your ${Host.word}'s name — Tailscale VPN on and \"Use Tailscale DNS\" enabled? ($s)";
-    if (s.contains('SocketException') || s.contains('TimeoutException')) {
-      return "Can't reach your ${Host.word}. Is Tailscale on (here and on the ${Host.word}) and the ${Host.word} awake? ($s)";
+    if (s.contains('Failed host lookup')) {
+      return "Can't find your ${Host.word} on the network. Turn on Tailscale on this phone (with \"Use Tailscale DNS\") and make sure the Rift desktop app is running and set up on your ${Host.word}.";
+    }
+    if (s.contains('SocketException') || s.contains('TimeoutException') || s.contains('WebSocket')) {
+      return "Can't reach your ${Host.word}. Make sure it's awake, the Rift desktop app is running and its setup is complete, and Tailscale is on on both devices.";
     }
     return s;
   }

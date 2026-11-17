@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/errors.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../chat/usage_gauge.dart';
 import 'start_actions.dart';
 import '../../core/host.dart';
 
@@ -33,7 +35,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _error = null;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -59,6 +61,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           const Text('Rift', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(width: 10),
           _StatusDot(state: ref.watch(connStateProvider)),
+          if (ref.watch(connStateProvider) == ConnState.connected) ...[const SizedBox(width: 8), const UsageGauge()],
         ]),
         actions: [IconButton(onPressed: () => context.push('/settings'), icon: const Icon(Icons.settings_outlined))],
       ),

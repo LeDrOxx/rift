@@ -265,7 +265,7 @@ export class RiftServer {
       const r = this.auth.claim(String(params.code ?? ''), String(params.deviceName ?? 'iPhone'));
       if (!r) {
         this.failed(ip);
-        throw new RpcError('BAD_CODE', 'Pairing code is invalid or expired. Run `rift pair` again.');
+        throw new RpcError('BAD_CODE', 'Pairing code is invalid or expired. Show a new pairing code in the Rift desktop app and scan it again.');
       }
       return r;
     }

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/errors.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -100,7 +101,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
             controller: _input,
             busy: c.busy,
             sending: _sending,
-            disabledReason: quota.exhausted ? 'Quota reached${resetText(quota)}' : null,
+            disabledReason: quota.exhausted ? '${capitalize(limitName(quota.limitType))} reached${resetText(quota)}' : null,
             onSend: _send,
             onStop: () => c.interrupt().catchError(_err),
           ),

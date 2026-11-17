@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/errors.dart';
+import '../../core/rpc_client.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/host.dart';
@@ -60,10 +62,12 @@ class _PairScreenState extends ConsumerState<PairScreen> {
       final hint = msg.contains('host lookup')
           ? "This $phoneWord can't resolve $host. In the Tailscale app: VPN on and \"Use Tailscale DNS\" enabled."
           : msg.contains('Timeout') || msg.contains('Socket')
-              ? "Can't reach $host. Check Tailscale is on here (same account as the computer) and the computer is awake."
-              : null;
+              ? "Can't reach $host. Make sure the computer is awake, the Rift desktop app is running and its setup is complete, and Tailscale is on here with the same account."
+              : e is RpcException
+                  ? friendlyError(e)
+                  : null;
       // Always show the underlying error too, so problems are diagnosable from the phone.
-      setState(() => _error = hint == null ? msg : '$hint\n\nDetails: $msg');
+      setState(() => _error = hint == null ? msg : e is RpcException ? hint : '$hint\n\nDetails: $msg');
       await _scanner.start();
     } finally {
       if (mounted) setState(() => _busy = false);
