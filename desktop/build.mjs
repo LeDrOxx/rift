@@ -1,0 +1,37 @@
+// Bundles the three parts of the app with esbuild: main process (Node, CJS), preload (sandboxed,
+// CJS) and renderer (browser, Preact). `RIFT_UPDATE_URL` sets the auto-update feed for release builds.
+import * as esbuild from 'esbuild';
+import { copyFileSync, mkdirSync } from 'node:fs';
+
+const watch = process.argv.includes('--watch');
+mkdirSync('dist/renderer', { recursive: true });
+for (const f of ['index.html', 'style.css']) copyFileSync(`src/renderer/${f}`, `dist/renderer/${f}`);
+const common = { bundle: true, sourcemap: true, logLevel: 'info', minify: !watch };
+const ctxs = await Promise.all([
+  esbuild.context({
+    ...common,
+    entryPoints: ['src/main/main.ts'],
+    outfile: 'dist/main.js',
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    external: ['electron', 'electron-updater'],
+    define: { __UPDATE_URL__: JSON.stringify(process.env.RIFT_UPDATE_URL ?? '') },
+  }),
+  esbuild.context({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.js', platform: 'node', format: 'cjs', target: 'node22', external: ['electron'] }),
+  esbuild.context({
+    ...common,
+    entryPoints: ['src/renderer/app.tsx'],
+    outfile: 'dist/renderer/app.js',
+    platform: 'browser',
+    format: 'iife',
+    target: 'chrome130',
+    jsx: 'automatic',
+    jsxImportSource: 'preact',
+  }),
+]);
+if (watch) await Promise.all(ctxs.map((c) => c.watch()));
+else {
+  await Promise.all(ctxs.map((c) => c.rebuild()));
+  await Promise.all(ctxs.map((c) => c.dispose()));
+}

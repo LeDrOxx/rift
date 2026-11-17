@@ -1,0 +1,179 @@
+/** Types shared by the main process, the preload bridge and the renderer. */
+
+export type StepStatus = 'ok' | 'action' | 'waiting' | 'optional' | 'skipped';
+
+/** One line of `rift setup --json` (see agent/src/setup.ts). */
+export interface SetupStep {
+  step: string;
+  status: StepStatus;
+  message: string;
+  url?: string;
+  code?: string;
+  detail?: { command: string[]; output: string };
+  preview?: 'web' | 'android' | 'ios';
+}
+
+export type AgentState = 'running' | 'stopped' | 'not-installed' | 'starting' | 'stopping' | 'dev';
+
+export interface AgentInfo {
+  state: AgentState;
+  version?: string;
+  bundledVersion?: string;
+  /** From the admin `/status`. */
+  status?: {
+    agentVersion: string;
+    connections: number;
+    sessions: number;
+    running?: number;
+    startedAt?: number;
+    port?: number;
+    quota?: QuotaInfo;
+  };
+  /** Phones connected right now (from the admin `/connections`), one per device. */
+  phones?: { name: string; viaTailnet: boolean }[];
+  error?: string;
+}
+
+export interface UsageWindow {
+  key: string;
+  label: string;
+  usedPercent: number;
+  resetsAt?: number;
+  severity?: string;
+}
+
+/** Plan usage from the admin `/usage` (agent/src/usage.ts). */
+export interface UsageSnapshot {
+  available: boolean;
+  subscription?: string;
+  windows: UsageWindow[];
+  extraUsageEnabled?: boolean;
+  fetchedAt: number;
+  error?: string;
+  stale?: boolean;
+}
+
+export interface QuotaInfo {
+  status: 'ok' | 'warning' | 'exhausted' | string;
+  resetsAt?: number;
+  utilization?: number;
+  reason?: string;
+}
+
+export interface PairLink {
+  url: string;
+  host: string;
+  qrSvg: string;
+}
+
+export interface PairedDevice {
+  id: string;
+  name: string;
+  revoked: number;
+  created_at: number;
+  last_seen?: number;
+}
+
+export interface Connection {
+  id: string;
+  client: 'phone' | 'vscode';
+  deviceId?: string;
+  deviceName?: string;
+  connectedAt: number;
+  viaTailnet: boolean;
+  rttMs?: number;
+  foreground: boolean;
+}
+
+export interface StreamPeer {
+  connId: string;
+  peerId: string;
+  deviceId?: string;
+  deviceName?: string;
+  state: string;
+  framesSent: number;
+  bytesSent: number;
+  rttMs?: number;
+  local?: string;
+  remote?: string;
+}
+
+export interface StreamsInfo {
+  source: { kind?: string; device?: string; project?: string; width: number; height: number };
+  tailscaleIp?: string;
+  peers: StreamPeer[];
+}
+
+export type PreviewTarget = 'web' | 'android' | 'ios';
+
+export interface PreviewCheckResult {
+  ok: boolean;
+  target: PreviewTarget;
+  device?: string;
+  startMs?: number;
+  frames: number;
+  keyframes: number;
+  rtpPackets: number;
+  kb: number;
+  width?: number;
+  height?: number;
+  inputOk?: boolean;
+  error?: string;
+  code?: string;
+  at?: number;
+}
+
+export type UpdateState =
+  | { state: 'disabled'; reason: string }
+  | { state: 'idle' | 'checking' | 'none' }
+  | { state: 'available' | 'downloading'; version: string; percent?: number }
+  | { state: 'ready'; version: string }
+  | { state: 'error'; message: string };
+
+export interface Settings {
+  launchAtLogin: boolean;
+  previewMode?: 'mobile' | 'web' | 'both';
+}
+
+export interface AppInfo {
+  version: string;
+  platform: NodeJS.Platform;
+  /** Shown in the UI as "your Mac" / "your PC". */
+  computer: 'Mac' | 'PC';
+}
+
+/** What the preload script exposes as `window.rift`. */
+export interface RiftApi {
+  app(): Promise<AppInfo>;
+  agent(): Promise<AgentInfo>;
+  agentAction(action: 'install' | 'start' | 'stop' | 'restart' | 'update'): Promise<AgentInfo>;
+  runSetup(fix: boolean | 'reset-serve'): Promise<SetupStep[]>;
+  /** Asks first (the dialog explains what a reset removes), then resets and turns Serve on. */
+  resetServe(): Promise<SetupStep[] | undefined>;
+  onSetupStep(cb: (s: SetupStep) => void): () => void;
+  pairLink(): Promise<PairLink>;
+  tailscaleQr(): Promise<string>;
+  devices(): Promise<PairedDevice[]>;
+  revoke(id: string): Promise<void>;
+  connections(): Promise<Connection[]>;
+  streams(): Promise<StreamsInfo>;
+  usage(force?: boolean): Promise<UsageSnapshot | undefined>;
+  previewCheck(target: PreviewTarget, boot: boolean): Promise<PreviewCheckResult>;
+  lastPreviewChecks(): Promise<Partial<Record<PreviewTarget, PreviewCheckResult>>>;
+  readLog(lines: number): Promise<string>;
+  onLogLines(cb: (lines: string) => void): () => void;
+  openLogFolder(): Promise<void>;
+  diagnostics(): Promise<string>;
+  copy(text: string): Promise<void>;
+  openExternal(url: string): Promise<void>;
+  openTailscale(): Promise<boolean>;
+  settings(): Promise<Settings>;
+  setSettings(s: Partial<Settings>): Promise<Settings>;
+  update(): Promise<UpdateState>;
+  checkForUpdates(): Promise<UpdateState>;
+  installUpdate(): Promise<void>;
+  onUpdate(cb: (u: UpdateState) => void): () => void;
+  onAgent(cb: (a: AgentInfo) => void): () => void;
+  /** Main asks the renderer to show a view (tray menu items). */
+  onNavigate(cb: (view: string) => void): () => void;
+}

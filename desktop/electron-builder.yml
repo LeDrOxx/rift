@@ -1,0 +1,42 @@
+# Installers for Rift Desktop. The agent runtime (Node + agent + its native modules for ONE
+# platform) is staged into runtime/ by scripts/stage-agent.mjs, so each build targets one arch.
+appId: com.rift.desktop
+productName: Rift
+copyright: Rift
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - assets/**
+  - package.json
+  - "!**/*.map"
+extraResources:
+  - from: runtime
+    to: runtime
+    filter: ["**/*"]
+npmRebuild: false
+asar: true
+mac:
+  category: public.app-category.developer-tools
+  target: [dmg, zip] # zip: needed by the macOS auto-updater
+  hardenedRuntime: true
+  # The bundled Node runs JIT and loads native addons (node-datachannel) from the runtime.
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    LSUIElement: false
+dmg:
+  title: Rift
+win:
+  target: [nsis]
+  artifactName: Rift-Setup-${version}.${ext}
+nsis:
+  oneClick: true
+  perMachine: false # per-user install: no administrator rights
+  allowElevation: false
+  deleteAppDataOnUninstall: false
+  shortcutName: Rift
+linux:
+  target: [AppImage]
+  category: Development

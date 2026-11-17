@@ -26,6 +26,9 @@ export class VideoPeer extends EventEmitter {
   private baseTs = Math.floor(Math.random() * 0xffffffff);
   private open = false;
   private closed = false;
+  /** Frames handed to the track since it opened (for the desktop app's preview check). */
+  framesSent = 0;
+  state = 'new';
 
   constructor(opts: { bindAddress?: string }) {
     super();
@@ -37,6 +40,7 @@ export class VideoPeer extends EventEmitter {
     this.pc.onLocalDescription((sdp: string, type: string) => this.emit('signal', { peerId: this.id, type, sdp }));
     this.pc.onLocalCandidate((candidate: string, mid: string) => this.emit('signal', { peerId: this.id, type: 'ice', candidate, mid }));
     this.pc.onStateChange((s: string) => {
+      this.state = s;
       this.emit('state', s);
       if (s === 'failed' || s === 'closed') this.close();
     });
@@ -101,6 +105,7 @@ export class VideoPeer extends EventEmitter {
     this.rtpCfg.timestamp = (this.baseTs + Math.round((Date.now() - this.t0) * (CLOCK / 1000))) >>> 0;
     try {
       this.track.sendMessageBinary(frame);
+      this.framesSent++;
     } catch {
       /* track closing */
     }
@@ -113,6 +118,22 @@ export class VideoPeer extends EventEmitter {
     } catch {
       /* closing */
     }
+  }
+
+  /** Connection stats: state, frames and bytes sent, and the ICE pair in use (local = our address). */
+  stats(): { state: string; framesSent: number; bytesSent: number; rttMs?: number; local?: string; remote?: string } {
+    let pair: any = null;
+    let bytesSent = 0;
+    let rtt: number | undefined;
+    try {
+      pair = this.pc.getSelectedCandidatePair();
+      bytesSent = this.pc.bytesSent();
+      rtt = this.pc.rtt();
+    } catch {
+      /* closed */
+    }
+    const addr = (c: any) => (c ? `${c.address}:${c.port}` : undefined);
+    return { state: this.state, framesSent: this.framesSent, bytesSent, rttMs: rtt != null && rtt >= 0 ? rtt : undefined, local: addr(pair?.local), remote: addr(pair?.remote) };
   }
 
   isOpen(): boolean {

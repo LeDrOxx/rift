@@ -46,6 +46,11 @@ export class StreamManager {
     return { kind, device: this.device, project: this.page?.project, quality: this.quality, width: this.source?.width ?? 0, height: this.source?.height ?? 0, viewers: this.peers.size };
   }
 
+  /** Every phone's video peer with its connection stats (desktop app's live preview check). */
+  peerStats(): Array<{ connId: string; peerId: string } & ReturnType<VideoPeer['stats']>> {
+    return [...this.peers.entries()].map(([connId, p]) => ({ connId, peerId: p.id, ...p.stats() }));
+  }
+
   /** The Chrome page being streamed, if the web preview is on. */
   currentPage(): BrowserPage | undefined {
     return this.page;

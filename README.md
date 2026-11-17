@@ -15,7 +15,11 @@ iPhone (Rift app) ──Tailscale──► Mac: rift agent ──► Claude Agen
 
 ## Setup
 
-**Prerequisites:**
+**With Rift Desktop (macOS, Windows):** install the Rift desktop app and the phone app. Rift Desktop installs the agent as a login service, then walks you through Tailscale, secure access (`tailscale serve`, including HTTPS certificates), pairing your phone, a live connection check and a preview check (real video through WebRTC). Every step has a button that does the work and a Details panel with the exact command and its output. The tray / menu bar icon starts, stops and restarts the agent, and opens logs and diagnostics. The VS Code extension is optional: it adds Claude chat in VS Code and expects the agent from Rift Desktop.
+
+Build it: `cd desktop && npm install && npm run dist:mac` (or `dist:mac-intel`, `dist:win`). This stages the agent runtime for that platform (`scripts/stage-agent.mjs`) and builds the installer in `desktop/release/`. Set `RIFT_UPDATE_URL` to an HTTPS folder with the release files to turn on auto-update. UI work without Electron: serve `desktop/` and open `dev/preview.html` (mocked API).
+
+**From a checkout (developers), prerequisites:**
 - macOS with Node 22+. For mobile: Xcode, Flutter and the Android SDK (optional). For web: Google Chrome and ffmpeg (`--install` adds ffmpeg).
 - Claude Code logged in (`claude`, then `/login`).
 - Tailscale on the Mac and the iPhone, logged in to the same account, with **HTTPS Certificates** enabled at login.tailscale.com/admin/dns.
@@ -37,6 +41,8 @@ iPhone (Rift app) ──Tailscale──► Mac: rift agent ──► Claude Agen
 | `rift devices` / `rift revoke <id>` | paired phones |
 | `rift status` · `rift quota` | agent state, quota state |
 | `rift doctor [--full]` | checks |
+| `rift setup [--json] [--fix]` | the setup checks Rift Desktop runs |
+| `rift preview-check <web\|android\|ios> [--boot]` | stream a preview through WebRTC for a few seconds and report frames |
 | `scripts/reinstall-ios.sh` | weekly reinstall (same Wi-Fi or cable) |
 | `scripts/uninstall.sh` | remove everything |
 
@@ -54,6 +60,9 @@ iPhone (Rift app) ──Tailscale──► Mac: rift agent ──► Claude Agen
 - `agent/src/services.ts`: dev servers and backends; `stream/browser.ts` + `browserSource.ts`: the web preview (Chrome over CDP → ffmpeg → H.264)
 - `app/`: Flutter app (`lib/features/{pair,onboarding,home,chat,changes,device,preview,settings}`)
 - `protocol/PROTOCOL.md`: wire protocol
-- `scripts/`: setup, reinstall, uninstall
+- `desktop/`: Rift Desktop (Electron): agent install and control, setup, pairing, preview checks, logs, tray, auto-update
+- `shared/`: code bundled into both the desktop app and the VS Code extension (local agent access)
+- `vscode/`: chat-only VS Code extension
+- `scripts/`: setup, reinstall, uninstall, `stage-agent.mjs`
 
 Development: `cd agent && npm test` (65 tests) · `npx tsx dev/stream-loopback.mts <ios|android> <id>` or `web <phone|tablet|laptop|desktop>` (video pipeline without a phone) · `cd app && flutter analyze`.

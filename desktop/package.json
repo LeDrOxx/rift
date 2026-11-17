@@ -1,0 +1,36 @@
+{
+  "name": "rift-desktop",
+  "productName": "Rift",
+  "version": "0.1.0",
+  "description": "Rift for desktop: sets up and runs the Rift agent that connects your phone to this computer.",
+  "main": "dist/main.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "Rift",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc -p . --noEmit",
+    "start": "node build.mjs && electron .",
+    "icons": "python3 dev/make-icons.py",
+    "stage:mac": "node ../scripts/stage-agent.mjs --target darwin-arm64 --out runtime",
+    "stage:mac-intel": "node ../scripts/stage-agent.mjs --target darwin-x64 --out runtime",
+    "stage:win": "node ../scripts/stage-agent.mjs --target win32-x64 --out runtime",
+    "dist:mac": "npm run stage:mac && node build.mjs && electron-builder --mac --arm64",
+    "dist:mac-local": "npm run stage:mac && node build.mjs && electron-builder --mac dir --arm64 -c.mac.identity=null",
+    "dist:mac-intel": "npm run stage:mac-intel && node build.mjs && electron-builder --mac --x64",
+    "dist:win": "npm run stage:win && node build.mjs && electron-builder --win --x64"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "preact": "^11.2.0",
+    "qrcode-generator": "^1.4.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "electron": "^45.3.3",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

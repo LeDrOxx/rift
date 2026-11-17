@@ -1,12 +1,11 @@
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
-import { request } from 'node:http';
-import { homedir, hostname, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { hostname } from 'node:os';
 import WebSocket from 'ws';
+import { adminEndpoint, adminRequest, agentPort, NOT_RUNNING, RIFT_DIR } from '../../shared/agentLocal';
+
+export { adminEndpoint, adminRequest, agentPort, NOT_RUNNING, RIFT_DIR };
 
 export const PROTOCOL_VERSION = 1;
-export const RIFT_DIR = process.env.RIFT_HOME ?? join(homedir(), '.rift');
 
 export class RpcError extends Error {
   constructor(public code: string, message: string, public data?: unknown) {
@@ -20,51 +19,6 @@ export interface TokenStore {
   get(): Promise<string | undefined>;
   set(token: string): Promise<void>;
   clear(): Promise<void>;
-}
-
-export function agentPort(): number {
-  try {
-    return JSON.parse(readFileSync(join(RIFT_DIR, 'config.json'), 'utf8')).port ?? 7878;
-  } catch {
-    return 7878;
-  }
-}
-
-/** Same as the agent's adminEndpoint(): a per-user named pipe on Windows, an owner-only socket elsewhere. */
-export function adminEndpoint(): string {
-  if (process.platform === 'win32') {
-    let user = process.env.USERNAME ?? 'user';
-    try {
-      user = userInfo().username;
-    } catch {
-      /* keep env */
-    }
-    return `\\\\.\\pipe\\rift-admin-${user.replace(/[^A-Za-z0-9_.-]/g, '_')}`;
-  }
-  return join(RIFT_DIR, 'admin.sock');
-}
-
-export const NOT_RUNNING = 'The Rift agent is not running on this computer.';
-
-/** POSTs to the local agent's admin channel. */
-export function adminRequest<T = any>(path: string, body: unknown = {}): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const req = request({ socketPath: adminEndpoint(), path, method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
-      let b = '';
-      res.on('data', (c) => (b += c));
-      res.on('end', () => {
-        try {
-          const data = JSON.parse(b || '{}');
-          if (res.statusCode !== 200) reject(new Error(data.error ?? `HTTP ${res.statusCode}`));
-          else resolve(data);
-        } catch (e) {
-          reject(e);
-        }
-      });
-    });
-    req.on('error', (e: NodeJS.ErrnoException) => reject(e.code === 'ENOENT' || e.code === 'ECONNREFUSED' ? new Error(NOT_RUNNING) : e));
-    req.end(JSON.stringify(body));
-  });
 }
 
 async function localPairCode(): Promise<string> {

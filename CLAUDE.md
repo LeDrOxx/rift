@@ -16,10 +16,13 @@ Monorepo: `agent/` (TypeScript, Node 22+, ESM) and `app/` (Flutter, iOS first). 
 - App: `cd app && flutter analyze`
 - Video pipeline without a phone: `cd agent && npx tsx dev/stream-loopback.mts ios <udid>` (or `android emulator-5554`, or `web phone`)
 
-## Packaging (VS Code extension with the agent inside)
-- `cd vscode && npm run package:win` → `rift-win32-x64.vsix`. `dev/stage-agent.mjs --target <os-cpu>` builds `vscode/runtime/` (Node, agent dist, production deps for that platform, scrcpy jar). On first activation `src/install.ts` copies it to `~/.rift/runtime/<version>` and registers a login service (HKCU Run key, no admin needed / LaunchAgent / systemd user unit). Bump `agent/package.json` version to ship an agent update.
+## Packaging (Rift Desktop with the agent inside)
+- `cd desktop && npm run dist:mac|dist:mac-intel|dist:win` → installer in `desktop/release/`. `npm run dist:mac-local` skips signing and the dmg (just `release/mac-arm64/Rift.app`) for local testing. `scripts/stage-agent.mjs --target <os-cpu> --out desktop/runtime` builds the runtime (Node, agent dist, production deps for that platform, scrcpy jar), shipped as `extraResources`. One arch per build.
+- On launch `desktop/src/main/installer.ts` copies it to `~/.rift/runtime/<version>` and registers a login service (HKCU Run key, no admin needed / LaunchAgent / systemd user unit). Stop on macOS = `launchctl bootout` (KeepAlive would relaunch). Bump `agent/package.json` version to ship an agent update; the app asks before restarting the agent onto it.
 - The SDK's Claude Code binary package (~350 MB) is left out; packaged agents run the user's own `claude` (`agent/src/claudeBin.ts`).
-- `rift setup --json [--fix]` (`agent/src/setup.ts`) drives the "Get started with Rift" walkthrough. `hello` returns `host` and `capabilities` (no `ios-sim` off macOS).
+- The desktop app talks to the agent only through the admin socket/pipe (`shared/agentLocal.ts`): `/status`, `/connections`, `/streams`, `/preview-check`, `/settings`, `/pair-link`. Renderer is sandboxed; every call goes through `src/preload/preload.ts`.
+- `rift setup --json [--fix]` (`agent/src/setup.ts`) drives the Setup view; steps carry `detail` (command + output) and `code`. `manageServe` makes the agent restore `tailscale serve` at startup. `hello` returns `host` and `capabilities` (no `ios-sim` off macOS).
+- The VS Code extension is chat-only (one universal vsix): no bundled agent; when the agent is down it points to Rift Desktop.
 
 ## Gotchas
 - scrcpy-server and our client must match exactly (v5.0.1, SHA-256 pinned in `stream/scrcpySource.ts` and `scripts/setup.sh`).

@@ -71,6 +71,11 @@ export interface RiftConfig {
   tailscaleLogin?: string;
   /** Hostname printed in the pairing QR (MagicDNS name). Filled by setup.sh. */
   publicHost?: string;
+  /**
+   * Set once the user turned on secure access through setup: the agent then turns `tailscale serve`
+   * back on at startup if it has disappeared (never replacing a Serve setup for something else).
+   */
+  manageServe?: boolean;
 }
 
 /**

@@ -1,18 +1,17 @@
 #!/usr/bin/env node
-// Builds vscode/runtime/ for one platform so `vsce package --target <target>` ships a self-contained
-// agent:
+// Builds a self-contained agent runtime for one platform (the desktop app ships it in its resources):
 //   runtime/node/      Node.js for the target (node.exe on Windows, bin/node elsewhere)
 //   runtime/agent/     dist/, production node_modules for the target, vendor/, package.json
 //   runtime/THIRD_PARTY.md
 // The Claude Code binary (@anthropic-ai/claude-agent-sdk-<platform>, ~350 MB) is left out: the
 // agent runs the user's own `claude` install.
 //
-// usage: node dev/stage-agent.mjs --target win32-x64|darwin-arm64|darwin-x64|linux-x64|linux-arm64
+// usage: node scripts/stage-agent.mjs --target win32-x64|darwin-arm64|darwin-x64|linux-x64|linux-arm64 --out <dir>
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const NODE_VERSION = 'v22.23.5';
@@ -20,25 +19,34 @@ const SCRCPY_VERSION = '5.0.1';
 const SCRCPY_SHA256 = '764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const vscodeDir = join(here, '..');
-const repo = join(vscodeDir, '..');
+const repo = join(here, '..');
 const agentSrc = join(repo, 'agent');
-const out = join(vscodeDir, 'runtime');
+const outArg = process.argv.indexOf('--out');
+const out = resolve(outArg > 0 ? process.argv[outArg + 1] : join(repo, 'desktop', 'runtime'));
 
 const target = process.argv[process.argv.indexOf('--target') + 1];
 const m = /^(win32|darwin|linux)-(x64|arm64)$/.exec(target ?? '');
 if (!m) {
-  console.error('usage: node dev/stage-agent.mjs --target win32-x64|darwin-arm64|darwin-x64|linux-x64|linux-arm64');
+  console.error('usage: node scripts/stage-agent.mjs --target win32-x64|darwin-arm64|darwin-x64|linux-x64|linux-arm64 [--out <dir>]');
   process.exit(2);
 }
 const [, os, cpu] = m;
 const sh = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: 'inherit' });
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
+/** Fetches with a time limit (a stalled connection otherwise hangs forever) and a few retries. */
 async function download(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-  return Buffer.from(await r.arrayBuffer());
+  for (let attempt = 1; ; attempt++) {
+    console.log(`[stage] downloading ${url}${attempt > 1 ? ` (attempt ${attempt})` : ''}`);
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(180_000) });
+      if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+      return Buffer.from(await r.arrayBuffer());
+    } catch (e) {
+      if (attempt >= 3) throw e;
+      console.log(`[stage] ${e.message}; retrying`);
+    }
+  }
 }
 
 console.log(`[stage] ${target}`);

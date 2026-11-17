@@ -23,7 +23,11 @@ import { QuotaGuard } from './quota.js';
 import { RpcError } from './rpcError.js';
 import { ServiceRunner, rankOf } from './services.js';
 import { SessionManager, attachmentRef } from './sessions.js';
-import { ChromeBrowser, normalizeUrl, normalizeViewport, urlAllowed, type BrowserPage, type BrowserState } from './stream/browser.js';
+import { ChromeBrowser, normalizeUrl, normalizeViewport, urlAllowed, VIEWPORT_PRESETS, type BrowserPage, type BrowserState } from './stream/browser.js';
+import { BrowserSource } from './stream/browserSource.js';
+import { IdbSource } from './stream/idbSource.js';
+import { ScrcpySource } from './stream/scrcpySource.js';
+import { loopback, SELF_TEST_PAGE, type PreviewCheckResult } from './stream/selfTest.js';
 import { StreamManager, tailscaleIp } from './stream/manager.js';
 import { UsageTracker } from './usage.js';
 import type { InputEvent, Quality } from './stream/source.js';
@@ -34,6 +38,8 @@ import { ProjectWatcher } from './watcher.js';
 
 export { AGENT_VERSION };
 const MAX_WATCHERS = 5;
+/** Browser "project" key for the preview self-test page; never a real path, never published. */
+const SELF_TEST = '\u0000rift-self-test';
 
 interface Conn {
   id: string;
@@ -44,6 +50,12 @@ interface Conn {
   deviceName?: string;
   foreground: boolean;
   alive: boolean;
+  connectedAt: number;
+  /** Tailscale login `tailscale serve` vouched for; undefined for direct loopback connections. */
+  login?: string;
+  /** Round trip of the last WebSocket ping, in ms. */
+  rttMs?: number;
+  pingAt?: number;
 }
 
 type Handler = (params: any, conn: Conn) => Promise<unknown> | unknown;
@@ -61,6 +73,7 @@ export class RiftServer {
   readonly streams: StreamManager;
   readonly usage: UsageTracker;
   private conns = new Map<string, Conn>();
+  private readonly startedAt = Date.now();
   private watchers = new Map<string, ProjectWatcher>();
   private http?: Server;
   private admin?: Server;
@@ -85,7 +98,7 @@ export class RiftServer {
       const showing = blank ? undefined : this.services.serviceAt(project, page.url);
       if (blank || (showing && showing.name !== svc.name && rankOf(svc) > rankOf(showing))) void page.navigate(svc.url).catch(() => undefined);
     };
-    this.browser.on('state', (st: BrowserState) => this.bus.publish('browser.state', st, { project: st.project }));
+    this.browser.on('state', (st: BrowserState) => st.project !== SELF_TEST && this.bus.publish('browser.state', st, { project: st.project }));
     this.streams = new StreamManager(this.bus);
     this.usage = new UsageTracker(
       () => this.sessions.liveSessions().find((x) => x.liveQuery)?.liveQuery,
@@ -211,10 +224,17 @@ export class RiftServer {
   // connections
 
   private onConnection(ws: WebSocket, req: IncomingMessage): void {
-    const conn: Conn = { id: randomUUID(), ws, client: 'phone', foreground: true, alive: true };
+    const login = req.headers['tailscale-user-login'];
+    const conn: Conn = { id: randomUUID(), ws, client: 'phone', foreground: true, alive: true, connectedAt: Date.now(), login: typeof login === 'string' ? login : undefined };
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? 'local');
     this.conns.set(conn.id, conn);
-    ws.on('pong', () => (conn.alive = true));
+    ws.on('pong', () => {
+      conn.alive = true;
+      if (conn.pingAt) conn.rttMs = Date.now() - conn.pingAt;
+    });
+    // A first round trip right away, so a freshly paired phone shows its latency without waiting 20 s.
+    conn.pingAt = Date.now();
+    ws.ping();
     ws.on('close', () => {
       this.conns.delete(conn.id);
       this.streams.disconnectPeer(conn.id);
@@ -321,6 +341,7 @@ export class RiftServer {
         continue;
       }
       c.alive = false;
+      c.pingAt = Date.now();
       c.ws.ping();
     }
   }
@@ -729,6 +750,48 @@ export class RiftServer {
       .map((e) => ({ type: e.type, ...(e.data as object) }));
   }
 
+  private selfTesting = false;
+
+  /**
+   * Preview self-test for the desktop app: runs one target's video through WebRTC inside this
+   * process (same tools, same environment as a real preview) and reports what came out.
+   * `boot` starts the most recently used simulator/emulator when none is running.
+   */
+  private async previewCheck(p: { target?: string; deviceId?: string; boot?: boolean }): Promise<PreviewCheckResult> {
+    const target = p.target === 'android' || p.target === 'ios' ? p.target : 'web';
+    const empty: PreviewCheckResult = { ok: false, target, frames: 0, keyframes: 0, rtpPackets: 0, kb: 0 };
+    if (this.selfTesting) return { ...empty, code: 'busy', error: 'A preview check is already running.' };
+    this.selfTesting = true;
+    try {
+      if (target === 'web') {
+        const page = await this.browser.page(SELF_TEST, { ...VIEWPORT_PRESETS.phone });
+        try {
+          await page.send('Page.navigate', { url: SELF_TEST_PAGE });
+          return await loopback(new BrowserSource(page, () => undefined), 'web', { page, device: 'Rift test page' });
+        } finally {
+          await this.browser.close(SELF_TEST);
+        }
+      }
+      if (target === 'ios' && process.platform !== 'darwin') return { ...empty, code: 'unsupported', error: 'iOS simulators need a Mac.' };
+      const mine = (await this.devices.list({ all: true })).filter((d) => d.platform === target);
+      let dev = p.deviceId ? mine.find((d) => d.id === p.deviceId || d.serial === p.deviceId || d.avd === p.deviceId) : mine.find((d) => d.state === 'booted');
+      if (!mine.length) return { ...empty, code: 'no-device', error: target === 'ios' ? 'No iOS simulators. Add one in Xcode.' : 'No Android emulators. Create one in Android Studio (Device Manager).' };
+      if (!dev || dev.state !== 'booted') {
+        const pick = dev ?? mine[0];
+        if (!p.boot) return { ...empty, device: pick.name, code: 'not-booted', error: `${pick.name} is not running. Start it to run the check.` };
+        dev = await this.devices.boot(pick.id);
+      }
+      if (this.streams.current().device?.id === dev.id)
+        return { ...empty, device: dev.name, code: 'busy', error: `${dev.name} is streaming to your phone right now. Close the preview there and run the check again.` };
+      const src = target === 'ios' ? new IdbSource(dev.id) : new ScrcpySource(dev.serial ?? dev.id);
+      return await loopback(src, target, { device: dev.name });
+    } catch (e) {
+      return { ...empty, code: 'failed', error: (e as Error).message };
+    } finally {
+      this.selfTesting = false;
+    }
+  }
+
   // ---------------------------------------------------------------------------------------------
   // local admin socket (CLI: pair, devices, quota). Unix socket, owner-only permissions.
 
@@ -770,14 +833,56 @@ export class RiftServer {
             return ok({ revoked: this.auth.revoke(String(p.id)) });
           case '/quota':
             return ok(this.quota.get());
+          case '/usage':
+            // Desktop Overview: plan usage (zero tokens; cached for a minute unless `force`).
+            return ok(await this.usage.get(!!p.force));
           case '/quota/clear':
             this.quota.clear();
             return ok({ ok: true });
           case '/quota/simulate':
             // Test hook: feed a rate-limit event as if the SDK had emitted it.
             return ok({ stopped: this.quota.onRateLimit(p) });
+          case '/connections':
+            // Live clients (desktop app's "phone connected" check). `viaTailnet`: it came through `tailscale serve`.
+            return ok(
+              [...this.conns.values()].map((c) => ({
+                id: c.id,
+                client: c.client,
+                deviceId: c.deviceId,
+                deviceName: c.deviceName,
+                connectedAt: c.connectedAt,
+                viaTailnet: !!c.login,
+                rttMs: c.rttMs,
+                foreground: c.foreground,
+              })),
+            );
+          case '/streams': {
+            // Video peers per connection, with the address pair in use (should be the Tailscale IP).
+            const byConn = new Map([...this.conns.values()].map((c) => [c.id, c]));
+            const cur = this.streams.current();
+            return ok({
+              source: { kind: cur.kind, device: cur.device?.name, project: cur.project, width: cur.width, height: cur.height },
+              tailscaleIp: await tailscaleIp(),
+              peers: this.streams.peerStats().map((p) => ({ ...p, deviceId: byConn.get(p.connId)?.deviceId, deviceName: byConn.get(p.connId)?.deviceName })),
+            });
+          }
+          case '/settings':
+            // Desktop app: read settings, or change them the same way the phone does (one source of truth).
+            return ok(Object.keys(p).length ? await this.handlers['settings.set'](p, undefined as unknown as Conn) : this.publicSettings());
+          case '/preview-check':
+            return ok(await this.previewCheck(p));
           case '/status':
-            return ok({ agentVersion: AGENT_VERSION, account: this.account, quota: this.quota.get(), connections: this.conns.size, sessions: this.sessions.liveSessions().length });
+            return ok({
+              agentVersion: AGENT_VERSION,
+              account: this.account,
+              quota: this.quota.get(),
+              connections: this.conns.size,
+              sessions: this.sessions.liveSessions().length,
+              running: this.sessions.liveSessions().filter((s) => s.state === 'running' || s.state === 'starting' || s.state === 'waiting').length,
+              startedAt: this.startedAt,
+              port: this.cfg.port,
+              pid: process.pid,
+            });
           default:
             res.writeHead(404).end();
         }

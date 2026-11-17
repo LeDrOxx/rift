@@ -1,17 +1,21 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { appendFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { adminRequest, agentPort, RIFT_DIR } from './client';
+import { createInterface } from 'node:readline';
+import { adminRequest, health, RIFT_DIR } from '../../../shared/agentLocal';
+import type { SetupStep } from '../common/api';
+
+export { health };
 
 /**
- * Installs the agent that ships inside a packaged (platform-specific) extension:
- *   <extension>/runtime/node/…   Node.js for this platform
- *   <extension>/runtime/agent/…  agent dist + production node_modules + vendor/
- * It is copied to ~/.rift/runtime/<version> (so VS Code updating or removing the extension doesn't
- * pull it from under a running agent) and registered as a per-user background service that starts
- * at login: a Scheduled Task on Windows, a LaunchAgent on macOS, a systemd user unit on Linux.
+ * Installs the agent that ships inside the desktop app's resources:
+ *   <resources>/runtime/node/…   Node.js for this platform
+ *   <resources>/runtime/agent/…  agent dist + production node_modules + vendor/
+ * It is copied to ~/.rift/runtime/<version> (so updating or removing the app doesn't pull it from
+ * under a running agent) and registered as a per-user background service that starts at login:
+ * the HKCU Run key on Windows, a LaunchAgent on macOS, a systemd user unit on Linux.
  *
  * Every subprocess runs through execFile with an argument array.
  */
@@ -24,34 +28,12 @@ const RUN_VALUE = 'RiftAgent';
 const LABEL = 'com.rift.agent';
 const UNIT = 'rift-agent.service';
 
-export interface Health {
-  ok: boolean;
-  version?: string;
-}
-
-export interface SetupStep {
-  step: string;
-  status: 'ok' | 'action' | 'waiting' | 'optional' | 'skipped';
-  message: string;
-  url?: string;
-  code?: string;
-}
-
 function exec(file: string, args: string[], timeout = 30_000): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(file, args, { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       resolve({ code: err ? Number((err as any).code ?? 1) || 1 : 0, stdout: String(stdout), stderr: String(stderr) });
     });
   });
-}
-
-export async function health(): Promise<Health> {
-  try {
-    const r = await fetch(`http://127.0.0.1:${agentPort()}/healthz`, { signal: AbortSignal.timeout(2500) });
-    return (await r.json()) as Health;
-  } catch {
-    return { ok: false };
-  }
 }
 
 /** a < b for dotted versions. */
@@ -67,13 +49,10 @@ export function olderThan(a: string, b: string): boolean {
 }
 
 export class AgentInstaller {
-  constructor(private extensionPath: string) {}
+  /** `bundle` is the staged runtime folder (`<resources>/runtime`). */
+  constructor(private bundle: string) {}
 
-  private get bundle(): string {
-    return join(this.extensionPath, 'runtime');
-  }
-
-  /** False in a development build (the agent is then run from the checkout via scripts/setup.sh). */
+  /** False in a development build (the agent then runs from the checkout: RIFT_AGENT_DIR or scripts/setup.sh). */
   get bundled(): boolean {
     return existsSync(join(this.bundle, 'agent', 'package.json'));
   }
@@ -97,33 +76,64 @@ export class AgentInstaller {
     return { node, cli: join(dir, 'agent', 'dist', 'cli.js'), dir };
   }
 
-  /** Runs the installed CLI (`setup --json`, `pair`, …). `RIFT_AGENT_DIR` points at a checkout's agent/ for development. */
-  cli(args: string[], timeout = 90_000): Promise<{ code: number; stdout: string; stderr: string }> {
+  /** Node + cli.js to run the CLI with: the installed runtime, else the bundled copy, else a checkout (`RIFT_AGENT_DIR`). */
+  private cliCommand(): { node: string; cli: string } | undefined {
     const dev = process.env.RIFT_AGENT_DIR;
-    if (dev) return exec('node', [join(dev, 'dist', 'cli.js'), ...args], timeout);
-    let { node, cli } = this.paths();
-    // Before the first install (it waits for Claude Code) run the copy inside the extension.
-    if (!existsSync(cli) && this.bundled) {
-      node = process.platform === 'win32' ? join(this.bundle, 'node', 'node.exe') : join(this.bundle, 'node', 'bin', 'node');
-      cli = join(this.bundle, 'agent', 'dist', 'cli.js');
-    }
-    return exec(node, [cli, ...args], timeout);
+    if (dev) return { node: process.env.RIFT_NODE ?? 'node', cli: join(dev, 'dist', 'cli.js') };
+    if (!this.bundled) return undefined;
+    const installed = this.paths();
+    if (existsSync(installed.cli)) return installed;
+    // Before the first install, run the copy inside the app.
+    const node = process.platform === 'win32' ? join(this.bundle, 'node', 'node.exe') : join(this.bundle, 'node', 'bin', 'node');
+    return { node, cli: join(this.bundle, 'agent', 'dist', 'cli.js') };
   }
 
-  async setup(fix: boolean | 'reset-serve', skipAccount = false): Promise<SetupStep[]> {
+  get canRunCli(): boolean {
+    return !!this.cliCommand();
+  }
+
+  /** Runs the CLI (`setup --json`, `config`, …) to completion. */
+  cli(args: string[], timeout = 90_000): Promise<{ code: number; stdout: string; stderr: string }> {
+    const c = this.cliCommand();
+    if (!c) return Promise.resolve({ code: 1, stdout: '', stderr: 'No Rift agent in this build' });
+    return exec(c.node, [...NODE_FLAGS, c.cli, ...args], timeout);
+  }
+
+  /**
+   * `rift setup --json`, reporting each step as soon as the CLI prints it (the checks take a few
+   * seconds each: Tailscale, HTTPS, ffmpeg, simulators).
+   */
+  setup(fix: boolean | 'reset-serve', onStep: (s: SetupStep) => void, skipAccount = false): Promise<SetupStep[]> {
+    const c = this.cliCommand();
+    if (!c) return Promise.resolve([]);
     const fixArgs = fix === 'reset-serve' ? ['--fix', '--reset-serve'] : fix ? ['--fix'] : [];
-    const r = await this.cli(['setup', '--json', ...fixArgs, ...(skipAccount ? ['--skip-account'] : [])]);
-    return r.stdout
-      .split(/\r?\n/)
-      .filter((l) => l.startsWith('{'))
-      .map((l) => {
+    const args = [...NODE_FLAGS, c.cli, 'setup', '--json', ...fixArgs, ...(skipAccount ? ['--skip-account'] : [])];
+    return new Promise((resolve) => {
+      const steps: SetupStep[] = [];
+      let child: ChildProcess;
+      try {
+        child = spawn(c.node, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch {
+        return resolve(steps);
+      }
+      const timer = setTimeout(() => child.kill(), 180_000);
+      createInterface({ input: child.stdout! }).on('line', (l) => {
+        if (!l.startsWith('{')) return;
         try {
-          return JSON.parse(l) as SetupStep;
+          const s = JSON.parse(l) as SetupStep;
+          steps.push(s);
+          onStep(s);
         } catch {
-          return undefined;
+          /* not a step */
         }
-      })
-      .filter((s): s is SetupStep => !!s);
+      });
+      child.stderr!.resume();
+      child.on('error', () => undefined);
+      child.on('close', () => {
+        clearTimeout(timer);
+        resolve(steps);
+      });
+    });
   }
 
   /**
@@ -154,14 +164,14 @@ export class AgentInstaller {
     return 'installed';
   }
 
-  private async waitHealthy(version: string, ms: number): Promise<void> {
+  private async waitHealthy(version: string | undefined, ms: number): Promise<void> {
     const end = Date.now() + ms;
     while (Date.now() < end) {
       const h = await health();
-      if (h.ok && h.version === version) return;
+      if (h.ok && (!version || h.version === version)) return;
       await new Promise((r) => setTimeout(r, 750));
     }
-    throw new Error('The Rift agent did not start. Run "Rift: Show Agent Log" for details.');
+    throw new Error('The Rift agent did not start. Open Logs for details.');
   }
 
   private async pruneOld(keep: string): Promise<void> {
@@ -210,7 +220,7 @@ export class AgentInstaller {
     const { openSync, closeSync } = await import('node:fs');
     const fd = openSync(this.logFile, 'a');
     try {
-      const child = spawn(node, [cli, 'serve'], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
+      const child = spawn(node, [...NODE_FLAGS, cli, 'serve'], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
       child.on('error', (e) => void appendFile(this.logFile, `[launch] could not start ${node}: ${e.message}\r\n`).catch(() => undefined));
       child.on('exit', (code, sig) => void appendFile(this.logFile, `[launch] agent exited early (code ${code ?? sig})\r\n`).catch(() => undefined));
       child.unref();
@@ -238,7 +248,7 @@ export class AgentInstaller {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key><array><string>${xml(node)}</string><string>${xml(cli)}</string><string>serve</string></array>
+  <key>ProgramArguments</key><array><string>${xml(node)}</string>${NODE_FLAGS.map((f) => `<string>${f}</string>`).join('')}<string>${xml(cli)}</string><string>serve</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>${xml(this.logFile)}</string>
@@ -246,21 +256,8 @@ export class AgentInstaller {
 </dict></plist>
 `,
     );
-    const uid = String(process.getuid?.() ?? '');
-    const target = `gui/${uid}/${LABEL}`;
-    await exec('launchctl', ['bootout', target]);
-    // `bootout` returns before the old agent is gone; bootstrapping meanwhile fails with
-    // "Bootstrap failed: 5: Input/output error". Wait for the job to unload, then retry a few times.
-    for (let i = 0; i < 40 && (await exec('launchctl', ['print', target])).code === 0; i++) await sleep(250);
-    let r = await exec('launchctl', ['bootstrap', `gui/${uid}`, plist]);
-    for (let i = 0; i < 5 && r.code !== 0; i++) {
-      await sleep(1000);
-      if ((await exec('launchctl', ['print', target])).code === 0) {
-        // Loaded after all (a late bootstrap went through): make sure it runs the new runtime.
-        r = await exec('launchctl', ['kickstart', '-k', target]);
-      } else r = await exec('launchctl', ['bootstrap', `gui/${uid}`, plist]);
-    }
-    if (r.code !== 0) throw new Error(`Could not start the Rift agent: ${(r.stderr || r.stdout).trim()}`);
+    await exec('launchctl', ['bootout', macTarget()]);
+    await bootstrapMac(plist);
   }
 
   private async registerLinux(node: string, cli: string): Promise<void> {
@@ -269,7 +266,7 @@ export class AgentInstaller {
     const q = (s: string) => `"${s.replace(/(["\\])/g, '\\$1')}"`;
     await writeFile(
       join(dir, UNIT),
-      `[Unit]\nDescription=Rift agent\n\n[Service]\nExecStart=${q(node)} ${q(cli)} serve\nRestart=on-failure\nStandardOutput=append:${this.logFile}\nStandardError=append:${this.logFile}\n\n[Install]\nWantedBy=default.target\n`,
+      `[Unit]\nDescription=Rift agent\n\n[Service]\nExecStart=${q(node)} ${NODE_FLAGS.join(' ')} ${q(cli)} serve\nRestart=on-failure\nStandardOutput=append:${this.logFile}\nStandardError=append:${this.logFile}\n\n[Install]\nWantedBy=default.target\n`,
     );
     await exec('systemctl', ['--user', 'daemon-reload']);
     const r = await exec('systemctl', ['--user', 'enable', '--now', UNIT]);
@@ -277,11 +274,75 @@ export class AgentInstaller {
     await exec('systemctl', ['--user', 'restart', UNIT]);
   }
 
-  /** Starts an installed but stopped agent. */
+  /** True if the login service is registered (the agent starts at login). */
+  get registered(): boolean {
+    if (process.platform === 'darwin') return existsSync(this.plistPath);
+    if (process.platform === 'linux') return existsSync(join(homedir(), '.config', 'systemd', 'user', UNIT));
+    return existsSync(join(RIFT_DIR, 'runtime', 'start-agent.cjs'));
+  }
+
+  private get plistPath(): string {
+    return join(homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`);
+  }
+
+  /** Starts an installed but stopped agent (a development build: the checkout's) and waits until it answers. */
   async start(): Promise<void> {
-    if (process.platform === 'win32') await this.startWindows();
-    else if (process.platform === 'darwin') await exec('launchctl', ['kickstart', `gui/${process.getuid?.()}/${LABEL}`]);
-    else await exec('systemctl', ['--user', 'start', UNIT]);
+    if ((await health()).ok) return;
+    if (!this.bundled) await this.startDev();
+    else if (process.platform === 'win32') await this.startWindows();
+    else if (process.platform === 'darwin') {
+      // Stopped with `bootout`: load it again. Still loaded (crashed, throttled): kick it.
+      if ((await exec('launchctl', ['print', macTarget()])).code === 0) await exec('launchctl', ['kickstart', macTarget()]);
+      else await bootstrapMac(this.plistPath);
+    } else await exec('systemctl', ['--user', 'start', UNIT]);
+    await this.waitHealthy(undefined, 30_000);
+  }
+
+  /**
+   * Development build: runs the checkout's agent the way `npm run dev` does (tsx on src/, so no
+   * build step), detached and logging to the usual file, so it outlives the app like the service.
+   */
+  private async startDev(): Promise<void> {
+    const dir = process.env.RIFT_AGENT_DIR;
+    if (!dir) throw new Error('No agent checkout found (set RIFT_AGENT_DIR).');
+    const tsx = join(dir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+    const built = join(dir, 'dist', 'cli.js');
+    if (!existsSync(tsx) && !existsSync(built)) throw new Error('The agent checkout is not set up yet: run npm install in agent/.');
+    const args = [...NODE_FLAGS, ...(existsSync(tsx) ? [tsx, join('src', 'cli.ts'), 'serve'] : [built, 'serve'])];
+    await mkdir(join(RIFT_DIR, 'logs'), { recursive: true, mode: 0o700 });
+    const { openSync, closeSync } = await import('node:fs');
+    const fd = openSync(this.logFile, 'a');
+    try {
+      const node = process.env.RIFT_NODE ?? 'node';
+      const child = spawn(node, args, { cwd: dir, detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
+      child.on('error', (e) => void appendFile(this.logFile, `[launch] could not start ${node}: ${e.message}\n`).catch(() => undefined));
+      child.unref();
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /**
+   * Stops the agent until it is started again (or the next login). On macOS the LaunchAgent has
+   * KeepAlive, so it is unloaded rather than just asked to quit.
+   */
+  async stop(): Promise<void> {
+    if (process.platform === 'darwin') {
+      await exec('launchctl', ['bootout', `gui/${process.getuid?.()}/${LABEL}`]);
+      await this.stopRunning(); // an agent started by hand (`rift serve`)
+    } else if (process.platform === 'linux') {
+      await exec('systemctl', ['--user', 'stop', UNIT]);
+      await this.stopRunning();
+    } else {
+      await this.stopRunning();
+    }
+    for (let i = 0; i < 40 && (await health()).ok; i++) await sleep(250);
+    if ((await health()).ok) throw new Error('The Rift agent did not stop.');
+  }
+
+  async restart(): Promise<void> {
+    await this.stop();
+    await this.start();
   }
 
   /** Removes the service and the installed runtimes (keeps ~/.rift config, pairings and history). */
@@ -306,13 +367,43 @@ export class AgentInstaller {
   }
 }
 
+function macTarget(): string {
+  return `gui/${process.getuid?.() ?? ''}/${LABEL}`;
+}
+
+/**
+ * Loads the LaunchAgent. `bootout` returns before the old agent is gone, and bootstrapping
+ * meanwhile fails with "Bootstrap failed: 5: Input/output error" (a Restart right after a Stop
+ * hits this every time). Waits for the job to unload, then retries a few times.
+ */
+async function bootstrapMac(plist: string): Promise<void> {
+  const target = macTarget();
+  const domain = `gui/${process.getuid?.() ?? ''}`;
+  for (let i = 0; i < 40 && (await exec('launchctl', ['print', target])).code === 0; i++) await sleep(250);
+  let r = await exec('launchctl', ['bootstrap', domain, plist]);
+  for (let i = 0; i < 5 && r.code !== 0; i++) {
+    await sleep(1000);
+    if ((await exec('launchctl', ['print', target])).code === 0) {
+      // Loaded after all (a late bootstrap went through): make sure it runs the current plist.
+      r = await exec('launchctl', ['kickstart', '-k', target]);
+    } else r = await exec('launchctl', ['bootstrap', domain, plist]);
+  }
+  if (r.code !== 0) throw new Error(`Could not start the Rift agent: ${(r.stderr || r.stdout).trim()}`);
+}
+
+/**
+ * Node flags for every agent process. `node:sqlite` prints an ExperimentalWarning on stderr at
+ * each start; error messages built from stderr would show it instead of the real failure.
+ */
+const NODE_FLAGS = ['--disable-warning=ExperimentalWarning'];
+
 /** CommonJS launcher for the Windows Run key: starts the agent with output appended to the log. */
 function windowsLauncher(node: string, cli: string, log: string): string {
   const j = JSON.stringify;
   return `const { spawn } = require('node:child_process');
 const { openSync, appendFileSync } = require('node:fs');
 const fd = openSync(${j(log)}, 'a');
-const child = spawn(${j(node)}, [${j(cli)}, 'serve'], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
+const child = spawn(${j(node)}, [...${j(NODE_FLAGS)}, ${j(cli)}, 'serve'], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
 child.on('error', (e) => appendFileSync(fd, '[launch] could not start the agent: ' + e.message + '\\r\\n'));
 child.unref();
 `;

@@ -9,5 +9,5 @@
     "lib": ["es2022", "dom"],
     "types": ["node", "vscode"]
   },
-  "include": ["src", "webview"]
+  "include": ["src", "webview", "../shared"]
 }

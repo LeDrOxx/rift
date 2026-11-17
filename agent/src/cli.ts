@@ -11,7 +11,7 @@ import { NtfyNotifier } from './notify.js';
 import { run, TOOLS } from './proc.js';
 import { RiftServer, AGENT_VERSION } from './server.js';
 import { SCRCPY_JAR, SCRCPY_JAR_SHA256 } from './stream/scrcpySource.js';
-import { setupSteps } from './setup.js';
+import { keepServeOn, setupSteps } from './setup.js';
 import { holdPowerAssertion, readAccount, tailscaleInfo, watchAppExpiry } from './system.js';
 
 const ADMIN = adminEndpoint();
@@ -46,6 +46,15 @@ async function serve(): Promise<void> {
   holdPowerAssertion();
   watchAppExpiry(RIFT_DIR, (title, body) => void notifier.send({ title, body, tags: ['hourglass'], priority: 4 }));
   console.log(`[rift] agent ${AGENT_VERSION} listening on 127.0.0.1:${cfg.port} (expose with: tailscale serve --bg ${cfg.port})`);
+  // Tailscale may still be starting at login: try again for a few minutes until Serve is settled.
+  void (async () => {
+    for (let i = 0; i < 10; i++) {
+      const r = await keepServeOn(cfg).catch(() => 'failed' as const);
+      if (r === 'restored') console.log('[rift] turned tailscale serve back on');
+      if (r === 'ok' || r === 'restored' || (r === 'skipped' && !cfg.manageServe)) return;
+      await new Promise((res) => setTimeout(res, 30_000));
+    }
+  })();
   const stop = async () => {
     console.log('[rift] shutting down');
     await server.close();
@@ -166,6 +175,15 @@ async function main(): Promise<void> {
       process.exitCode = pending ? 1 : 0;
       return;
     }
+    case 'preview-check': {
+      // rift preview-check [--json] <web|android|ios> [deviceId] [--boot]
+      const args = rest.filter((a) => !a.startsWith('--'));
+      const r = await admin('/preview-check', { target: args[0] ?? 'web', deviceId: args[1], boot: rest.includes('--boot') });
+      if (rest.includes('--json')) console.log(JSON.stringify(r));
+      else console.log(`${r.ok ? '✓' : '✗'} ${r.target} preview${r.device ? ` (${r.device})` : ''}: ${r.ok ? `${r.frames} frames, ${r.kb} KB over WebRTC, ${r.width}×${r.height}, started in ${r.startMs} ms` : r.error}${r.ok && r.error ? `\n  note: ${r.error}` : ''}`);
+      process.exitCode = r.ok ? 0 : 1;
+      return;
+    }
     case 'doctor':
       process.exitCode = await doctor(rest.includes('--full'));
       return;
@@ -178,7 +196,7 @@ async function main(): Promise<void> {
       return console.log(JSON.stringify(cfg, null, 2));
     }
     default:
-      console.log('usage: rift [serve|setup [--json] [--fix [--reset-serve]]|pair|devices|revoke <id>|status|quota [clear|simulate <secs>]|doctor [--full]|config [set <key> <value>]]');
+      console.log('usage: rift [serve|setup [--json] [--fix [--reset-serve]]|preview-check [--json] <web|android|ios> [device] [--boot]|pair|devices|revoke <id>|status|quota [clear|simulate <secs>]|doctor [--full]|config [set <key> <value>]]');
       process.exitCode = 2;
   }
 }

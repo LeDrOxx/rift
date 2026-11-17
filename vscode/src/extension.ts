@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { NOT_RUNNING, RiftClient, RpcError } from './client';
-import { Setup } from './setup';
+import { allowWorkspace, registerClaudeSetup } from './desktop';
 
 const TOKEN_KEY = 'rift.deviceToken';
 
@@ -28,9 +28,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
     set: async (t) => ctx.secrets.store(TOKEN_KEY, t),
     clear: async () => ctx.secrets.delete(TOKEN_KEY),
   });
-  const setup = new Setup(ctx);
-  const chat = new ChatPanel(ctx, client, setup.installer.bundled);
-  setup.onAgentReady(() => client.reconnectNow());
+  registerClaudeSetup(ctx);
+  const chat = new ChatPanel(ctx, client);
+  client.on('state', (s: string) => s === 'connected' && void allowWorkspace());
   ctx.subscriptions.push(
     vscode.commands.registerCommand('rift.open', () => chat.open()),
     vscode.commands.registerCommand('rift.newSession', () => chat.open().then(() => chat.post({ t: 'action', name: 'newSession' }))),
@@ -48,11 +48,13 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     // Reopen the panel after a window reload if it was open.
     vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, { deserializeWebviewPanel: async (panel) => chat.adopt(panel) }),
-    vscode.workspace.onDidChangeWorkspaceFolders(() => chat.sendInit()),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      chat.sendInit();
+      void allowWorkspace();
+    }),
     { dispose: () => client.dispose() },
   );
   client.start();
-  void setup.start();
 }
 
 export function deactivate(): void {}
@@ -69,7 +71,7 @@ class ChatPanel {
   private sessionState = 'idle';
   private editorTimer?: NodeJS.Timeout;
 
-  constructor(private ctx: vscode.ExtensionContext, private client: RiftClient, private bundled: boolean) {
+  constructor(private ctx: vscode.ExtensionContext, private client: RiftClient) {
     this.status = vscode.window.createStatusBarItem('rift.status', vscode.StatusBarAlignment.Right, 1000);
     this.status.name = 'Rift';
     this.status.command = 'rift.open';
@@ -91,11 +93,11 @@ class ChatPanel {
 
   private updateStatus(): void {
     const s = this.client.state;
-    // Agent missing or stopped: the status bar becomes the way into setup.
-    if (s === 'offline' && this.bundled && this.client.lastError?.startsWith(NOT_RUNNING)) {
-      this.status.text = '$(cloud-download) Rift: Set up';
-      this.status.tooltip = 'The Rift agent is not running. Click to set up Rift.';
-      this.status.command = 'rift.setup';
+    // Agent missing or stopped: the status bar sends the user to the Rift desktop app.
+    if (s === 'offline' && this.client.lastError?.startsWith(NOT_RUNNING)) {
+      this.status.text = '$(debug-start) Rift: Start agent';
+      this.status.tooltip = 'The Rift agent is not running. Click to open the Rift desktop app, which installs and starts it.';
+      this.status.command = 'rift.openDesktop';
       this.status.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
       return;
     }

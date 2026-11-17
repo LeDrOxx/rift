@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- UI development without Electron: serve desktop/ (python3 -m http.server -b 127.0.0.1 5199 -d desktop)
+     and open http://127.0.0.1:5199/dev/preview.html. window.rift is mocked by dev/mock.js. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Rift (mock)</title>
+    <link rel="stylesheet" href="../dist/renderer/style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script src="mock.js"></script>
+    <script src="../dist/renderer/app.js"></script>
+  </body>
+</html>
