@@ -57,27 +57,30 @@ class RiftProjectService(val project: Project) : Disposable {
     var sessionState: String = "idle"
         private set
 
-    init {
-        client.addStateListener { s ->
-            if (s == "connected") {
-                allowWorkspace()
-            }
-            sendInit()
+    private val stateListener: (String) -> Unit = { s ->
+        if (s == "connected") {
+            allowWorkspace()
+        }
+        sendInit()
+        updateStatusWidget()
+    }
+
+    private val eventListener: (JsonObject) -> Unit = { ev ->
+        val evProject = ev.get("project")?.asString
+        val type = ev.get("type")?.asString
+        if (type == "session.state" && evProject == project()) {
+            sessionState = ev.getAsJsonObject("data")?.get("state")?.asString ?: "idle"
             updateStatusWidget()
         }
+        post(JsonObject().apply {
+            addProperty("t", "event")
+            add("ev", ev)
+        })
+    }
 
-        client.addEventListener { ev ->
-            val evProject = ev.get("project")?.asString
-            val type = ev.get("type")?.asString
-            if (type == "session.state" && evProject == project()) {
-                sessionState = ev.getAsJsonObject("data")?.get("state")?.asString ?: "idle"
-                updateStatusWidget()
-            }
-            post(JsonObject().apply {
-                addProperty("t", "event")
-                add("ev", ev)
-            })
-        }
+    init {
+        client.addStateListener(stateListener)
+        client.addEventListener(eventListener)
 
         val bus = project.messageBus.connect(this)
         bus.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
@@ -623,6 +626,8 @@ class RiftProjectService(val project: Project) : Disposable {
     }
 
     override fun dispose() {
+        client.removeStateListener(stateListener)
+        client.removeEventListener(eventListener)
         isPageReady = false
         browser = null
         editorAlarm.cancelAllRequests()

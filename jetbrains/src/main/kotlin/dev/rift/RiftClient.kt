@@ -246,14 +246,15 @@ class RiftClient : Disposable {
     }
 
     private fun handleClose(webSocket: WebSocket) {
-        if (this.ws === webSocket || this.ws == null) {
+        if (this.ws === webSocket) {
             this.ws = null
             for ((_, pending) in calls) {
                 pending.timer.cancel(false)
                 pending.resolve.completeExceptionally(RpcError("DISCONNECTED", "Connection lost"))
             }
             calls.clear()
-            if (!disposed) {
+            // Only reconnect when an established connection drops; a failed connect() retries itself.
+            if (!disposed && state == "connected") {
                 scheduleRetry()
             }
         }

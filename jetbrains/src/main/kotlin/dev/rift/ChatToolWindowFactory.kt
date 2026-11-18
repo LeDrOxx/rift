@@ -1,198 +1,76 @@
 package dev.rift
 
 import com.intellij.ide.BrowserUtil
-import com.intellij.openapi.components.service
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.content.ContentFactory
-import com.intellij.ui.jcef.JBCefApp
-import com.intellij.ui.jcef.JBCefBrowser
-import com.intellij.ui.jcef.JBCefBrowserBase
-import com.intellij.ui.jcef.JBCefJSQuery
-import org.cef.browser.CefBrowser
-import org.cef.browser.CefFrame
-import org.cef.callback.CefCallback
-import org.cef.handler.CefLoadHandlerAdapter
-import org.cef.handler.CefRequestHandlerAdapter
-import org.cef.handler.CefResourceHandler
-import org.cef.handler.CefResourceHandlerAdapter
-import org.cef.handler.CefResourceRequestHandler
-import org.cef.handler.CefResourceRequestHandlerAdapter
-import org.cef.misc.BoolRef
-import org.cef.misc.IntRef
-import org.cef.misc.StringRef
-import org.cef.network.CefRequest
-import org.cef.network.CefResponse
-import java.io.InputStream
-import java.util.UUID
+import com.intellij.util.ui.JBUI
+import java.awt.FlowLayout
+import java.awt.GridBagLayout
+import javax.swing.BoxLayout
+import javax.swing.JButton
 import javax.swing.JLabel
+import javax.swing.JPanel
 import javax.swing.SwingConstants
 
 class ChatToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
-        if (!JBCefApp.isSupported()) {
-            val label = JLabel("JCEF (Chromium Embedded Framework) is required to display Rift chat.", SwingConstants.CENTER)
-            val content = ContentFactory.getInstance().createContent(label, "", false)
+        if (jcefAvailable()) {
+            ChatBrowser.install(project, toolWindow)
+        } else {
+            val content = ContentFactory.getInstance().createContent(noJcefPanel(project), "", false)
             toolWindow.contentManager.addContent(content)
-            return
         }
-
-        val browser = JBCefBrowser()
-        val service = project.service<RiftProjectService>()
-        service.browser = browser
-
-        val jsQuery = JBCefJSQuery.create(browser as JBCefBrowserBase)
-        jsQuery.addHandler { json ->
-            service.onMessage(json)
-            null
-        }
-
-        browser.jbCefClient.addRequestHandler(object : CefRequestHandlerAdapter() {
-            override fun onBeforeBrowse(
-                browser: CefBrowser,
-                frame: CefFrame,
-                request: CefRequest,
-                userGesture: Boolean,
-                isRedirect: Boolean
-            ): Boolean {
-                val url = request.url ?: ""
-                if (url.startsWith("http://rift.local/") || url == "http://rift.local") {
-                    return false
-                }
-                if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("mailto:")) {
-                    BrowserUtil.browse(url)
-                }
-                return true
-            }
-
-            override fun getResourceRequestHandler(
-                browser: CefBrowser,
-                frame: CefFrame,
-                request: CefRequest,
-                isNavigation: Boolean,
-                isDownload: Boolean,
-                requestInitiator: String?,
-                disableDefaultHandling: BoolRef?
-            ): CefResourceRequestHandler? {
-                val url = request.url ?: ""
-                if (url.startsWith("http://rift.local/")) {
-                    return object : CefResourceRequestHandlerAdapter() {
-                        override fun getResourceHandler(
-                            browser: CefBrowser,
-                            frame: CefFrame,
-                            request: CefRequest
-                        ): CefResourceHandler {
-                            return RiftResourceHandler(request.url)
-                        }
-                    }
-                }
-                return null
-            }
-        }, browser.cefBrowser)
-
-        browser.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
-            override fun onLoadEnd(b: CefBrowser, frame: CefFrame, httpStatusCode: Int) {
-                if (frame.isMain) {
-                    Theme.injectTheme(browser)
-                }
-            }
-        }, browser.cefBrowser)
-
-        Theme.registerListeners(toolWindow.disposable) {
-            Theme.injectTheme(browser)
-        }
-
-        val nonce = UUID.randomUUID().toString().replace("-", "")
-        val bodyClass = if (Theme.isDark()) "vscode-dark" else "vscode-light"
-        val queryInject = jsQuery.inject("s")
-
-        val html = """
-            <!doctype html>
-            <html lang="en"><head><meta charset="utf-8">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src http://rift.local data:; style-src http://rift.local 'unsafe-inline'; script-src http://rift.local 'nonce-$nonce';">
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <link rel="stylesheet" href="http://rift.local/style.css">
-            <style id="rift-theme"></style>
-            </head>
-            <body class="$bodyClass"><div id="app"></div>
-            <script nonce="$nonce">
-            window.riftHost = { postMessage: function(s) { $queryInject } };
-            </script>
-            <script nonce="$nonce" src="http://rift.local/webview.js"></script>
-            </body></html>
-        """.trimIndent()
-
-        browser.loadHTML(html, "http://rift.local/")
-
-        toolWindow.setTitleActions(listOf(
-            RiftNewSessionAction(),
-            RiftPickSessionAction()
-        ))
-
-        val content = ContentFactory.getInstance().createContent(browser.component, "", false)
-        content.setDisposer(browser)
-        toolWindow.contentManager.addContent(content)
     }
 
-    private class RiftResourceHandler(private val url: String) : CefResourceHandlerAdapter() {
-        private var data: ByteArray? = null
-        private var offset = 0
-        private var mimeType: String = "text/plain"
+    // Android Studio's default runtime ships without JCEF, and then the JCEF classes aren't even on the classpath.
+    private fun jcefAvailable(): Boolean = try {
+        ChatBrowser.isSupported()
+    } catch (e: LinkageError) {
+        logger<ChatToolWindowFactory>().info("JCEF unavailable: $e")
+        false
+    }
 
-        override fun processRequest(request: CefRequest, callback: CefCallback): Boolean {
-            val resourcePath = when {
-                url.endsWith("/style.css") -> {
-                    mimeType = "text/css; charset=utf-8"
-                    "/webview/style.css"
-                }
-                url.endsWith("/webview.js") -> {
-                    mimeType = "application/javascript; charset=utf-8"
-                    "/webview/webview.js"
-                }
-                url.endsWith("/rift.svg") -> {
-                    mimeType = "image/svg+xml"
-                    "/webview/rift.svg"
-                }
-                else -> null
-            }
-
-            if (resourcePath != null) {
-                val stream: InputStream? = javaClass.getResourceAsStream(resourcePath)
-                if (stream != null) {
-                    data = stream.use { it.readAllBytes() }
-                }
-            }
-
-            callback.Continue()
-            return true
+    private fun noJcefPanel(project: Project): JPanel {
+        val text = JLabel(
+            "<html><div style='text-align:center;width:260px'><b>Rift chat needs JCEF</b><br><br>" +
+                "This IDE runs on a Java runtime without JCEF (the embedded browser the chat uses). " +
+                "Android Studio ships that way by default.<br><br>" +
+                "To fix it, switch the IDE to a JetBrains Runtime <b>with JCEF</b> and restart:<br>" +
+                "Help › Find Action › <i>Choose Boot Java Runtime for the IDE</i></div></html>",
+            SwingConstants.CENTER,
+        )
+        val buttons = JPanel(FlowLayout(FlowLayout.CENTER))
+        val chooseRuntime = ActionManager.getInstance().getAction(CHOOSE_RUNTIME_ACTION)
+        if (chooseRuntime != null) {
+            buttons.add(JButton("Choose Runtime with JCEF…").apply {
+                addActionListener { ActionUtil.invokeAction(chooseRuntime, this, ActionPlaces.TOOLWINDOW_CONTENT, null, null) }
+            })
         }
-
-        override fun getResponseHeaders(response: CefResponse, responseLength: IntRef, redirectUrl: StringRef) {
-            val bytes = data
-            if (bytes != null) {
-                response.status = 200
-                response.mimeType = mimeType
-                responseLength.set(bytes.size)
-            } else {
-                response.status = 404
-                responseLength.set(0)
-            }
+        buttons.add(JButton("Learn more").apply {
+            addActionListener { BrowserUtil.browse(HELP_URL) }
+        })
+        val column = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            text.alignmentX = 0.5f
+            buttons.alignmentX = 0.5f
+            add(text)
+            add(buttons)
         }
-
-        override fun readResponse(dataOut: ByteArray, bytesToRead: Int, bytesRead: IntRef, callback: CefCallback): Boolean {
-            val bytes = data
-            if (bytes == null || offset >= bytes.size) {
-                bytesRead.set(0)
-                return false
-            }
-            val remaining = bytes.size - offset
-            val toCopy = minOf(bytesToRead, remaining)
-            System.arraycopy(bytes, offset, dataOut, 0, toCopy)
-            offset += toCopy
-            bytesRead.set(toCopy)
-            return true
+        return JPanel(GridBagLayout()).apply {
+            border = JBUI.Borders.empty(12)
+            add(column)
         }
+    }
+
+    private companion object {
+        const val CHOOSE_RUNTIME_ACTION = "ChooseRuntime"
+        const val HELP_URL = "https://www.jetbrains.com/help/idea/switching-boot-jdk.html"
     }
 }

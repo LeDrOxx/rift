@@ -2,8 +2,8 @@ import org.gradle.internal.os.OperatingSystem
 
 plugins {
     id("java")
-    id("org.jetbrains.kotlin.jvm") version "2.0.21"
-    id("org.jetbrains.intellij.platform") version "2.2.1"
+    id("org.jetbrains.kotlin.jvm") version "2.2.21"
+    id("org.jetbrains.intellij.platform") version "2.10.4"
 }
 
 group = "dev.rift"
@@ -18,7 +18,7 @@ repositories {
 
 dependencies {
     intellijPlatform {
-        create("PS", "2025.1")
+        create("PS", "2025.1") { useInstaller = false } // Maven zip; unpacking the macOS .dmg fails
         bundledPlugin("Git4Idea")
         bundledPlugin("org.jetbrains.plugins.terminal")
     }
@@ -37,11 +37,14 @@ intellijPlatform {
         version = project.version.toString()
         ideaVersion {
             sinceBuild = "251"
+            untilBuild = provider { null } // open-ended: install on any IDE from 2025.1 on
         }
     }
     pluginVerification {
         ides {
-            ide("PS", "2025.1")
+            create("PS", "2025.1") { useInstaller = false }
+            // Set RIFT_VERIFY_IDE to a local IDE (e.g. Android Studio) to verify against it too.
+            System.getenv("RIFT_VERIFY_IDE")?.let { local(it) }
         }
     }
 }
@@ -85,4 +88,9 @@ val copyWebview = tasks.register("copyWebview") {
 
 tasks.named("processResources") {
     dependsOn(copyWebview)
+}
+
+// ./gradlew runLocalIde -PlocalIde="/Applications/Android Studio.app": sandbox run in an installed IDE.
+intellijPlatformTesting.runIde.register("runLocalIde") {
+    providers.gradleProperty("localIde").orNull?.let { localPath = file(it) }
 }

@@ -22,7 +22,9 @@ Build it: `cd desktop && npm install && npm run dist:mac` (or `dist:mac-intel`, 
 ### JetBrains plugin (PhpStorm, IntelliJ IDEA, WebStorm...)
 The JetBrains plugin is chat-only like the VS Code extension. It displays the chat panel inside the IDE using JCEF and connects directly to the local Rift agent.
 
-Build: `cd jetbrains && ./gradlew buildPlugin` → `build/distributions/*.zip`. Install in your IDE via **Settings › Plugins › ⚙ › Install Plugin from Disk…**.
+Build: `cd jetbrains && ./gradlew buildPlugin` → `build/distributions/*.zip`. Install in your IDE via **Settings › Plugins › ⚙ › Install Plugin from Disk…**. Works in 2025.1+ IDEs, including Android Studio, but the chat needs JCEF: Android Studio's bundled runtime ships without it, so switch it with **Choose Boot Java Runtime for the IDE** (a JBR "with JCEF").
+
+Try it in an installed IDE: `./gradlew runLocalIde -PlocalIde="/Applications/Android Studio.app"`. Verify against one too: `RIFT_VERIFY_IDE=<path> ./gradlew verifyPlugin`.
 
 **From a checkout (developers), prerequisites:**
 - macOS with Node 22+. For mobile: Xcode, Flutter and the Android SDK (optional). For web: Google Chrome and ffmpeg (`--install` adds ffmpeg).
