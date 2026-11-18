@@ -40,8 +40,9 @@ Five failed attempts from one address cause a 60-second lockout. Mismatched vers
 ## Events
 - **Chat:**
   - `user.message`, `assistant.delta` (transient), `assistant.message`
-  - `tool.start`, `tool.result`
-  - `permission.request {id,kind: permission|plan,toolName,input,canAlways}`, `question.request {id,questions}`, `permission.resolved`
+  - `tool.start {id,name,input,patch?,subagent,parentId?}`, `tool.result {id,isError,output,truncated,patch?,parentId?}`: `parentId` is the Task/Agent call a subagent's step belongs to. `patch` (file-editing tools: Edit, MultiEdit, Write, NotebookEdit) is `{path,added,removed,hunks:[{oldStart,newStart,lines}],created?,truncated?}`; lines keep their ` `/`-`/`+` prefix. On `tool.start` (and `permission.request`, and `session.transcript` tool items) it is rebuilt from the input, so `oldStart`/`newStart` are 0 (line numbers unknown); on `tool.result` it is Claude Code's real patch with line numbers and replaces the earlier one.
+  - `tool.files {id,files:[patch],more?}`: files a Bash command changed (Rift snapshots the working tree around commands that aren't clearly read-only). `files` uses the `patch` shape plus `deleted?`; at most 10, `more` counts the rest. May arrive after `tool.result`. `session.transcript` tool items carry the same data as `changed` (and `more`), so they survive reopening a chat.
+  - `permission.request {id,kind: permission|plan,toolName,input,patch?,canAlways}`, `question.request {id,questions}`, `permission.resolved`
   - `turn.result {subtype,isError,error?,durationMs,turns,usage?,costUsd?,models?}`: `costUsd` and `models` (`[{model,input,output,cacheRead,cacheWrite,costUsd}]`) are cumulative for the session (estimates, not billing). `subtype` `error_max_turns` / `error_max_budget_usd` means a Rift guardrail stopped the turn; `turn.changes {before,after,files}`
   - `session.init`, `session.state` (transient), `session.settings {model?,activeModel?,effort?,permissionMode}` (transient), `session.error`
 

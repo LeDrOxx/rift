@@ -13,6 +13,7 @@ type FromView =
   | { t: 'ready' }
   | { t: 'rpc'; id: number; method: string; params?: Record<string, unknown> }
   | { t: 'openFile'; path: string }
+  | { t: 'openFileRef'; ref: string }
   | { t: 'openChange'; path: string }
   | { t: 'notify'; level: 'info' | 'error'; text: string }
   | { t: 'pickFiles' }
@@ -249,6 +250,9 @@ class ChatPanel {
         if (uri) await vscode.window.showTextDocument(uri, { preview: true });
         return;
       }
+      case 'openFileRef':
+        await this.openFileRef(m.ref);
+        return;
       case 'openChange': {
         const uri = this.resolve(m.path);
         if (!uri) return;
@@ -293,6 +297,39 @@ class ChatPanel {
     const uri = vscode.Uri.file(file);
     if (m.kind === 'pdf') await vscode.env.openExternal(uri);
     else await vscode.commands.executeCommand('vscode.open', uri, { preview: true });
+  }
+
+  /**
+   * A file name from Claude's text (`main.dart`, `app/lib/x.ts:12`, `a.ts#L3`): a path opens
+   * directly; a bare name is found in the workspace (a picker if several match). Opens at the line.
+   */
+  private async openFileRef(ref: string): Promise<void> {
+    const m = /^(.*?)(?::(\d+)(?:[-:]\d+)?|#L(\d+)(?:-L?\d+)?)?$/.exec(ref.trim());
+    let path = (m?.[1] ?? ref).replace(/^\.\//, '');
+    const line = Number(m?.[2] ?? m?.[3] ?? 0);
+    let uri: vscode.Uri | undefined;
+    if (path.includes('/') || path.includes('\\')) {
+      uri = this.resolve(path);
+    } else {
+      const project = this.project();
+      const base = project ? vscode.Uri.file(project) : undefined;
+      const glob = base ? new vscode.RelativePattern(base, `**/${path}`) : `**/${path}`;
+      const hits = await vscode.workspace.findFiles(glob, '**/{node_modules,.git,build,dist,.dart_tool,Pods}/**', 50);
+      if (hits.length === 0) return void vscode.window.showInformationMessage(`${path} is not in this project.`);
+      if (hits.length === 1) uri = hits[0];
+      else {
+        const pick = await vscode.window.showQuickPick(
+          hits.map((u) => ({ label: vscode.workspace.asRelativePath(u), uri: u })).sort((a, b) => a.label.localeCompare(b.label)),
+          { placeHolder: `Open which ${path}?` },
+        );
+        uri = pick?.uri;
+      }
+    }
+    if (!uri) return;
+    const pos = line > 0 ? new vscode.Position(line - 1, 0) : undefined;
+    await vscode.window.showTextDocument(uri, { preview: true, selection: pos ? new vscode.Range(pos, pos) : undefined }).then(undefined, () => {
+      void vscode.window.showInformationMessage(`Couldn't open ${path}.`);
+    });
   }
 
   private resolve(p: string): vscode.Uri | undefined {

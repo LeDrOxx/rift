@@ -89,6 +89,47 @@ class DiffLine {
   final String text;
   final int? oldNo;
   final int? newNo;
+  /// The changed part of an add/del line paired with its counterpart: [from, to) in characters.
+  int? from, to;
+}
+
+/// Pairs each run of removed lines with the added lines after it and marks, per pair, the span
+/// between their common prefix and suffix, so the view can show what actually changed.
+List<DiffLine> markInlineChanges(List<DiffLine> lines) {
+  var i = 0;
+  while (i < lines.length) {
+    if (lines[i].type != DiffLineType.del) {
+      i++;
+      continue;
+    }
+    final d0 = i;
+    while (i < lines.length && lines[i].type == DiffLineType.del) {
+      i++;
+    }
+    final a0 = i;
+    while (i < lines.length && lines[i].type == DiffLineType.add) {
+      i++;
+    }
+    final pairs = (a0 - d0) < (i - a0) ? a0 - d0 : i - a0;
+    for (var k = 0; k < pairs; k++) {
+      final d = lines[d0 + k], a = lines[a0 + k];
+      final x = d.text, y = a.text;
+      if (x == y || x.length > 1000 || y.length > 1000) continue;
+      var p = 0;
+      while (p < x.length && p < y.length && x[p] == y[p]) {
+        p++;
+      }
+      var s = 0;
+      while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] == y[y.length - 1 - s]) {
+        s++;
+      }
+      // Lines that share almost nothing are a rewrite: the line colour already says it.
+      if (p + s < 3 && (p + s) * 4 < (x.length < y.length ? x.length : y.length)) continue;
+      d..from = p..to = x.length - s;
+      a..from = p..to = y.length - s;
+    }
+  }
+  return lines;
 }
 
 List<DiffLine> parseUnifiedDiff(String diff) {
@@ -118,7 +159,7 @@ List<DiffLine> parseUnifiedDiff(String diff) {
   while (out.isNotEmpty && out.last.type == DiffLineType.ctx && out.last.text.isEmpty && out.last.oldNo != null) {
     out.removeLast();
   }
-  return out;
+  return markInlineChanges(out);
 }
 
 /// Unified diff, VS Code inline-diff colours, one horizontal scroll for the whole view.
@@ -141,47 +182,81 @@ class DiffView extends StatelessWidget {
           child: ListView.builder(
             itemCount: lines.length,
             itemExtent: _lineHeight,
-            itemBuilder: (_, i) => _row(lines[i], lang),
+            itemBuilder: (_, i) => diffRow(lines[i], lang),
           ),
         ),
       );
     });
   }
+}
 
-  Widget _row(DiffLine l, String? lang) {
-    final bg = switch (l.type) {
-      DiffLineType.add => RiftColors.addedBg,
-      DiffLineType.del => RiftColors.removedBg,
-      DiffLineType.hunk => RiftColors.hunkBg,
-      _ => Colors.transparent,
-    };
-    final num = TextStyle(fontFamily: monoFont, fontSize: 11, color: RiftColors.textDim.withValues(alpha: 0.7));
-    String n(int? v) => v == null ? '' : '$v';
-    return Container(
-      color: bg,
-      child: Row(children: [
+/// One diff line: optional old/new line numbers, +/− marker, highlighted text.
+Widget diffRow(DiffLine l, String? lang, {bool numbers = true}) {
+  final bg = switch (l.type) {
+    DiffLineType.add => RiftColors.addedBg,
+    DiffLineType.del => RiftColors.removedBg,
+    DiffLineType.hunk => RiftColors.hunkBg,
+    _ => Colors.transparent,
+  };
+  final num = TextStyle(fontFamily: monoFont, fontSize: 11, color: RiftColors.textDim.withValues(alpha: 0.7));
+  String n(int? v) => v == null ? '' : '$v';
+  return Container(
+    color: bg,
+    height: _lineHeight,
+    child: Row(children: [
+      if (numbers) ...[
         SizedBox(width: 5 * _charWidth, child: Text(n(l.oldNo), textAlign: TextAlign.right, style: num)),
         const SizedBox(width: 6),
         SizedBox(width: 5 * _charWidth, child: Text(n(l.newNo), textAlign: TextAlign.right, style: num)),
-        SizedBox(
-          width: 14,
-          child: Text(l.type == DiffLineType.add ? '+' : l.type == DiffLineType.del ? '−' : '', textAlign: TextAlign.center, style: _base.copyWith(color: l.type == DiffLineType.add ? RiftColors.added : RiftColors.removed)),
-        ),
-        Expanded(
-          child: l.type == DiffLineType.hunk || l.type == DiffLineType.meta
-              ? Text(l.text, style: _base.copyWith(color: RiftColors.textDim), maxLines: 1, softWrap: false)
-              : Text.rich(highlightLine(l.text, lang), maxLines: 1, softWrap: false),
-        ),
-      ]),
-    );
+      ] else
+        const SizedBox(width: 4),
+      SizedBox(
+        width: 14,
+        child: Text(l.type == DiffLineType.add ? '+' : l.type == DiffLineType.del ? '−' : '', textAlign: TextAlign.center, style: _base.copyWith(color: l.type == DiffLineType.add ? RiftColors.added : RiftColors.removed)),
+      ),
+      Expanded(
+        child: l.type == DiffLineType.hunk || l.type == DiffLineType.meta
+            ? Text(l.text, style: _base.copyWith(color: RiftColors.textDim), maxLines: 1, softWrap: false)
+            : Stack(clipBehavior: Clip.none, children: [
+                if (l.from != null && l.to! > l.from!)
+                  Positioned(
+                    left: _col(l.text, l.from!) * _charWidth,
+                    width: (_col(l.text, l.to!) - _col(l.text, l.from!)) * _charWidth,
+                    top: 0,
+                    bottom: 0,
+                    child: ColoredBox(color: l.type == DiffLineType.add ? RiftColors.addedWord : RiftColors.removedWord),
+                  ),
+                Text.rich(highlightLine(l.text, lang), maxLines: 1, softWrap: false),
+              ]),
+      ),
+    ]),
+  );
+}
+
+/// Display column of character [i], counting a tab as 4 columns.
+int _col(String text, int i) {
+  var c = 0;
+  for (var k = 0; k < i && k < text.length; k++) {
+    c += text.codeUnitAt(k) == 9 ? 4 : 1;
   }
+  return c;
+}
+
+/// Width a diff needs so long lines scroll sideways instead of clipping.
+double diffWidth(List<DiffLine> lines, {bool numbers = true}) {
+  final maxLen = lines.fold<int>(0, (m, l) => l.text.length > m ? l.text.length : m);
+  return (numbers ? 2 * 5 * _charWidth + 20 : 18) + (maxLen + 4) * _charWidth;
 }
 
 /// Whole file with line numbers and highlighting.
 class CodeView extends StatelessWidget {
-  const CodeView({super.key, required this.content, required this.path});
+  const CodeView({super.key, required this.content, required this.path, this.line, this.changed = const {}});
   final String content;
   final String path;
+  /// 1-based line to scroll to and highlight.
+  final int? line;
+  /// 1-based lines to mark as added (a change just made to the file).
+  final Set<int> changed;
   @override
   Widget build(BuildContext context) {
     final lines = content.split('\n');
@@ -195,17 +270,20 @@ class CodeView extends StatelessWidget {
         child: SizedBox(
           width: width,
           child: ListView.builder(
+            controller: line == null ? null : ScrollController(initialScrollOffset: ((line! - 4).clamp(0, lines.length) * _lineHeight).toDouble()),
             itemCount: lines.length,
             itemExtent: _lineHeight,
             padding: const EdgeInsets.symmetric(vertical: 8),
-            itemBuilder: (_, i) => Row(children: [
+            itemBuilder: (_, i) => Container(
+              color: line == i + 1 ? RiftColors.hunkBg : changed.contains(i + 1) ? RiftColors.addedBg : null,
+              child: Row(children: [
               SizedBox(
                 width: digits * _charWidth,
                 child: Text('${i + 1}', textAlign: TextAlign.right, style: TextStyle(fontFamily: monoFont, fontSize: 11, color: RiftColors.textDim.withValues(alpha: 0.7))),
               ),
               const SizedBox(width: 12),
               Expanded(child: Text.rich(highlightLine(lines[i], lang), maxLines: 1, softWrap: false)),
-            ]),
+            ])),
           ),
         ),
       );

@@ -357,8 +357,16 @@ function safeSize(p: string): number | undefined {
 }
 
 export function readText(cwd: string, file: string, maxBytes = 1024 * 1024): { content: string; truncated: boolean; binary: boolean } {
-  const abs = join(cwd, safeRel(cwd, file));
-  const buf = readFileSync(abs);
+  const rel = safeRel(cwd, file);
+  let buf: Buffer;
+  try {
+    buf = readFileSync(join(cwd, rel));
+  } catch (e: any) {
+    if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') throw new RpcError('NOT_FOUND', `${rel} no longer exists`);
+    if (e?.code === 'EISDIR') throw new RpcError('BAD_PATH', `${rel} is a folder, not a file`);
+    if (e?.code === 'EACCES' || e?.code === 'EPERM') throw new RpcError('BAD_PATH', `No permission to read ${rel}`);
+    throw e;
+  }
   const slice = buf.subarray(0, maxBytes);
   if (slice.includes(0)) return { content: '', truncated: false, binary: true };
   return { content: slice.toString('utf8'), truncated: buf.length > maxBytes, binary: false };

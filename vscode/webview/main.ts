@@ -97,7 +97,22 @@ interface Item {
   done?: boolean;
   resolution?: string;
   streaming?: boolean;
+  /** File-editing tools: the change (see `patch` in PROTOCOL.md). */
+  patch?: Patch;
+  /** Bash: files the command changed (`tool.files`), and how many more weren't sent. */
+  files?: Patch[];
+  moreFiles?: number;
   el?: HTMLElement;
+}
+
+interface Patch {
+  path: string;
+  added: number;
+  removed: number;
+  hunks: Array<{ oldStart: number; newStart: number; lines: string[] }>;
+  truncated?: boolean;
+  created?: boolean;
+  deleted?: boolean;
 }
 
 const S = {
@@ -1145,14 +1160,67 @@ function bulleted(content: HTMLElement, dotCls: string): HTMLElement {
   return row;
 }
 
-/** Relative file paths in markdown links open in the editor. */
+/** Source-file extensions that make a word in Claude's text a file link (same list as the app). */
+const FILE_EXTS = 'dart|ts|tsx|mts|cts|js|jsx|mjs|cjs|json|jsonc|yaml|yml|toml|md|mdx|swift|kt|kts|java|gradle|py|rb|go|rs|c|h|cc|cpp|hpp|m|mm|cs|'
+  + 'css|scss|html|xml|plist|xib|storyboard|sh|zsh|bash|lock|txt|sql|vue|svelte|php|arb|ini|cfg|conf|properties|pbxproj|xcconfig|podspec|lua|ex|exs|proto|graphql|env';
+const FILE_PATH = `(?:[\\w@.\\-]+/)*[\\w@\\-][\\w@.\\-]*\\.(?:${FILE_EXTS})(?::\\d+(?:-\\d+)?)?`;
+const FILE_WHOLE = new RegExp(`^${FILE_PATH}$`);
+/** Must start a word, so it never fires inside URLs (after `/`, `.` or `:`). */
+const FILE_IN_TEXT = new RegExp(`(?<![\\w/.:@\\-])${FILE_PATH}(?![\\w/\\-])`, 'g');
+
+function fileLink(ref: string, child: Node): HTMLAnchorElement {
+  const a = document.createElement('a');
+  a.className = 'file-link';
+  a.href = '#';
+  a.title = `Open ${ref}`;
+  a.dataset.file = ref;
+  a.append(child);
+  return a;
+}
+
+/** Turns file names in rendered markdown (`main.dart`, app/lib/x.ts:12) into links. */
+function linkFiles(root: HTMLElement): void {
+  // Inline code that is exactly a file name.
+  root.querySelectorAll('code').forEach((code) => {
+    if (code.closest('pre, a')) return;
+    const t = code.textContent ?? '';
+    if (!FILE_WHOLE.test(t)) return;
+    const a = fileLink(t, code.cloneNode(true));
+    code.replaceWith(a);
+  });
+  // File names in prose.
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement?.closest('pre, code, a') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const nodes: Text[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  for (const node of nodes) {
+    const text = node.data;
+    FILE_IN_TEXT.lastIndex = 0;
+    if (!FILE_IN_TEXT.test(text)) continue;
+    FILE_IN_TEXT.lastIndex = 0;
+    const frag = document.createDocumentFragment();
+    let at = 0;
+    for (const m of text.matchAll(FILE_IN_TEXT)) {
+      if (m.index! > at) frag.append(text.slice(at, m.index));
+      frag.append(fileLink(m[0], document.createTextNode(m[0])));
+      at = m.index! + m[0].length;
+    }
+    if (at < text.length) frag.append(text.slice(at));
+    node.replaceWith(frag);
+  }
+}
+
+/** File names and relative paths in Claude's text open in the editor; web links go to VS Code. */
 function linkify(root: HTMLElement): void {
+  linkFiles(root);
   root.querySelectorAll('a').forEach((a) => {
     a.addEventListener('click', (e) => {
+      const ref = a.dataset.file;
       const href = a.getAttribute('href') ?? '';
-      if (/^https?:/.test(href)) return; // webview hands http(s) links to VS Code
+      if (!ref && /^[a-z][a-z0-9+.-]*:/i.test(href) && !/^file:/i.test(href) && !/^[\w@.-]+\.[a-z0-9]+:\d/i.test(href)) return; // web/app links: VS Code opens them
       e.preventDefault();
-      host.postMessage({ t: 'openFile', path: href.replace(/^file:\/\//, '').replace(/#.*$/, '') });
+      host.postMessage({ t: 'openFileRef', ref: ref ?? decodeURIComponent(href.replace(/^file:\/\//, '')) });
     });
   });
 }
@@ -1168,6 +1236,8 @@ function toolSummary(name: string, input: any): string {
     case 'WebSearch': return s('query');
     case 'Task': case 'Agent': return s('description');
     case 'TodoWrite': return `${(input?.todos ?? []).length} todos`;
+    case 'AskUserQuestion': { const n = (input?.questions ?? []).length; return `${n} question${n === 1 ? '' : 's'}`; }
+    case 'ExitPlanMode': return 'plan';
     default: return name.startsWith('mcp__') ? name.split('__').slice(1).join(' › ') : '';
   }
 }
@@ -1176,15 +1246,96 @@ function toolSummary(name: string, input: any): string {
 const bashOpen = new WeakMap<Item, boolean>();
 const stripAnsi = (t: string) => t.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '');
 
-/** Terminal-style card: IN (the command) and OUT (its output), open while it runs. */
+const CMD_FILE = /(?<![\w/.@-])((?:\/|\.{1,2}\/)?(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.(?:dart|ts|tsx|mts|js|jsx|mjs|cjs|json|yaml|yml|toml|md|swift|kt|kts|java|gradle|py|rb|go|rs|c|h|cc|cpp|m|mm|css|scss|html|xml|plist|sh|lock|txt|sql|arb|proto|env))(?![\w/-])/g;
+const WRITE_CMD = /(?:^|[;&|(]\s*|\s)(?:sed\s+(?:-\w*\s+)*-i|perl\s+(?:-\w*\s+)*-\w*i|tee\b|mv\b|cp\b|rm\b|touch\b|patch\b|git\s+(?:apply|checkout|restore|mv|rm)\b|dart\s+format\b|prettier\b.*--write)|[^<>&2]>{1,2}\s*[\w./]/;
+
+function relToProject(p: string): string {
+  const root = S.project ? (S.project.endsWith('/') ? S.project : `${S.project}/`) : '';
+  return root && p.startsWith(root) ? p.slice(root.length) : p;
+}
+
+/** Files a Bash command names (`sed -n 1,9p lib/a.dart`), relative to the project; as in the app. */
+function commandFiles(cmd: string): string[] {
+  // `cd dir && …`, `cd dir; …` or `cd dir` on its own line: later relative names are inside dir.
+  const cd = /^\s*cd\s+([^\s&;|]+)\s*(?:&&|;|\n)/.exec(cmd)?.[1];
+  const out = new Set<string>();
+  for (const m of cmd.matchAll(CMD_FILE)) {
+    let p = m[1];
+    if (p.startsWith('./')) p = p.slice(2);
+    if (cd && !p.startsWith('/') && !p.startsWith('..')) p = `${cd.replace(/\/$/, '')}/${p}`;
+    p = relToProject(p);
+    if (p.startsWith('/') || p.startsWith('..') || p.startsWith('~')) continue; // outside the project
+    out.add(p);
+  }
+  return [...out];
+}
+
+const writesFiles = (cmd: string) => WRITE_CMD.test(cmd.replace(/[12]?>\s*\/dev\/null|2>&1/g, ''));
+
+/** The first few files as chips (tap to open), then "+N more". */
+function fileChips(files: string[]): HTMLElement {
+  const box = el('div', 'file-chips');
+  const shown = 5;
+  for (const f of files.slice(0, shown)) {
+    const c = el('a', 'file-chip', f.split('/').pop() ?? f);
+    c.title = f;
+    c.onclick = (e) => { e.preventDefault(); host.postMessage({ t: 'openFile', path: f }); };
+    box.append(c);
+  }
+  if (files.length > shown) {
+    // As in the app, "+N more" lists every file; here the list opens in place.
+    const more = el('a', 'file-chip dim', `+${files.length - shown} more`);
+    more.onclick = (e) => {
+      e.preventDefault();
+      const list = el('div', 'file-list');
+      for (const f of files) {
+        const row = el('a', 'file-link', f);
+        row.onclick = (ev) => { ev.preventDefault(); host.postMessage({ t: 'openFile', path: f }); };
+        list.append(row);
+      }
+      box.replaceWith(list);
+    };
+    box.append(more);
+  }
+  return box;
+}
+
+/** Terminal-style card: IN (the command) and OUT (its output), open while it runs. Commands that
+ * read or edit files are labelled Read/Edit with the files as chips, like the app. */
+/** "2 files · via python3" for a shell command that changed files. */
+function editSummary(it: Item, cmd: string): string {
+  const n = (it.files?.length ?? 0) + (it.moreFiles ?? 0);
+  return `${n} file${n === 1 ? '' : 's'} · via ${program(cmd)}`;
+}
+
+/** The program a shell command really runs: `cd x; python3 - <<EOF …` → `python3`. */
+function program(cmd: string): string {
+  for (const seg of cmd.split(/&&|\|\||;|\n/)) {
+    const words = seg.trim().split(/\s+/).filter((w) => w && !/^\w+=/.test(w));
+    if (!words.length || ['cd', 'set', 'export'].includes(words[0])) continue;
+    return words[0].slice(words[0].lastIndexOf('/') + 1);
+  }
+  return 'shell';
+}
+
 function bashCard(it: Item): HTMLElement {
   const d = el('details', `tool bash${it.isError ? ' error' : ''}${it.done ? '' : ' running'}`);
-  d.open = bashOpen.get(it) ?? !it.done;
-  d.addEventListener('toggle', () => bashOpen.set(it, d.open));
+  const edited = !!it.files?.length;
+  const cmdText = String(it.data?.command ?? '');
+  const named = commandFiles(cmdText).filter((f) => !it.files?.some((c) => c.path === f));
+  const label = edited || (named.length && writesFiles(cmdText)) ? 'Edit' : named.length ? 'Read' : 'Bash';
+  // Commands that changed files read as edits: collapsed, the diffs below say what happened.
+  // Read/Edit cards stay collapsed even while running; only plain Bash shows its live output.
+  d.open = bashOpen.get(it) ?? (!it.done && label === 'Bash');
+  // Remember only user toggles: setting `open` above also fires 'toggle', which used to pin the
+  // running-state "open" so the card stayed expanded after it turned into an Edit.
+  d.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('summary')?.parentElement === d) bashOpen.set(it, !d.open);
+  });
   const cmd = String(it.data?.command ?? '');
   const desc = String(it.data?.description ?? '');
   const sum = el('summary');
-  sum.append(el('span', `dot ${!it.done ? 'run' : it.isError ? 'err' : 'ok'}`), el('span', 'tool-name', 'Bash'), el('span', 'tool-sum', desc || cmd));
+  sum.append(el('span', `dot ${!it.done ? 'run' : it.isError ? 'err' : 'ok'}`), el('span', 'tool-name', label), el('span', `tool-sum${edited && !desc ? ' prose' : ''}`, desc || (edited ? editSummary(it, cmd) : cmd)));
   if (it.data?.run_in_background) sum.append(el('span', 'bash-tag', 'background'));
   sum.append(el('span', 'chev'));
   d.append(sum);
@@ -1212,7 +1363,95 @@ function bashCard(it: Item): HTMLElement {
   }
   term.append(outRow);
   d.append(term);
-  return d;
+  // Files stay visible with the card collapsed, as in the app.
+  if (!named.length && !it.files?.length) return d;
+  const wrap = el('div', 'bash-wrap');
+  wrap.append(d);
+  if (it.files?.length) wrap.append(changedFiles(it.files, it.moreFiles ?? 0));
+  if (named.length && !edited) wrap.append(fileChips(named));
+  return wrap;
+}
+
+/** Files a Bash command changed: one collapsible diff each. */
+function changedFiles(files: Patch[], more: number): HTMLElement {
+  const box = el('div', 'changed-files');
+  for (const f of files) {
+    const fd = el('details', 'changed-file');
+    const sum = el('summary');
+    // As in the app: an icon for created / edited / deleted, the name in bold, its folder dimmed.
+    const kind = f.created ? 'created' : f.deleted ? 'deleted' : 'modified';
+    const icon = el('span', `file-icon ${kind}`, f.created ? '+' : f.deleted ? '−' : '✎\uFE0E');
+    icon.title = kind === 'created' ? 'New file' : kind === 'deleted' ? 'Deleted' : 'Edited';
+    const slash = f.path.lastIndexOf('/');
+    const name = el('a', 'file-link');
+    name.append(el('b', '', f.path.slice(slash + 1)));
+    if (slash > 0) name.append(el('span', 'file-dir', f.path.slice(0, slash)));
+    name.title = f.deleted ? f.path : `Open ${f.path}`;
+    name.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!f.deleted) host.postMessage({ t: 'openChange', path: f.path });
+      else fd.open = !fd.open;
+    };
+    sum.append(icon, name);
+    sum.append(patchCounts(f), el('span', 'chev'));
+    fd.append(sum, patchView(f));
+    box.append(fd);
+  }
+  if (more > 0) box.append(el('div', 'dim', `+${more} more file${more === 1 ? '' : 's'}`));
+  return box;
+}
+
+/** "+12 −3" for a patch. */
+function patchCounts(p: Patch): HTMLElement {
+  const s = el('span', 'patch-counts');
+  if (p.added || !p.removed) s.append(el('span', 'add', `+${p.added}`));
+  if (p.removed) s.append(el('span', 'del', ` −${p.removed}`));
+  return s;
+}
+
+/** Unified diff of a patch: line numbers when known, a separator between hunks. */
+function patchView(p: Patch): HTMLElement {
+  const pre = el('pre', 'diff');
+  const nums = p.hunks.some((h) => h.oldStart > 0 || h.newStart > 0);
+  p.hunks.forEach((h, i) => {
+    if (i > 0) pre.append(el('div', 'hunk', nums ? `@@ -${h.oldStart} +${h.newStart} @@` : '⋯'));
+    let o = h.oldStart;
+    let n = h.newStart;
+    for (const raw of h.lines) {
+      const kind = raw.startsWith('+') ? 'add' : raw.startsWith('-') ? 'del' : 'ctx';
+      const row = el('div', kind);
+      if (nums) {
+        row.append(el('span', 'ln', kind === 'add' ? '' : String(o++)), el('span', 'ln', kind === 'del' ? '' : String(n++)));
+      }
+      row.append(el('span', 'mark', kind === 'add' ? '+' : kind === 'del' ? '−' : ' '), document.createTextNode(raw.slice(1)));
+      pre.append(row);
+    }
+  });
+  if (p.truncated) pre.append(el('div', 'hunk', 'Diff shortened. Open the file to see everything.'));
+  return pre;
+}
+
+/**
+ * Answers to an AskUserQuestion call, by question index. Prefers `answers` on the input; otherwise
+ * parses Claude Code's result text: `User has answered your questions: "Q"="A", "Q2"="A2". …`.
+ */
+function questionAnswers(input: any, output?: string): string[] {
+  const qs: any[] = input?.questions ?? [];
+  return qs.map((q) => {
+    const direct = input?.answers?.[q.question];
+    if (typeof direct === 'string') return direct;
+    if (!output) return '';
+    const key = `"${q.question}"="`;
+    const i = output.indexOf(key);
+    if (i < 0) return '';
+    const start = i + key.length;
+    for (let j = output.indexOf('"', start); j >= 0; j = output.indexOf('"', j + 1)) {
+      const rest = output.slice(j + 1);
+      if (rest === '' || rest.startsWith(', "') || rest.startsWith('.')) return output.slice(start, j);
+    }
+    return output.slice(start);
+  });
 }
 
 function toolCard(it: Item): HTMLElement {
@@ -1230,6 +1469,7 @@ function toolCard(it: Item): HTMLElement {
     };
     sum.append(open);
   }
+  if (it.patch) sum.append(patchCounts(it.patch));
   sum.append(el('span', 'chev'));
   d.append(sum);
   const body = el('div', 'tool-body');
@@ -1240,11 +1480,30 @@ function toolCard(it: Item): HTMLElement {
     d.append(ul);
     return d;
   }
-  if (it.text === 'Edit' && it.data?.old_string !== undefined) {
-    const pre = el('pre', 'diff');
-    for (const l of String(it.data.old_string).split('\n')) pre.append(el('div', 'del', `- ${l}`));
-    for (const l of String(it.data.new_string ?? '').split('\n')) pre.append(el('div', 'add', `+ ${l}`));
-    body.append(pre);
+  if (it.text === 'AskUserQuestion' && Array.isArray(it.data?.questions)) {
+    const answers = questionAnswers(it.data, it.output);
+    const box = el('div', 'card question resolved');
+    it.data.questions.forEach((q: any, i: number) => {
+      const row = el('div', 'q-done');
+      row.append(el('span', 'q-header', String(q.header ?? '')), el('span', 'q-text', String(q.question ?? '')),
+        el('span', 'answer', answers[i] ? `→ ${answers[i]}` : it.done ? '(no answer)' : 'Waiting for your answer…'));
+      box.append(row);
+    });
+    d.open = true;
+    d.append(box);
+    return d;
+  }
+  if (it.text === 'ExitPlanMode' && typeof it.data?.plan === 'string') {
+    const p = el('div', 'plan');
+    p.innerHTML = md(it.data.plan);
+    body.append(p);
+    if (it.isError && it.output) body.append(el('pre', 'mono out error', it.output));
+    d.append(body);
+    return d;
+  }
+  if (it.patch) {
+    body.append(patchView(it.patch));
+    if (!it.isError) d.open = true;
   } else {
     body.append(el('pre', 'mono', JSON.stringify(it.data, null, 2)));
   }
@@ -1265,7 +1524,7 @@ function permissionCard(it: Item): HTMLElement {
     p.innerHTML = md(String(d.input?.plan ?? ''));
     c.append(p);
   } else {
-    c.append(el('pre', 'mono', toolSummary(it.text, d.input) || JSON.stringify(d.input, null, 2)));
+    c.append(d.patch ? patchView(d.patch) : el('pre', 'mono', toolSummary(it.text, d.input) || JSON.stringify(d.input, null, 2)));
     if (d.decisionReason) c.append(el('div', 'dim', d.decisionReason));
   }
   if (!it.resolution) {
@@ -1534,7 +1793,7 @@ function apply(ev: any): void {
     case 'tool.start':
       if (d.subagent) break;
       S.streaming = undefined;
-      add({ kind: 'tool', id: d.id, text: d.name ?? 'tool', data: d.input ?? {} });
+      add({ kind: 'tool', id: d.id, text: d.name ?? 'tool', data: d.input ?? {}, patch: d.patch });
       break;
     case 'tool.result': {
       const it = S.byId.get(d.id);
@@ -1542,6 +1801,16 @@ function apply(ev: any): void {
         it.output = d.output;
         it.isError = !!d.isError;
         it.done = true;
+        if (d.patch) it.patch = d.patch;
+        renderItem(it);
+      }
+      break;
+    }
+    case 'tool.files': {
+      const it = S.byId.get(d.id);
+      if (it) {
+        it.files = d.files ?? [];
+        it.moreFiles = d.more ?? 0;
         renderItem(it);
       }
       break;
@@ -1598,7 +1867,7 @@ async function loadSession(summary: any): Promise<void> {
     const t: any[] = await rpc('session.transcript', { id: summary.id });
     if (t.length) {
       for (const m of t) {
-        if (m.kind === 'tool') add({ kind: 'tool', id: m.id, text: m.name, data: m.input ?? {}, output: m.output, isError: m.isError, done: true });
+        if (m.kind === 'tool') add({ kind: 'tool', id: m.id, text: m.name, data: m.input ?? {}, output: m.output, isError: m.isError, done: true, patch: m.patch, files: m.changed, moreFiles: m.more });
         else add({ kind: m.kind, text: m.text ?? '', data: { files: m.files, images: m.images, uploads: m.uploads, attachments: m.attachments } });
       }
     } else {

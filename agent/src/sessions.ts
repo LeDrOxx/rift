@@ -6,6 +6,7 @@ import {
   listSessions,
   getSessionMessages,
   type CanUseTool,
+  type HookJSONOutput,
   type McpSdkServerConfigWithInstance,
   type ModelInfo,
   type Options,
@@ -21,6 +22,7 @@ import type { EventBus } from './events.js';
 import * as git from './git.js';
 import type { Notifier } from './notify.js';
 import type { QuotaGuard } from './quota.js';
+import { bashMayWrite, patchFromInput, patchFromResult, patchFromUnified, type FilePatch } from './patch.js';
 import { RpcError } from './rpcError.js';
 import { toolEnv } from './proc.js';
 import { claudeAvailable, claudeExecOption } from './claudeBin.js';
@@ -28,6 +30,8 @@ import { claudeAvailable, claudeExecOption } from './claudeBin.js';
 const PERMISSION_REMINDER_MS = 10 * 60_000;
 const IDLE_CLOSE_MS = 30 * 60_000;
 const MAX_TOOL_OUTPUT = 20_000;
+/** Files with diffs shown for one Bash command (the rest are counted). */
+const MAX_BASH_FILES = 10;
 const MAX_ATTACHMENTS = 10;
 
 /** Env for the Claude process: the Mac's logged-in subscription only, never API keys or 3P providers. */
@@ -243,6 +247,12 @@ export class Session {
         ...sessionGuardrails(cfg),
         resume: this.sdkSessionId,
         canUseTool: this.canUseTool,
+        // Snapshots around Bash commands that may write, to show which files they changed.
+        hooks: {
+          PreToolUse: [{ matcher: 'Bash', hooks: [(i, id) => this.beforeBash(i, id)] }],
+          PostToolUse: [{ matcher: 'Bash', hooks: [(i, id) => this.afterBash(id)] }],
+          PostToolUseFailure: [{ matcher: 'Bash', hooks: [(i, id) => this.afterBash(id)] }],
+        },
         mcpServers: { ...connectors, ...(this.mgr.mcpServer ? { rift: this.mgr.mcpServer(this) } : {}) },
         stderr: (d) => this.mgr.log(`[claude ${this.id.slice(0, 6)}] ${d.trimEnd()}`),
       },
@@ -398,6 +408,48 @@ export class Session {
     this.mgr.forget(this, reason);
   }
 
+  // ---- files changed by Bash -------------------------------------------------------------------
+
+  /** Working-tree snapshot taken before each writing Bash command, by tool call id. */
+  private bashBefore = new Map<string, Promise<string | undefined>>();
+
+  private async beforeBash(input: unknown, id: string | undefined): Promise<HookJSONOutput> {
+    const cmd = String((input as any)?.tool_input?.command ?? '');
+    if (id && bashMayWrite(cmd)) {
+      const snap = git.snapshot(this.project).catch(() => undefined);
+      this.bashBefore.set(id, snap);
+      await snap;
+    }
+    return {};
+  }
+
+  private async afterBash(id: string | undefined): Promise<HookJSONOutput> {
+    const before = id ? this.bashBefore.get(id) : undefined;
+    if (!id || !before) return {};
+    this.bashBefore.delete(id);
+    const from = await before;
+    // Snapshot now, before the next tool runs; the diffs can follow in the background.
+    const to = from ? await git.snapshot(this.project).catch(() => undefined) : undefined;
+    if (from && to && from !== to) void this.publishBashFiles(id, from, to);
+    return {};
+  }
+
+  private async publishBashFiles(id: string, from: string, to: string): Promise<void> {
+    try {
+      const changed = await git.changesBetween(this.project, from, to);
+      if (!changed.length) return;
+      const files: FilePatch[] = [];
+      for (const f of changed.slice(0, MAX_BASH_FILES)) {
+        const d = await git.fileDiff(this.project, f.path, from, to).catch(() => undefined);
+        const p = patchFromUnified(f.path, d?.diff ?? '');
+        files.push({ ...p, added: f.added ?? p.added, removed: f.removed ?? p.removed, ...(f.status === 'A' ? { created: true } : {}), ...(f.status === 'D' ? { deleted: true } : {}) });
+      }
+      this.publish('tool.files', { id, files, more: Math.max(0, changed.length - MAX_BASH_FILES) || undefined });
+    } catch (e) {
+      this.mgr.log(`[claude ${this.id.slice(0, 6)}] bash files: ${(e as Error).message}`);
+    }
+  }
+
   // ---- permissions & interactive tools -------------------------------------------------------
 
   private canUseTool: CanUseTool = (toolName, input, { signal, suggestions, decisionReason, blockedPath }) =>
@@ -415,6 +467,7 @@ export class Session {
           kind,
           toolName,
           input: truncateInput(input),
+          patch: patchFromInput(toolName, input, this.project),
           decisionReason,
           blockedPath,
           canAlways: kind === 'permission' && !!suggestions?.length,
@@ -517,17 +570,35 @@ export class Session {
         }
         for (const b of blocks) {
           if (b.type === 'text' && b.text) this.publish('assistant.message', { id: (msg.message as any).id, text: b.text, subagent: !!msg.parent_tool_use_id });
-          if (b.type === 'tool_use') this.publish('tool.start', { id: b.id, name: b.name, input: truncateInput(b.input), subagent: !!msg.parent_tool_use_id });
+          if (b.type === 'tool_use') {
+            this.publish('tool.start', {
+              id: b.id,
+              name: b.name,
+              input: truncateInput(b.input),
+              patch: patchFromInput(b.name, b.input, this.project),
+              subagent: !!msg.parent_tool_use_id,
+              parentId: msg.parent_tool_use_id ?? undefined,
+            });
+          }
         }
         return;
       }
       case 'user': {
         const content = (msg.message as any).content;
         if (!Array.isArray(content)) return;
-        for (const b of content) {
-          if (b.type !== 'tool_result') continue;
+        const results = content.filter((b: any) => b.type === 'tool_result');
+        // The structured result belongs to the message's tool call only when there's exactly one.
+        const patch = results.length === 1 && !results[0].is_error ? patchFromResult((msg as any).tool_use_result, this.project) : undefined;
+        for (const b of results) {
           const out = Array.isArray(b.content) ? b.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n') : String(b.content ?? '');
-          this.publish('tool.result', { id: b.tool_use_id, isError: !!b.is_error, output: out.slice(0, MAX_TOOL_OUTPUT), truncated: out.length > MAX_TOOL_OUTPUT });
+          this.publish('tool.result', {
+            id: b.tool_use_id,
+            isError: !!b.is_error,
+            output: out.slice(0, MAX_TOOL_OUTPUT),
+            truncated: out.length > MAX_TOOL_OUTPUT,
+            patch,
+            parentId: msg.parent_tool_use_id ?? undefined,
+          });
         }
         return;
       }
@@ -728,7 +799,10 @@ export class SessionManager {
     const sdkId: string | undefined = id.startsWith('desk:') ? id.slice(5) : (row?.sdk_session_id ?? this.live.get(id)?.sdkSessionId);
     if (!sdkId) return [];
     const msgs = await getSessionMessages(sdkId, { dir: row?.project }).catch(() => []);
-    return transcriptItems(msgs as any[], (a) => this.attachments.put(a));
+    const items = transcriptItems(msgs as any[], (a) => this.attachments.put(a), row?.project);
+    // Files Bash commands changed are Rift's own data (`tool.files`), not in Claude Code's transcript.
+    const changed = this.db.prepare("SELECT data FROM events WHERE session_id = ? AND type = 'tool.files'").all(id) as Array<{ data: string }>;
+    return withBashFiles(items, changed.map((r) => JSON.parse(r.data)));
   }
 
   /** An image or file sent with a prompt in this session (for previews). */
@@ -768,6 +842,24 @@ export interface TranscriptItem {
   input?: unknown;
   output?: string;
   isError?: boolean;
+  /** For file-editing tools: the change, rebuilt from the input (no line numbers). */
+  patch?: FilePatch;
+  /** Bash: files the command changed, as in its `tool.files` event, and how many more. */
+  changed?: FilePatch[];
+  more?: number;
+}
+
+/** Puts stored `tool.files` events back on their tool calls. */
+export function withBashFiles(items: TranscriptItem[], events: Array<{ id?: string; files?: FilePatch[]; more?: number }>): TranscriptItem[] {
+  const byId = new Map(events.filter((e) => e.id && e.files?.length).map((e) => [e.id!, e]));
+  if (!byId.size) return items;
+  for (const it of items) {
+    const e = it.kind === 'tool' && it.id ? byId.get(it.id) : undefined;
+    if (!e) continue;
+    it.changed = e.files;
+    if (e.more) it.more = e.more;
+  }
+  return items;
 }
 
 const MAX_TRANSCRIPT_ITEMS = 600;
@@ -776,6 +868,7 @@ const MAX_TRANSCRIPT_ITEMS = 600;
 export function transcriptItems(
   msgs: Array<{ type: string; message: any; parent_tool_use_id: string | null }>,
   onAttachment?: (a: AttachmentData) => void,
+  project?: string,
 ): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   const tools = new Map<string, TranscriptItem>();
@@ -828,7 +921,7 @@ export function transcriptItems(
       for (const b of Array.isArray(content) ? content : []) {
         if (b.type === 'text' && b.text?.trim()) items.push({ kind: 'assistant', text: b.text });
         if (b.type === 'tool_use') {
-          const it: TranscriptItem = { kind: 'tool', id: b.id, name: b.name, input: truncateInput(b.input) };
+          const it: TranscriptItem = { kind: 'tool', id: b.id, name: b.name, input: truncateInput(b.input), patch: patchFromInput(b.name, b.input, project) };
           tools.set(b.id, it);
           items.push(it);
         }

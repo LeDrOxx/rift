@@ -7,6 +7,7 @@ import '../../core/models.dart';
 import '../../core/rpc_client.dart';
 import '../../core/speech.dart';
 import '../../core/host.dart';
+import 'edit_diff.dart';
 
 enum ItemKind { user, assistant, tool, permission, question, result, changes, error }
 
@@ -20,6 +21,13 @@ class ChatItem {
   String? output;
   bool isError = false;
   bool done = false;
+  /// File-editing tools: what changed (from the input first, then Claude Code's real patch).
+  FilePatch? patch;
+  /// Bash: files the command changed (`tool.files`), and how many more weren't sent.
+  List<FilePatch> files = const [];
+  int moreFiles = 0;
+  /// Task/Agent: the subagent's own tool calls, live only.
+  final children = <ChatItem>[];
   // permission/question
   String? resolution;
   bool streaming = false;
@@ -101,6 +109,25 @@ class ChatController extends ChangeNotifier {
   List<ModelOption> models = const [];
   final items = <ChatItem>[];
   final _byId = <String, ChatItem>{};
+  /// Subagent steps by id, so their results find them.
+  final _childById = <String, ChatItem>{};
+  /// File name → project path, from this session's tool calls (resolves bare names in replies).
+  final _paths = <String, String>{};
+
+  String? knownPath(String name) => _paths[name];
+
+  void _notePath(Object? p) {
+    if (p is! String || p.isEmpty) return;
+    var rel = p;
+    final root = project.endsWith('/') ? project : '$project/';
+    if (rel.startsWith(root)) rel = rel.substring(root.length);
+    _paths[baseName(rel)] = rel;
+  }
+
+  void _noteTool(ChatItem it) {
+    _notePath(it.data['file_path'] ?? it.data['notebook_path']);
+    if (it.patch != null) _notePath(it.patch!.path);
+  }
   ChatItem? _streaming;
   String state = 'idle';
   String? model;
@@ -197,7 +224,14 @@ class ChatController extends ChangeNotifier {
             final it = ChatItem(ItemKind.tool, id: m['id'] as String?, text: m['name'] as String? ?? 'tool', data: _map(m['input']))
               ..output = m['output'] as String?
               ..isError = m['isError'] == true
+              ..patch = FilePatch.tryParse(m['patch'])
+              ..files = [for (final f in (m['changed'] as List? ?? const [])) ?FilePatch.tryParse(f)]
+              ..moreFiles = (m['more'] as num?)?.toInt() ?? 0
               ..done = true;
+            for (final f in it.files) {
+              _notePath(f.path);
+            }
+            _noteTool(it);
             _add(it);
         }
       }
@@ -270,16 +304,39 @@ class ChatController extends ChangeNotifier {
           items.add(ChatItem(ItemKind.assistant, text: text));
         }
       case 'tool.start':
-        if (d['subagent'] == true) return;
+        final it = ChatItem(ItemKind.tool, id: d['id'] as String?, text: d['name'] as String? ?? 'tool', data: _map(d['input']))..patch = FilePatch.tryParse(d['patch']);
+        if (d['subagent'] == true) {
+          // A subagent's step: shown under its Task/Agent row (dropped if that row isn't here).
+          final parent = _byId[d['parentId']];
+          if (parent == null || it.id == null || _childById.containsKey(it.id)) return;
+          _childById[it.id!] = it;
+          parent.children.add(it);
+          _noteTool(it);
+          return;
+        }
         _streaming = null;
-        final it = ChatItem(ItemKind.tool, id: d['id'] as String?, text: d['name'] as String? ?? 'tool', data: _map(d['input']));
+        _noteTool(it);
         _add(it);
       case 'tool.result':
-        final it = _byId[d['id']];
+        final it = _byId[d['id']] ?? _childById[d['id']];
         if (it != null) {
           it.output = d['output'] as String?;
           it.isError = d['isError'] == true;
           it.done = true;
+          final p = FilePatch.tryParse(d['patch']);
+          if (p != null) {
+            it.patch = p;
+            _noteTool(it);
+          }
+        }
+      case 'tool.files':
+        final it = _byId[d['id']] ?? _childById[d['id']];
+        if (it != null) {
+          it.files = [for (final f in (d['files'] as List? ?? const [])) ?FilePatch.tryParse(f)];
+          it.moreFiles = (d['more'] as num?)?.toInt() ?? 0;
+          for (final f in it.files) {
+            _notePath(f.path);
+          }
         }
       case 'permission.request':
         _add(ChatItem(ItemKind.permission, id: d['id'] as String?, text: d['toolName'] as String? ?? '', data: d));

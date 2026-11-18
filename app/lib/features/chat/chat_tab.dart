@@ -1,8 +1,8 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/errors.dart';
@@ -12,6 +12,10 @@ import '../../core/widgets.dart';
 import 'attachment_view.dart';
 import 'chat_controller.dart';
 import 'composer.dart';
+import 'edit_diff.dart';
+import 'links.dart';
+import 'preview_sheet.dart';
+import 'rich_markdown.dart';
 import '../../core/host.dart';
 
 class ChatTab extends ConsumerStatefulWidget {
@@ -80,19 +84,23 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
           Expanded(
             child: items.isEmpty && !c.loading
                 ? const _EmptyChat()
-                : ListView.builder(
-                    controller: _scroll,
-                    reverse: true,
-                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
-                    itemCount: items.length + (c.loading ? 1 : 0),
-                    itemBuilder: (context, i) {
-                      if (i == items.length) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
-                      final it = items[i];
-                      // tighter rhythm between consecutive tool rows, like a timeline
-                      final next = i > 0 ? items[i - 1] : null;
-                      final gap = it.kind == ItemKind.tool && next?.kind == ItemKind.tool ? 4.0 : 14.0;
-                      return Padding(padding: EdgeInsets.only(bottom: gap), child: _item(it));
-                    },
+                // One selection area for the whole conversation, so a drag can run across
+                // paragraphs, replies split by tool calls, and messages.
+                : SelectionArea(
+                    child: ListView.builder(
+                      controller: _scroll,
+                      reverse: true,
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+                      itemCount: items.length + (c.loading ? 1 : 0),
+                      itemBuilder: (context, i) {
+                        if (i == items.length) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+                        final it = items[i];
+                        // tighter rhythm between consecutive tool rows, like a timeline
+                        final next = i > 0 ? items[i - 1] : null;
+                        final gap = it.kind == ItemKind.tool && next?.kind == ItemKind.tool ? 4.0 : 14.0;
+                        return Padding(padding: EdgeInsets.only(bottom: gap), child: _item(it));
+                      },
+                    ),
                   ),
           ),
           if (c.busy) _Working(state: c.state),
@@ -121,9 +129,9 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
         uploads: ((it.data['uploads'] as List?) ?? const []).cast<String>(),
         images: (it.data['images'] as num?)?.toInt() ?? 0,
       ),
-      ItemKind.assistant => _Bulleted(dot: RiftColors.text, child: _Assistant(text: it.text, streaming: it.streaming)),
-      ItemKind.tool => _ToolRow(item: it),
-      ItemKind.permission => _PermissionCard(item: it, onDecision: (d, {message}) => c.respond(it, d, message: message).catchError(_err)),
+      ItemKind.assistant => _Bulleted(dot: RiftColors.text, child: _Assistant(chat: c, text: it.text, streaming: it.streaming)),
+      ItemKind.tool => _ToolRow(item: it, chat: c),
+      ItemKind.permission => _PermissionCard(item: it, chat: c, onDecision: (d, {message}) => c.respond(it, d, message: message).catchError(_err)),
       ItemKind.question => _QuestionCard(item: it, onAnswer: (a) => c.answer(it, a).catchError(_err)),
       ItemKind.result => _TurnResult(data: it.data),
       ItemKind.changes => _TurnChanges(data: it.data, onTap: () => widget.onShowTurnChanges(it.data['before'] as String, it.data['after'] as String)),
@@ -270,29 +278,27 @@ class _UserMessage extends StatelessWidget {
             SentAttachments(chat: chat, refs: attachments, files: [for (final f in files) _parse(f)], legacyUploads: uploads, legacyImages: images),
             if (text.isNotEmpty) const SizedBox(height: 8),
           ],
-          if (text.isNotEmpty) SelectableText(text, style: const TextStyle(fontSize: 15, height: 1.4, color: RiftColors.text)),
+          if (text.isNotEmpty) Text(text, style: const TextStyle(fontSize: 15, height: 1.4, color: RiftColors.text)),
         ]),
       );
 }
 
 class _Assistant extends StatelessWidget {
-  const _Assistant({required this.text, required this.streaming});
+  const _Assistant({required this.chat, required this.text, required this.streaming});
+  final ChatController chat;
   final String text;
   final bool streaming;
   @override
-  Widget build(BuildContext context) => MarkdownBody(
-        data: streaming ? '$text ▍' : text,
-        selectable: !streaming,
-        styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-          p: const TextStyle(fontSize: 15, height: 1.5, color: RiftColors.text),
-          a: const TextStyle(color: RiftColors.accentText),
-          code: const TextStyle(fontFamily: monoFont, fontSize: 13, color: RiftColors.secondary, backgroundColor: RiftColors.panel),
-          codeblockPadding: const EdgeInsets.all(12),
-          codeblockDecoration: BoxDecoration(color: RiftColors.panel, borderRadius: BorderRadius.circular(8), border: Border.all(color: RiftColors.border)),
-          blockquoteDecoration: const BoxDecoration(border: Border(left: BorderSide(color: RiftColors.accent, width: 3))),
-          horizontalRuleDecoration: const BoxDecoration(border: Border(top: BorderSide(color: RiftColors.border))),
-        ),
-      );
+  Widget build(BuildContext context) => RichMarkdown(text: text, chat: chat, streaming: streaming, ownSelection: false);
+}
+
+/// Display name for a tool: MCP tools show their server ("Rift", "ClickUp"), not the raw id.
+String toolLabel(String name) {
+  if (!name.startsWith('mcp__')) return name;
+  final parts = name.split('__');
+  final server = parts.length > 1 ? parts[1] : name;
+  if (server == 'rift') return 'Rift';
+  return server.replaceFirst(RegExp('^claude_ai_'), '').replaceAll('_', ' ');
 }
 
 String toolSummary(String name, Map<String, dynamic> input) {
@@ -307,8 +313,27 @@ String toolSummary(String name, Map<String, dynamic> input) {
     'WebSearch' => s('query'),
     'Task' || 'Agent' => s('description'),
     'TodoWrite' => '${(input['todos'] as List?)?.length ?? 0} todos',
-    _ => name.startsWith('mcp__') ? name.split('__').skip(1).join(' › ') : input.isEmpty ? '' : jsonEncode(input),
+    'AskUserQuestion' => () {
+        final n = (input['questions'] as List?)?.length ?? 0;
+        return '$n question${n == 1 ? '' : 's'}';
+      }(),
+    'ExitPlanMode' => 'plan',
+    _ => name.startsWith('mcp__') ? _mcpSummary(name, input) : input.isEmpty ? '' : jsonEncode(input),
   };
+}
+
+/// `mcp__claude_ai_ClickUp__clickup_get_task` + {task_id: …} → "get task  abc123".
+String _mcpSummary(String name, Map<String, dynamic> input) {
+  final parts = name.split('__');
+  final server = parts.length > 1 ? parts[1].replaceFirst(RegExp('^claude_ai_'), '').toLowerCase() : '';
+  var tool = parts.length > 2 ? parts.skip(2).join(' ') : name;
+  if (tool.toLowerCase().startsWith('${server}_')) tool = tool.substring(server.length + 1);
+  tool = tool.replaceAll('_', ' ');
+  for (final k in const ['name', 'title', 'query', 'task_id', 'url', 'path', 'description']) {
+    final v = input[k];
+    if (v is String && v.isNotEmpty) return '$tool  ${v.replaceAll('\n', ' ')}';
+  }
+  return tool;
 }
 
 IconData toolIcon(String name) => switch (name) {
@@ -318,14 +343,138 @@ IconData toolIcon(String name) => switch (name) {
       'Grep' || 'Glob' => Icons.search,
       'WebFetch' || 'WebSearch' => Icons.public,
       'TodoWrite' => Icons.checklist,
+      'AskUserQuestion' => Icons.help_outline,
+      'ExitPlanMode' => Icons.assignment_outlined,
       'Task' || 'Agent' => Icons.account_tree_outlined,
       _ => name.startsWith('mcp__rift') ? Icons.phone_iphone : Icons.extension_outlined,
     };
 
-/// One tool call: "● Bash  npm test" with status dot; tap to expand input/output.
-class _ToolRow extends StatefulWidget {
-  const _ToolRow({required this.item});
+/// Project-relative form of a path from a tool call.
+String _rel(ChatController chat, String p) {
+  final root = chat.project.endsWith('/') ? chat.project : '${chat.project}/';
+  return p.startsWith(root) ? p.substring(root.length) : p;
+}
+
+/// Files a Grep or Glob found, from its text output.
+List<String> foundFiles(ChatItem it, ChatController chat) {
+  if (!(it.text == 'Grep' || it.text == 'Glob') || !it.done || it.isError) return const [];
+  final content = it.text == 'Grep' && it.data['output_mode'] == 'content';
+  final seen = <String>{};
+  final lines = (it.output ?? '').split('\n');
+  for (final raw in lines.take(3000)) {
+    final l = raw.trim();
+    if (l.isEmpty || l.startsWith('Found ') || l.startsWith('No ') || l.startsWith('(') || l.startsWith('[')) continue;
+    String? p;
+    if (content) {
+      p = RegExp(r'^(.+?):\d+[:-]').firstMatch(l)?.group(1);
+    } else if (!l.contains(': ')) {
+      p = l;
+    }
+    if (p != null && (p.contains('/') || p.contains('.'))) seen.add(_rel(chat, p));
+  }
+  return seen.toList();
+}
+
+const _editTools = {'Edit', 'MultiEdit', 'Write', 'NotebookEdit'};
+
+final _cmdFile = RegExp(r'''(?<![\w/.@\-])((?:/|\.{1,2}/)?(?:[\w@.\-]+/)*[\w@\-][\w@.\-]*\.(?:dart|ts|tsx|mts|js|jsx|mjs|cjs|json|yaml|yml|toml|md|swift|kt|kts|java|gradle|py|rb|go|rs|c|h|cc|cpp|m|mm|css|scss|html|xml|plist|sh|lock|txt|sql|arb|proto|env))(?![\w/\-])''');
+
+/// Files a Bash command names (`sed -n 1,9p lib/a.dart`), relative to the project. A leading
+/// `cd dir &&` is applied to relative paths.
+List<String> commandFiles(ChatItem it, ChatController chat) {
+  if (it.text != 'Bash') return const [];
+  final cmd = (it.data['command'] ?? '').toString();
+  // `cd dir && …`, `cd dir; …` or `cd dir` on its own line: later relative names are inside dir.
+  final cd = RegExp(r'^\s*cd\s+([^\s&;|]+)\s*(?:&&|;|\n)').firstMatch(cmd)?.group(1)?.replaceFirst(RegExp(r'/+$'), '');
+  final out = <String>{};
+  for (final m in _cmdFile.allMatches(cmd)) {
+    var p = m.group(1)!;
+    if (p.startsWith('./')) p = p.substring(2);
+    if (!p.startsWith('/') && cd != null && !cd.startsWith('/') && !p.startsWith('..')) p = '$cd/$p';
+    if (cd != null && cd.startsWith('/') && !p.startsWith('/')) p = '$cd/$p';
+    p = _rel(chat, p);
+    if (p.startsWith('/') || p.startsWith('..') || p.startsWith('~')) continue; // outside the project
+    out.add(p);
+  }
+  return out.toList();
+}
+
+/// Whether a Bash command looks like it writes files (in-place edits, redirects, moves), for
+/// when the agent didn't report the change itself (e.g. the file was already modified).
+final _writeCmd = RegExp(r'''(?:^|[;&|(]\s*|\s)(?:sed\s+(?:-\w*\s+)*-i|perl\s+(?:-\w*\s+)*-\w*i|tee\b|mv\b|cp\b|rm\b|touch\b|patch\b|git\s+(?:apply|checkout|restore|mv|rm)\b|dart\s+format\b|prettier\b.*--write)|[^<>&2]>{1,2}\s*[\w./]''');
+bool _writesFiles(ChatItem it) => _writeCmd.hasMatch((it.data['command'] ?? '').toString().replaceAll(RegExp(r'[12]?>\s*/dev/null|2>&1'), ''));
+
+/// Files a Bash command changed: name, +/− counts; tap for the diff.
+/// The program a shell command really runs: `cd x; python3 - <<EOF …` → `python3`.
+String _program(String cmd) {
+  for (final seg in cmd.split(RegExp(r'&&|\|\||;|\n'))) {
+    final words = seg.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty && !RegExp(r'^\w+=').hasMatch(w)).toList();
+    if (words.isEmpty || const {'cd', 'set', 'export'}.contains(words.first)) continue;
+    final w = words.first;
+    return w.contains('/') ? w.substring(w.lastIndexOf('/') + 1) : w;
+  }
+  return 'shell';
+}
+
+class _ChangedFiles extends StatelessWidget {
+  const _ChangedFiles({required this.item, required this.chat});
   final ChatItem item;
+  final ChatController chat;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final f in item.files)
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => f.deleted ? null : showDiffPreview(context, chat, f),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(children: [
+                  Icon(f.created ? Icons.add_circle_outline : f.deleted ? Icons.remove_circle_outline : Icons.edit_outlined, size: 14, color: f.deleted ? RiftColors.removed : f.created ? RiftColors.added : RiftColors.modified),
+                  const SizedBox(width: 6),
+                  Expanded(child: _FileName(path: f.path, onTap: () => f.deleted ? showDiffPreview(context, chat, f) : showFilePreview(context, chat, f.path))),
+                  const SizedBox(width: 6),
+                  DiffCounts(f),
+                  const Icon(Icons.chevron_right, size: 16, color: RiftColors.textDim),
+                ]),
+              ),
+            ),
+          if (item.moreFiles > 0) Text('  +${item.moreFiles} more files', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
+        ]),
+      );
+}
+
+/// File name in bold with its folder dimmed; tap to preview.
+class _FileName extends StatelessWidget {
+  const _FileName({required this.path, required this.onTap});
+  final String path;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final i = path.lastIndexOf('/');
+    final dir = i > 0 ? path.substring(0, i) : '';
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Text.rich(
+        TextSpan(children: [
+          TextSpan(text: baseName(path), style: const TextStyle(fontFamily: monoFont, fontSize: 12.5, color: RiftColors.accentText, fontWeight: FontWeight.w600)),
+          if (dir.isNotEmpty) TextSpan(text: '  $dir', style: const TextStyle(fontFamily: monoFont, fontSize: 11.5, color: RiftColors.textDim)),
+        ]),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+}
+
+/// One tool call: "● Bash  npm test" with status dot; edits show their diff, searches the files
+/// they found, Task/Agent its subagent's steps.
+class _ToolRow extends StatefulWidget {
+  const _ToolRow({required this.item, required this.chat});
+  final ChatItem item;
+  final ChatController chat;
   @override
   State<_ToolRow> createState() => _ToolRowState();
 }
@@ -334,71 +483,86 @@ class _ToolRowState extends State<_ToolRow> {
   bool? _userOpen;
   // Bash cards open by themselves while the command runs; the user's own toggle wins.
   bool get _open => _userOpen ?? (widget.item.text == 'Bash' && !widget.item.done);
+
   @override
   Widget build(BuildContext context) {
     final it = widget.item;
+    final chat = widget.chat;
     final isBash = it.text == 'Bash';
+    final patch = _editTools.contains(it.text) ? it.patch : null;
+    final readPath = it.text == 'Read' && it.data['file_path'] is String ? _rel(chat, it.data['file_path'] as String) : null;
+    final filePath = patch?.path ?? readPath;
+    final changed = it.files;
+    final files = isBash ? [for (final f in commandFiles(it, chat)) if (!changed.any((c) => c.path == f)) f] : foundFiles(it, chat);
     final desc = isBash ? (it.data['description'] ?? '').toString() : '';
-    final summary = desc.isNotEmpty ? desc : toolSummary(it.text, it.data);
+    final bashEdit = isBash && changed.isNotEmpty;
+    final summary = desc.isNotEmpty
+        ? desc
+        : bashEdit
+            ? '${changed.length + it.moreFiles} file${changed.length + it.moreFiles == 1 ? '' : 's'} · via ${_program('${it.data['command'] ?? ''}')}'
+            : toolSummary(it.text, it.data);
     final todos = it.text == 'TodoWrite' ? (it.data['todos'] as List?) ?? [] : const [];
     final dot = !it.done ? RiftColors.accentText : it.isError ? RiftColors.error : RiftColors.added;
+    final readLine = (it.data['offset'] as num?)?.toInt();
+    void openFile() {
+      final added = patch?.addedLines ?? const <int>{};
+      final first = added.isEmpty ? null : added.reduce((a, b) => a < b ? a : b);
+      showFilePreview(context, chat, filePath!, line: first ?? (readLine != null && readLine > 1 ? readLine : null), changed: added);
+    }
+    void toggle() => setState(() => _userOpen = !_open);
+    final opensSheet = patch != null && !it.isError;
     return _Bulleted(
       dot: dot,
       pulse: !it.done,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         InkWell(
           borderRadius: BorderRadius.circular(6),
-          onTap: () => setState(() => _userOpen = !_open),
+          onTap: opensSheet ? () => showDiffPreview(context, chat, patch) : toggle,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(children: [
-              Text(it.text.startsWith('mcp__') ? 'Rift' : it.text, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: it.isError ? RiftColors.error : RiftColors.text)),
+              Text(isBash ? (changed.isNotEmpty || (files.isNotEmpty && _writesFiles(it)) ? 'Edit' : files.isNotEmpty ? 'Read' : 'Bash') : toolLabel(it.text), style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: it.isError ? RiftColors.error : RiftColors.text)),
               const SizedBox(width: 8),
-              Expanded(child: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: monoFont, fontSize: 12.5, color: RiftColors.textDim))),
-              Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18, color: RiftColors.textDim),
+              Expanded(
+                child: filePath != null
+                    ? _FileName(path: filePath, onTap: openFile)
+                    : Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: bashEdit ? null : monoFont, fontSize: bashEdit ? 13 : 12.5, color: RiftColors.textDim)),
+              ),
+              if (patch != null) ...[const SizedBox(width: 6), DiffCounts(patch)],
+              if (changed.length > 1) ...[
+                const SizedBox(width: 6),
+                DiffCounts(FilePatch.fromJson({'path': '', 'hunks': const [], 'added': changed.fold<int>(0, (a, f) => a + f.added), 'removed': changed.fold<int>(0, (a, f) => a + f.removed)})),
+              ] else if (files.isNotEmpty && !isBash)
+                Text('  ${files.length} file${files.length == 1 ? '' : 's'}', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
+              Icon(opensSheet ? Icons.chevron_right : _open ? Icons.expand_less : Icons.expand_more, size: 18, color: RiftColors.textDim),
             ]),
           ),
         ),
-        if (todos.isNotEmpty)
+        if (todos.isNotEmpty) _Todos(todos: todos),
+        if (it.text == 'AskUserQuestion' && it.data['questions'] is List) _AnsweredQuestions(item: it),
+        if (patch != null && !it.isError)
           Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              for (final t in todos.cast<Map>())
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Row(children: [
-                    Icon(
-                      t['status'] == 'completed' ? Icons.check_circle : t['status'] == 'in_progress' ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                      size: 15,
-                      color: t['status'] == 'completed' ? RiftColors.added : t['status'] == 'in_progress' ? RiftColors.accentText : RiftColors.textDim,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text('${t['content']}',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: t['status'] == 'completed' ? RiftColors.textDim : RiftColors.text,
-                            fontWeight: t['status'] == 'in_progress' ? FontWeight.w600 : null,
-                            decoration: t['status'] == 'completed' ? TextDecoration.lineThrough : null,
-                          )),
-                    ),
-                  ]),
-                ),
-            ]),
+            padding: const EdgeInsets.only(top: 6),
+            child: InlineDiff(patch: patch, maxLines: 8, onMore: () => showDiffPreview(context, chat, patch)),
           ),
+        if (changed.isNotEmpty) _ChangedFiles(item: it, chat: chat),
+        if (files.isNotEmpty && !bashEdit) _FileChips(chat: chat, files: files, title: summary),
+        if (it.children.isNotEmpty) _SubagentSteps(item: it, chat: chat),
         if (_open && isBash)
-          _BashBody(item: it)
-        else if (_open)
+          _BashBody(item: it, chat: chat)
+        else if (it.text == 'ExitPlanMode' && it.data['plan'] is String && _open)
+          Padding(padding: const EdgeInsets.only(top: 6), child: RichMarkdown(text: it.data['plan'] as String, chat: chat, ownSelection: false))
+        else if (it.text != 'AskUserQuestion' && (_open || (patch != null && it.isError)))
           Container(
             margin: const EdgeInsets.only(top: 6),
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(color: RiftColors.sidebar, borderRadius: BorderRadius.circular(8), border: Border.all(color: RiftColors.border)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (it.text == 'Edit' && it.data['old_string'] != null)
-                _MiniDiff(oldText: '${it.data['old_string']}', newText: '${it.data['new_string']}')
-              else
-                _Mono(const JsonEncoder.withIndent('  ').convert(it.data)),
-              if (it.output != null && it.output!.isNotEmpty) ...[const Divider(), _Mono(it.output!, color: it.isError ? RiftColors.error : null)],
+              if (patch == null) _Mono(const JsonEncoder.withIndent('  ').convert(it.data), chat: chat),
+              if (it.output != null && it.output!.isNotEmpty) ...[
+                if (patch == null) const Divider(),
+                _Mono(it.output!, chat: chat, color: it.isError ? RiftColors.error : null),
+              ],
             ]),
           ),
       ]),
@@ -406,11 +570,251 @@ class _ToolRowState extends State<_ToolRow> {
   }
 }
 
+/// Answers to an AskUserQuestion call, by question index. Prefers `answers` on the input; otherwise
+/// parses Claude Code's result text: `User has answered your questions: "Q"="A", "Q2"="A2". …`.
+List<String> questionAnswers(Map<String, dynamic> input, String? output) {
+  final qs = (input['questions'] as List?) ?? const [];
+  final given = input['answers'];
+  return [
+    for (final q in qs.whereType<Map>())
+      () {
+        final text = '${q['question'] ?? ''}';
+        if (given is Map && given[text] is String) return given[text] as String;
+        if (output == null) return '';
+        final key = '"$text"="';
+        final i = output.indexOf(key);
+        if (i < 0) return '';
+        final start = i + key.length;
+        for (var j = output.indexOf('"', start); j >= 0; j = output.indexOf('"', j + 1)) {
+          final rest = output.substring(j + 1);
+          if (rest.isEmpty || rest.startsWith(', "') || rest.startsWith('.')) return output.substring(start, j);
+        }
+        return output.substring(start);
+      }(),
+  ];
+}
+
+class _AnsweredQuestions extends StatelessWidget {
+  const _AnsweredQuestions({required this.item});
+  final ChatItem item;
+  @override
+  Widget build(BuildContext context) {
+    final qs = (item.data['questions'] as List).whereType<Map>().toList();
+    final answers = questionAnswers(item.data, item.output);
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(color: RiftColors.sidebar, borderRadius: BorderRadius.circular(8), border: Border.all(color: RiftColors.border)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var i = 0; i < qs.length; i++) ...[
+          if (i > 0) const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if ('${qs[i]['header'] ?? ''}'.isNotEmpty)
+                Text('${qs[i]['header']}'.toUpperCase(), style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, letterSpacing: .8, color: RiftColors.accentText)),
+              const SizedBox(height: 2),
+              Text('${qs[i]['question'] ?? ''}', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: RiftColors.text)),
+              const SizedBox(height: 4),
+              Text(
+                answers[i].isNotEmpty ? '→ ${answers[i]}' : item.done ? '(no answer)' : 'Waiting for your answer…',
+                style: TextStyle(fontSize: 13, color: answers[i].isNotEmpty ? RiftColors.added : RiftColors.textDim),
+              ),
+            ]),
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
+class _Todos extends StatelessWidget {
+  const _Todos({required this.todos});
+  final List todos;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final t in todos.cast<Map>())
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(children: [
+                Icon(
+                  t['status'] == 'completed' ? Icons.check_circle : t['status'] == 'in_progress' ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                  size: 15,
+                  color: t['status'] == 'completed' ? RiftColors.added : t['status'] == 'in_progress' ? RiftColors.accentText : RiftColors.textDim,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('${t['content']}',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: t['status'] == 'completed' ? RiftColors.textDim : RiftColors.text,
+                        fontWeight: t['status'] == 'in_progress' ? FontWeight.w600 : null,
+                        decoration: t['status'] == 'completed' ? TextDecoration.lineThrough : null,
+                      )),
+                ),
+              ]),
+            ),
+        ]),
+      );
+}
+
+/// The first few files a search found, as tappable chips, then "+N more".
+class _FileChips extends StatelessWidget {
+  const _FileChips({required this.chat, required this.files, required this.title});
+  final ChatController chat;
+  final List<String> files;
+  final String title;
+  static const _shown = 5;
+
+  Widget _chip(String label, VoidCallback onTap, {bool dim = false}) => Material(
+        color: RiftColors.panel,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Text(label, style: TextStyle(fontFamily: monoFont, fontSize: 11.5, color: dim ? RiftColors.textDim : RiftColors.accentText)),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 5),
+        child: Wrap(spacing: 5, runSpacing: 5, children: [
+          for (final f in files.take(_shown)) _chip(baseName(f), () => showFilePreview(context, chat, f)),
+          if (files.length > _shown) _chip('+${files.length - _shown} more', () => showFileList(context, chat, title, files), dim: true),
+        ]),
+      );
+}
+
+/// What a Task/Agent's subagent is doing: its last steps while it runs, a summary once done.
+class _SubagentSteps extends StatelessWidget {
+  const _SubagentSteps({required this.item, required this.chat});
+  final ChatItem item;
+  final ChatController chat;
+
+  String? _path(ChatItem c) {
+    if (c.patch != null) return c.patch!.path;
+    final p = c.data['file_path'] ?? c.data['notebook_path'];
+    return p is String ? _rel(chat, p) : null;
+  }
+
+  String _label(ChatItem c) {
+    final p = _path(c);
+    final found = foundFiles(c, chat);
+    return switch (c.text) {
+      'Read' => 'Read ${baseName(p ?? '')}',
+      'Edit' || 'MultiEdit' || 'Write' || 'NotebookEdit' => '${c.text} ${baseName(p ?? '')}${c.patch != null ? '  +${c.patch!.added} −${c.patch!.removed}' : ''}',
+      'Grep' || 'Glob' => '${c.text} ${c.data['pattern'] ?? ''}${found.isNotEmpty ? '  · ${found.length} file${found.length == 1 ? '' : 's'}' : ''}',
+      'Bash' => '\$ ${(c.data['description'] ?? c.data['command'] ?? '').toString().split('\n').first}',
+      _ => '${toolLabel(c.text)} ${toolSummary(c.text, c.data)}',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final steps = item.children;
+    final touched = <String>{
+      for (final c in steps) ...[
+        if (_path(c) != null) _path(c)!,
+        ...foundFiles(c, chat),
+      ],
+    }.toList();
+    const style = TextStyle(fontFamily: monoFont, fontSize: 12, color: RiftColors.textDim);
+    if (item.done) {
+      final reads = steps.where((c) => c.text == 'Read').length;
+      final searches = steps.where((c) => c.text == 'Grep' || c.text == 'Glob').length;
+      final edits = steps.where((c) => _editTools.contains(c.text)).length;
+      final other = steps.length - reads - searches - edits;
+      final parts = [
+        if (reads > 0) 'Read $reads file${reads == 1 ? '' : 's'}',
+        if (searches > 0) '$searches search${searches == 1 ? '' : 'es'}',
+        if (edits > 0) '$edits edit${edits == 1 ? '' : 's'}',
+        if (other > 0) '$other other step${other == 1 ? '' : 's'}',
+      ];
+      return Padding(
+        padding: const EdgeInsets.only(top: 3),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: touched.isEmpty ? null : () => showFileList(context, chat, toolSummary(item.text, item.data), touched),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(children: [
+              const Text('└ ', style: style),
+              Expanded(child: Text(parts.join(' · '), style: style)),
+              if (touched.isNotEmpty) Text('${touched.length} files ›', style: style.copyWith(color: RiftColors.accentText)),
+            ]),
+          ),
+        ),
+      );
+    }
+    final recent = steps.length > 6 ? steps.sublist(steps.length - 6) : steps;
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (steps.length > recent.length) Text('  … ${steps.length - recent.length} earlier steps', style: style),
+        for (final c in recent)
+          InkWell(
+            onTap: _path(c) == null ? null : () => showFilePreview(context, chat, _path(c)!),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 1.5),
+              child: Row(children: [
+                Icon(toolIcon(c.text), size: 13, color: c.done ? (c.isError ? RiftColors.error : RiftColors.textDim) : RiftColors.accentText),
+                const SizedBox(width: 6),
+                Expanded(child: Text(_label(c), maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: c.done ? RiftColors.textDim : RiftColors.text))),
+              ]),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+/// Selectable text whose URLs can be tapped (tool output, commands).
+class _LinkText extends StatefulWidget {
+  const _LinkText(this.text, {required this.style, required this.chat, this.prefix});
+  final String text;
+  final TextStyle style;
+  final ChatController chat;
+  final InlineSpan? prefix;
+  @override
+  State<_LinkText> createState() => _LinkTextState();
+}
+
+class _LinkTextState extends State<_LinkText> {
+  final _recognizers = <TapGestureRecognizer>[];
+
+  void _clear() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _clear();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _clear();
+    final body = linkifySpans(widget.text, widget.style, (url) => openLink(context, widget.chat, url), _recognizers);
+    return SelectableText.rich(widget.prefix == null ? body : TextSpan(style: widget.style, children: [widget.prefix!, body]));
+  }
+}
+
 /// Terminal-style Bash body: IN (the command) and OUT (its output), each capped to a few lines
 /// and scrollable.
 class _BashBody extends StatelessWidget {
-  const _BashBody({required this.item});
+  const _BashBody({required this.item, required this.chat});
   final ChatItem item;
+  final ChatController chat;
   static const _lineH = 12.0 * 1.45;
   static final _ansi = RegExp(r'\x1b\[[0-9;?]*[ -/]*[@-~]');
 
@@ -431,7 +835,8 @@ class _BashBody extends StatelessWidget {
 
   Widget _capped(int lines, Widget child) => ConstrainedBox(
         constraints: BoxConstraints(maxHeight: lines * _lineH + 14),
-        child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(0, 7, 10, 7), child: child),
+        // Padding outside the scroll view, so text clips short of the borders instead of on them.
+        child: Padding(padding: const EdgeInsets.fromLTRB(0, 7, 10, 7), child: SingleChildScrollView(child: child)),
       );
 
   @override
@@ -443,7 +848,7 @@ class _BashBody extends StatelessWidget {
         ? const Text('Running…', style: TextStyle(fontFamily: monoFont, fontSize: 12, height: 1.45, color: RiftColors.textDim, fontStyle: FontStyle.italic))
         : out.isEmpty
             ? const Text('(no output)', style: TextStyle(fontFamily: monoFont, fontSize: 12, height: 1.45, color: RiftColors.textDim, fontStyle: FontStyle.italic))
-            : SelectableText(out, style: mono.copyWith(color: item.isError ? RiftColors.error : null));
+            : _LinkText(out, chat: chat, style: mono.copyWith(color: item.isError ? RiftColors.error : null));
     return Container(
       margin: const EdgeInsets.only(top: 6),
       clipBehavior: Clip.antiAlias,
@@ -451,7 +856,7 @@ class _BashBody extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _row(
           'IN',
-          _capped(4, SelectableText.rich(TextSpan(style: mono, children: [const TextSpan(text: '\$ ', style: TextStyle(color: RiftColors.accentText)), TextSpan(text: cmd)]))),
+          _capped(4, _LinkText(cmd, chat: chat, style: mono, prefix: const TextSpan(text: '\$ ', style: TextStyle(color: RiftColors.accentText)))),
           trailing: IconButton(
             tooltip: 'Copy command',
             visualDensity: VisualDensity.compact,
@@ -470,23 +875,10 @@ class _BashBody extends StatelessWidget {
   }
 }
 
-class _MiniDiff extends StatelessWidget {
-  const _MiniDiff({required this.oldText, required this.newText});
-  final String oldText;
-  final String newText;
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          for (final l in oldText.split('\n')) Container(color: RiftColors.removedBg, padding: const EdgeInsets.symmetric(horizontal: 10), child: Text('- $l', style: const TextStyle(fontFamily: monoFont, fontSize: 12))),
-          for (final l in newText.split('\n')) Container(color: RiftColors.addedBg, padding: const EdgeInsets.symmetric(horizontal: 10), child: Text('+ $l', style: const TextStyle(fontFamily: monoFont, fontSize: 12))),
-        ]),
-      );
-}
-
 class _Mono extends StatelessWidget {
-  const _Mono(this.text, {this.color});
+  const _Mono(this.text, {required this.chat, this.color});
   final String text;
+  final ChatController chat;
   final Color? color;
   @override
   Widget build(BuildContext context) => ConstrainedBox(
@@ -495,7 +887,7 @@ class _Mono extends StatelessWidget {
           padding: const EdgeInsets.all(10),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: SelectableText(text, style: TextStyle(fontFamily: monoFont, fontSize: 12, height: 1.45, color: color ?? RiftColors.text)),
+            child: _LinkText(text, chat: chat, style: TextStyle(fontFamily: monoFont, fontSize: 12, height: 1.45, color: color ?? RiftColors.text)),
           ),
         ),
       );
@@ -550,8 +942,9 @@ class _Choice extends StatelessWidget {
 }
 
 class _PermissionCard extends StatefulWidget {
-  const _PermissionCard({required this.item, required this.onDecision});
+  const _PermissionCard({required this.item, required this.chat, required this.onDecision});
   final ChatItem item;
+  final ChatController chat;
   final Future<void> Function(String decision, {String? message}) onDecision;
   @override
   State<_PermissionCard> createState() => _PermissionCardState();
@@ -583,6 +976,7 @@ class _PermissionCardState extends State<_PermissionCard> {
     final isPlan = d['kind'] == 'plan';
     final resolved = it.resolution != null;
     final denied = it.resolution == 'deny';
+    final patch = _editTools.contains(it.text) ? FilePatch.tryParse(d['patch']) : null;
     return _PromptCard(
       active: !resolved,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -590,7 +984,7 @@ class _PermissionCardState extends State<_PermissionCard> {
           Icon(isPlan ? Icons.map_outlined : Icons.shield_outlined, size: 18, color: resolved ? RiftColors.textDim : RiftColors.secondary),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(isPlan ? 'Plan ready for review' : 'Allow ${it.text.startsWith('mcp__') ? toolSummary(it.text, const {}) : it.text}?',
+            child: Text(isPlan ? 'Plan ready for review' : 'Allow ${it.text.startsWith('mcp__') ? '${toolLabel(it.text)} ${_mcpSummary(it.text, const {})}' : it.text}?',
                 style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
           ),
           if (resolved)
@@ -602,12 +996,20 @@ class _PermissionCardState extends State<_PermissionCard> {
         ]),
         const SizedBox(height: 10),
         if (isPlan)
-          ConstrainedBox(constraints: const BoxConstraints(maxHeight: 420), child: SingleChildScrollView(child: MarkdownBody(data: '${input['plan'] ?? ''}')))
-        else ...[
+          ConstrainedBox(constraints: const BoxConstraints(maxHeight: 420), child: SingleChildScrollView(child: RichMarkdown(text: '${input['plan'] ?? ''}', chat: widget.chat, ownSelection: false)))
+        else if (patch != null) ...[
+          Row(children: [
+            Expanded(child: _FileName(path: patch.path, onTap: () => showFilePreview(context, widget.chat, patch.path))),
+            DiffCounts(patch),
+          ]),
+          const SizedBox(height: 6),
+          InlineDiff(patch: patch, maxLines: 12, onMore: () => showDiffPreview(context, widget.chat, patch)),
+          if (d['decisionReason'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${d['decisionReason']}', style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim))),
+        ] else ...[
           Container(
             width: double.infinity,
             decoration: BoxDecoration(color: RiftColors.panel, borderRadius: BorderRadius.circular(8)),
-            child: _Mono(toolSummary(it.text, input).isEmpty ? const JsonEncoder.withIndent('  ').convert(input) : toolSummary(it.text, input)),
+            child: _Mono(toolSummary(it.text, input).isEmpty ? const JsonEncoder.withIndent('  ').convert(input) : toolSummary(it.text, input), chat: widget.chat),
           ),
           if (d['decisionReason'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${d['decisionReason']}', style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim))),
         ],

@@ -11,7 +11,8 @@ import * as git from '../src/git.js';
 import { QuotaGuard, parseResetFromText, looksLikeLimit, toPercent } from '../src/quota.js';
 import { NullNotifier } from '../src/notify.js';
 import { ConnectorCache } from '../src/connectors.js';
-import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems, uploadBlocks, blockAttachments, AttachmentStore } from '../src/sessions.js';
+import { bashMayWrite, patchFromInput, patchFromResult, patchFromUnified } from '../src/patch.js';
+import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems, withBashFiles, uploadBlocks, blockAttachments, AttachmentStore } from '../src/sessions.js';
 import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
 import { KEYCODES } from '../src/stream/scrcpySource.js';
@@ -643,3 +644,70 @@ describe('device picker short list', () => {
     expect(pickerDevices([avd('Pixel_9', 'booting'), avd('Tablet')]).map((d) => d.id)).toEqual(['Pixel_9']);
   });
 });
+
+describe('edit patches', () => {
+  it('diffs an Edit by line, with counts and trimmed context', () => {
+    const p = patchFromInput('Edit', { file_path: '/p/lib/a.dart', old_string: 'a\nb\nc\nd\ne\nf\ng\nh\ni', new_string: 'a\nb\nc\nd\nE\nf\ng\nh\ni' }, '/p')!;
+    expect(p.path).toBe('lib/a.dart');
+    expect([p.added, p.removed]).toEqual([1, 1]);
+    expect(p.hunks).toEqual([{ oldStart: 0, newStart: 0, lines: [' b', ' c', ' d', '-e', '+E', ' f', ' g', ' h'] }]);
+  });
+
+  it('shows a Write as added lines and ignores non-edit or truncated input', () => {
+    const p = patchFromInput('Write', { file_path: 'x.ts', content: 'one\ntwo\n' })!;
+    expect(p.hunks[0].lines).toEqual(['+one', '+two']);
+    expect(p.added).toBe(2);
+    expect(patchFromInput('Read', { file_path: 'x.ts' })).toBeUndefined();
+    expect(patchFromInput('Edit', { _truncated: true, preview: '' })).toBeUndefined();
+  });
+
+  it('takes real hunks from the tool result, and a created file from its content', () => {
+    const r = patchFromResult({ filePath: '/p/a.ts', structuredPatch: [{ oldStart: 3, oldLines: 2, newStart: 3, newLines: 2, lines: [' x', '-y', '+z', '\\ No newline at end of file'] }] }, '/p')!;
+    expect(r).toEqual({ path: 'a.ts', added: 1, removed: 1, hunks: [{ oldStart: 3, newStart: 3, lines: [' x', '-y', '+z'] }] });
+    const c = patchFromResult({ type: 'create', filePath: '/p/n.ts', content: 'a\nb', structuredPatch: [] }, '/p')!;
+    expect(c).toMatchObject({ path: 'n.ts', added: 2, created: true, hunks: [{ newStart: 1, lines: ['+a', '+b'] }] });
+    expect(patchFromResult({ filePath: 'a.ts' })).toBeUndefined();
+  });
+
+  it('caps big patches', () => {
+    const p = patchFromInput('Write', { file_path: 'big.txt', content: Array.from({ length: 1000 }, (_, i) => `l${i}`).join('\n') })!;
+    expect(p.added).toBe(1000);
+    expect(p.hunks[0].lines.length).toBe(300);
+    expect(p.truncated).toBe(true);
+  });
+
+  it('carries patches on transcript tool items', () => {
+    const items = transcriptItems([
+      { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: '/p/a.ts', old_string: 'a', new_string: 'b' } }] } },
+    ], undefined, '/p');
+    expect(items[0].patch).toMatchObject({ path: 'a.ts', added: 1, removed: 1 });
+  });
+});
+
+describe('bash file changes', () => {
+  it('skips snapshots for clearly read-only commands', () => {
+    for (const c of ['cat a.ts', 'sed -n 1,20p src/x.ts', 'grep -rn foo src | head', 'cd app && git diff --stat', 'git -C x log -3', 'ls 2>/dev/null; wc -l a b', 'find . -name "*.ts"', 'echo hi >/dev/null 2>&1'])
+      expect(bashMayWrite(c), c).toBe(false);
+    for (const c of ["sed -i '' s/a/b/ x.ts", 'python3 - <<EOF\nopen("a","w")\nEOF', 'echo x > a.txt', 'cat >> notes.md <<EOF', 'git checkout main', 'npm install', 'dart format lib', 'find . -name x -delete', 'rm a.ts'])
+      expect(bashMayWrite(c), c).toBe(true);
+  });
+
+  it('reads a unified diff with line numbers', () => {
+    const p = patchFromUnified('a.ts', 'diff --git a/a.ts b/a.ts\nindex 1..2\n--- a/a.ts\n+++ b/a.ts\n@@ -3,2 +3,2 @@ fn\n x\n-y\n+z\n');
+    expect(p).toEqual({ path: 'a.ts', added: 1, removed: 1, hunks: [{ oldStart: 3, newStart: 3, lines: [' x', '-y', '+z'] }] });
+  });
+});
+
+describe('withBashFiles', () => {
+  it('puts stored tool.files back on their Bash calls', () => {
+    const f = { path: 'lib/a.dart', added: 1, removed: 0, hunks: [] } as any;
+    const items = withBashFiles(
+      [{ kind: 'tool', id: 't1', name: 'Bash' }, { kind: 'tool', id: 't2', name: 'Bash' }, { kind: 'assistant', text: 'x' }],
+      [{ id: 't1', files: [f], more: 2 }, { id: 'gone', files: [f] }],
+    );
+    expect(items[0].changed).toEqual([f]);
+    expect(items[0].more).toBe(2);
+    expect(items[1].changed).toBeUndefined();
+  });
+});
+

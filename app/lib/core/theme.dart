@@ -22,6 +22,8 @@ class RiftColors {
   static const untracked = Color(0xFF7FC89A);
   static const addedBg = Color(0x2648B06E);
   static const removedBg = Color(0x29D2564A);
+  static const addedWord = Color(0x5548B06E);
+  static const removedWord = Color(0x60D2564A);
   static const hunkBg = Color(0xFF23253A);
   static const warning = Color(0xFFE0B341);
   static const error = Color(0xFFEF6B6B);
