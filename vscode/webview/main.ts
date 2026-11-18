@@ -2,7 +2,34 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 
 declare function acquireVsCodeApi(): { postMessage(m: unknown): void };
-const host = acquireVsCodeApi();
+type RiftHostBridge = { postMessage(json: string): void };
+/** VS Code gives acquireVsCodeApi(); the JetBrains plugin defines window.riftHost before this script runs. */
+const host: { kind: 'vscode' | 'jetbrains'; postMessage(m: unknown): void } = (() => {
+  if (typeof acquireVsCodeApi === 'function') {
+    const api = acquireVsCodeApi(); // may only be called once
+    return { kind: 'vscode' as const, postMessage: (m: unknown) => api.postMessage(m) };
+  }
+  const queue: string[] = [];
+  let waited = 0;
+  const bridge = () => (window as unknown as { riftHost?: RiftHostBridge }).riftHost;
+  const flush = () => {
+    const b = bridge();
+    if (b) return void queue.splice(0).forEach((s) => b.postMessage(s));
+    if ((waited += 20) < 5000) setTimeout(flush, 20);
+  };
+  return {
+    kind: 'jetbrains' as const,
+    postMessage: (m: unknown) => {
+      const s = JSON.stringify(m);
+      const b = bridge();
+      if (b && !queue.length) b.postMessage(s);
+      else {
+        queue.push(s);
+        if (queue.length === 1) flush();
+      }
+    },
+  };
+})();
 
 // ---------------------------------------------------------------------------------------------
 // bridge to the extension host (RPC to the Rift agent)
@@ -35,7 +62,9 @@ function friendly(e: any): string {
       return "Claude Code couldn't start. Open the Rift desktop app and run Setup to check it.";
     case 'UNAUTHENTICATED':
     case 'BAD_TOKEN':
-      return 'VS Code is no longer paired with Rift. Run "Rift: Re-pair" from the command palette.';
+      return host.kind === 'jetbrains'
+        ? 'This IDE is no longer paired with Rift. Use Tools › Rift › Re-pair.'
+        : 'VS Code is no longer paired with Rift. Run "Rift: Re-pair" from the command palette.';
     case 'PROTOCOL':
       return 'This extension and the Rift desktop app are different versions. Update both to the latest.';
     case 'QUOTA_EXHAUSTED':
@@ -1211,14 +1240,22 @@ function linkFiles(root: HTMLElement): void {
   }
 }
 
-/** File names and relative paths in Claude's text open in the editor; web links go to VS Code. */
+/** File names and relative paths in Claude's text open in the editor; web links go to the host IDE or system browser. */
 function linkify(root: HTMLElement): void {
   linkFiles(root);
   root.querySelectorAll('a').forEach((a) => {
     a.addEventListener('click', (e) => {
       const ref = a.dataset.file;
       const href = a.getAttribute('href') ?? '';
-      if (!ref && /^[a-z][a-z0-9+.-]*:/i.test(href) && !/^file:/i.test(href) && !/^[\w@.-]+\.[a-z0-9]+:\d/i.test(href)) return; // web/app links: VS Code opens them
+      if (!ref && /^[a-z][a-z0-9+.-]*:/i.test(href) && !/^file:/i.test(href) && !/^[\w@.-]+\.[a-z0-9]+:\d/i.test(href)) {
+        if (host.kind === 'jetbrains') {
+          e.preventDefault();
+          if (/^(?:https?|mailto):/i.test(href)) {
+            host.postMessage({ t: 'openExternal', url: href });
+          }
+        }
+        return; // web/app links: VS Code opens them itself; JetBrains routes via openExternal
+      }
       e.preventDefault();
       host.postMessage({ t: 'openFileRef', ref: ref ?? decodeURIComponent(href.replace(/^file:\/\//, '')) });
     });

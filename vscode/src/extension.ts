@@ -19,7 +19,8 @@ type FromView =
   | { t: 'pickFiles' }
   | { t: 'copy'; text: string }
   | { t: 'command'; id: string }
-  | { t: 'openAttachment'; session: string; ref: string; name: string; kind: string };
+  | { t: 'openAttachment'; session: string; ref: string; name: string; kind: string }
+  | { t: 'openExternal'; url: string };
 
 const VIEW_COMMANDS = new Set(['rift.setup.installClaude', 'rift.setup.claudeLogin', 'rift.openDesktop', 'rift.reconnect']);
 
@@ -278,6 +279,11 @@ class ChatPanel {
       case 'notify':
         if (m.level === 'error') void vscode.window.showErrorMessage(m.text);
         else void vscode.window.showInformationMessage(m.text);
+        return;
+      case 'openExternal':
+        if (/^(?:https?|mailto):/i.test(m.url)) {
+          await vscode.env.openExternal(vscode.Uri.parse(m.url));
+        }
         return;
     }
   }
