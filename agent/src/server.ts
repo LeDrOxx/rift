@@ -44,8 +44,8 @@ const SELF_TEST = '\u0000rift-self-test';
 interface Conn {
   id: string;
   ws: WebSocket;
-  /** 'phone' (Rift iOS app) or 'vscode' (Rift extension on the Mac). */
-  client: 'phone' | 'vscode';
+  /** 'phone' (Rift iOS app), 'vscode' (Rift extension on the Mac) or 'jetbrains' (Rift JetBrains plugin). */
+  client: 'phone' | 'vscode' | 'jetbrains';
   deviceId?: string;
   deviceName?: string;
   foreground: boolean;
@@ -288,7 +288,7 @@ export class RiftServer {
     }
     conn.deviceId = dev.id;
     conn.deviceName = dev.name;
-    conn.client = p.client === 'vscode' || dev.name.startsWith('VS Code') ? 'vscode' : 'phone';
+    conn.client = p.client === 'jetbrains' || dev.name.startsWith('JetBrains') ? 'jetbrains' : p.client === 'vscode' || dev.name.startsWith('VS Code') ? 'vscode' : 'phone';
     // Replay what this phone missed while disconnected (durable events only).
     const missed = typeof p.lastSeq === 'number' && p.lastSeq >= 0 ? this.bus.since(p.lastSeq, 2000) : [];
     setImmediate(() => missed.forEach((ev) => this.send(conn, { jsonrpc: '2.0', method: 'event', params: ev })));
