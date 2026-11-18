@@ -1,0 +1,39 @@
+<idea-plugin>
+    <id>dev.rift.jetbrains</id>
+    <name>Rift</name>
+    <vendor>dev.rift</vendor>
+    <description>Claude Code chat shared live with the Rift phone app. Needs the Rift desktop app, which runs the agent.</description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends optional="true" config-file="rift-git.xml">Git4Idea</depends>
+    <depends optional="true" config-file="rift-terminal.xml">org.jetbrains.plugins.terminal</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Rift" anchor="right" factoryClass="dev.rift.ChatToolWindowFactory" icon="/icons/rift.svg"/>
+        <statusBarWidgetFactory id="dev.rift.StatusWidget" implementation="dev.rift.StatusWidgetFactory"/>
+        <notificationGroup id="Rift" displayType="BALLOON" isLogByDefault="true"/>
+    </extensions>
+
+    <actions>
+        <group id="Rift.ToolsMenu" text="Rift" popup="true">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+            <action id="Rift.OpenChat" class="dev.rift.RiftOpenChatAction" text="Open Chat" description="Open Rift chat tool window"/>
+            <action id="Rift.NewSession" class="dev.rift.RiftNewSessionAction" text="New Session" description="Start a new Claude session"/>
+            <action id="Rift.PickSession" class="dev.rift.RiftPickSessionAction" text="Switch Session" description="Switch between Claude sessions"/>
+            <separator/>
+            <action id="Rift.Reconnect" class="dev.rift.RiftReconnectAction" text="Reconnect" description="Reconnect to Rift agent"/>
+            <action id="Rift.Repair" class="dev.rift.RiftRepairAction" text="Re-pair" description="Clear device token and pair again"/>
+            <separator/>
+            <action id="Rift.OpenDesktop" class="dev.rift.RiftOpenDesktopAction" text="Open Rift Desktop" description="Open Rift desktop application"/>
+        </group>
+
+        <action id="Rift.MentionActive" class="dev.rift.RiftMentionActiveAction" text="Add File or Selection to Chat" description="Add current file or selection to Rift chat">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <keyboard-shortcut first-keystroke="alt K" keymap="$default"/>
+        </action>
+
+        <action id="Rift.AttachFiles" class="dev.rift.RiftAttachFilesAction" text="Add to Chat" description="Add selected files to Rift chat">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>

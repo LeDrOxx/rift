@@ -1,0 +1,6 @@
+.gradle/
+build/
+.intellijPlatform/
+src/main/resources/webview/
+src/main/resources/icons/
+src/main/resources/META-INF/pluginIcon.svg
