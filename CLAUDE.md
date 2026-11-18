@@ -23,6 +23,7 @@ Monorepo: `agent/` (TypeScript, Node 22+, ESM) and `app/` (Flutter, iOS first). 
 - The desktop app talks to the agent only through the admin socket/pipe (`shared/agentLocal.ts`): `/status`, `/connections`, `/streams`, `/preview-check`, `/settings`, `/pair-link`. Renderer is sandboxed; every call goes through `src/preload/preload.ts`.
 - `rift setup --json [--fix]` (`agent/src/setup.ts`) drives the Setup view; steps carry `detail` (command + output) and `code`. `manageServe` makes the agent restore `tailscale serve` at startup. `hello` returns `host` and `capabilities` (no `ios-sim` off macOS).
 - The VS Code extension is chat-only (one universal vsix): no bundled agent; when the agent is down it points to Rift Desktop.
+- JetBrains plugin (`jetbrains/`) is chat-only like the VS Code extension; `./gradlew buildPlugin` → `build/distributions/*.zip`.
 
 ## Gotchas
 - scrcpy-server and our client must match exactly (v5.0.1, SHA-256 pinned in `stream/scrcpySource.ts` and `scripts/setup.sh`).

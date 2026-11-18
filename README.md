@@ -19,6 +19,11 @@ iPhone (Rift app) ──Tailscale──► Mac: rift agent ──► Claude Agen
 
 Build it: `cd desktop && npm install && npm run dist:mac` (or `dist:mac-intel`, `dist:win`). This stages the agent runtime for that platform (`scripts/stage-agent.mjs`) and builds the installer in `desktop/release/`. Set `RIFT_UPDATE_URL` to an HTTPS folder with the release files to turn on auto-update. UI work without Electron: serve `desktop/` and open `dev/preview.html` (mocked API).
 
+### JetBrains plugin (PhpStorm, IntelliJ IDEA, WebStorm...)
+The JetBrains plugin is chat-only like the VS Code extension. It displays the chat panel inside the IDE using JCEF and connects directly to the local Rift agent.
+
+Build: `cd jetbrains && ./gradlew buildPlugin` → `build/distributions/*.zip`. Install in your IDE via **Settings › Plugins › ⚙ › Install Plugin from Disk…**.
+
 **From a checkout (developers), prerequisites:**
 - macOS with Node 22+. For mobile: Xcode, Flutter and the Android SDK (optional). For web: Google Chrome and ffmpeg (`--install` adds ffmpeg).
 - Claude Code logged in (`claude`, then `/login`).
@@ -63,6 +68,7 @@ Build it: `cd desktop && npm install && npm run dist:mac` (or `dist:mac-intel`, 
 - `desktop/`: Rift Desktop (Electron): agent install and control, setup, pairing, preview checks, logs, tray, auto-update
 - `shared/`: code bundled into both the desktop app and the VS Code extension (local agent access)
 - `vscode/`: chat-only VS Code extension
+- `jetbrains/`: chat-only JetBrains plugin (PhpStorm, IntelliJ IDEA, etc.)
 - `scripts/`: setup, reinstall, uninstall, `stage-agent.mjs`
 
 Development: `cd agent && npm test` (65 tests) · `npx tsx dev/stream-loopback.mts <ios|android> <id>` or `web <phone|tablet|laptop|desktop>` (video pipeline without a phone) · `cd app && flutter analyze`.
