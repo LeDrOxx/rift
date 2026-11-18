@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'models.dart';
+import 'file_icons.dart';
 import 'rpc_client.dart';
 import 'storage.dart';
 import 'host.dart';
@@ -33,8 +34,12 @@ final clientProvider = Provider<RiftClient?>((ref) {
   final p = ref.watch(pairingProvider).value;
   if (p == null) return null;
   final c = RiftClient(host: p.host, token: p.token, ip: p.ip);
+  FileIcons.instance.attach(c);
   unawaited(c.start());
-  ref.onDispose(c.dispose);
+  ref.onDispose(() {
+    FileIcons.instance.attach(null);
+    c.dispose();
+  });
   return c;
 });
 

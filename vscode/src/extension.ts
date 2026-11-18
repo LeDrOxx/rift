@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { NOT_RUNNING, RiftClient, RpcError } from './client';
 import { allowWorkspace, registerClaudeSetup } from './desktop';
+import { FileIcons } from './fileIcons';
 
 const TOKEN_KEY = 'rift.deviceToken';
 
@@ -20,7 +21,8 @@ type FromView =
   | { t: 'copy'; text: string }
   | { t: 'command'; id: string }
   | { t: 'openAttachment'; session: string; ref: string; name: string; kind: string }
-  | { t: 'openExternal'; url: string };
+  | { t: 'openExternal'; url: string }
+  | { t: 'fileIcons'; names: string[] };
 
 const VIEW_COMMANDS = new Set(['rift.setup.installClaude', 'rift.setup.claudeLogin', 'rift.openDesktop', 'rift.reconnect']);
 
@@ -50,6 +52,10 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     // Reopen the panel after a window reload if it was open.
     vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, { deserializeWebviewPanel: async (panel) => chat.adopt(panel) }),
+    // File icons follow the user's icon theme (and its light variant).
+    vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('workbench.iconTheme') && chat.resetFileIcons()),
+    vscode.window.onDidChangeActiveColorTheme(() => chat.resetFileIcons()),
+    vscode.extensions.onDidChange(() => chat.resetFileIcons()),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       chat.sendInit();
       void allowWorkspace();
@@ -72,6 +78,7 @@ class ChatPanel {
   private status: vscode.StatusBarItem;
   private sessionState = 'idle';
   private editorTimer?: NodeJS.Timeout;
+  private fileIcons = new FileIcons();
 
   constructor(private ctx: vscode.ExtensionContext, private client: RiftClient) {
     this.status = vscode.window.createStatusBarItem('rift.status', vscode.StatusBarAlignment.Right, 1000);
@@ -120,6 +127,11 @@ class ChatPanel {
   /** The project is the (first) workspace folder; the agent checks it is inside its allowed roots. */
   private project(): string | undefined {
     return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  }
+
+  resetFileIcons(): void {
+    this.fileIcons.reset();
+    this.post({ t: 'fileIconsReset' });
   }
 
   post(msg: unknown): void {
@@ -205,6 +217,7 @@ class ChatPanel {
 
   adopt(panel: vscode.WebviewPanel): void {
     this.panel = panel;
+    this.fileIcons.reset(); // a new webview needs the theme's fonts again
     const dist = vscode.Uri.joinPath(this.ctx.extensionUri, 'dist');
     panel.iconPath = vscode.Uri.joinPath(this.ctx.extensionUri, 'media', 'rift.svg');
     panel.webview.options = { enableScripts: true, localResourceRoots: [dist] };
@@ -213,7 +226,7 @@ class ChatPanel {
     const js = panel.webview.asWebviewUri(vscode.Uri.joinPath(dist, 'webview.js'));
     panel.webview.html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data:; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data:; font-src ${panel.webview.cspSource} data:; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="${css}"></head>
 <body><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body></html>`;
@@ -279,6 +292,9 @@ class ChatPanel {
       case 'notify':
         if (m.level === 'error') void vscode.window.showErrorMessage(m.text);
         else void vscode.window.showInformationMessage(m.text);
+        return;
+      case 'fileIcons':
+        if (Array.isArray(m.names)) this.post({ t: 'fileIcons', ...(await this.fileIcons.resolve(m.names)) });
         return;
       case 'openExternal':
         if (/^(?:https?|mailto):/i.test(m.url)) {

@@ -201,6 +201,142 @@ const ICON_SLASH = '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="2" 
 const ICON_BELL = '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M4 11V7a4 4 0 0 1 8 0v4l1.2 1.5H2.8z M6.5 13.5a1.6 1.6 0 0 0 3 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
 const ICON_BELL_OFF = ICON_BELL.replace('</svg>', '<path d="M2.5 2.5l11 11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>');
 const ICON_FILE = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 1.5h5L12.5 5v9.5h-8.5z M9 1.5V5h3.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+const TOOL_SVG = (body: string): string =>
+  `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const TOOL_ICONS: Record<string, string> = {
+  Read: TOOL_SVG('<path d="M1.5 8s2.3-4.5 6.5-4.5S14.5 8 14.5 8s-2.3 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>'),
+  Search: TOOL_SVG('<circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3 14 14"/>'),
+  Edit: TOOL_SVG('<path d="M2.5 13.5l.7-3L11 2.7a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L5.5 12.8z"/>'),
+  Bash: TOOL_SVG('<rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.8"/><path d="M4.8 6.2 7 8 4.8 9.8M8.6 10h2.6"/>'),
+  Web: TOOL_SVG('<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/>'),
+  Other: TOOL_SVG('<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>'),
+};
+
+/** Leading icon of a tool row (replaces the status dot); its colour shows the state: running, error or done. */
+function toolIcon(tool: string, state: 'run' | 'err' | 'ok'): HTMLElement {
+  const key = tool === 'Read' ? 'Read' : tool === 'Grep' || tool === 'Glob' || tool === 'WebSearch' ? 'Search'
+    : ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool) ? 'Edit' : tool === 'Bash' ? 'Bash' : tool === 'WebFetch' ? 'Web' : 'Other';
+  const s = el('span', `tool-ico ${state}`);
+  s.innerHTML = TOOL_ICONS[key];
+  return s;
+}
+
+/** File type badges: a short label on a coloured tile. The same table is used by the phone app, so both look alike. */
+const FILE_BADGES: Record<string, [label: string, bg: string, fg: string]> = {
+  dart: ['D', '#0175C2', '#fff'], ts: ['TS', '#3178C6', '#fff'], tsx: ['TS', '#3178C6', '#fff'], mts: ['TS', '#3178C6', '#fff'], cts: ['TS', '#3178C6', '#fff'],
+  js: ['JS', '#F7DF1E', '#1b1b1b'], jsx: ['JS', '#F7DF1E', '#1b1b1b'], mjs: ['JS', '#F7DF1E', '#1b1b1b'], cjs: ['JS', '#F7DF1E', '#1b1b1b'],
+  json: ['{}', '#CBB43A', '#1b1b1b'], jsonc: ['{}', '#CBB43A', '#1b1b1b'], yaml: ['Y', '#CB171E', '#fff'], yml: ['Y', '#CB171E', '#fff'], toml: ['T', '#9C4221', '#fff'],
+  md: ['M', '#519ABA', '#fff'], mdx: ['M', '#519ABA', '#fff'], kt: ['K', '#7F52FF', '#fff'], kts: ['K', '#7F52FF', '#fff'], java: ['J', '#E76F00', '#fff'],
+  gradle: ['G', '#3E8E7E', '#fff'], swift: ['S', '#F05138', '#fff'], py: ['Py', '#3776AB', '#fff'], rb: ['Rb', '#CC342D', '#fff'], go: ['Go', '#00ADD8', '#fff'],
+  rs: ['Rs', '#CE422B', '#fff'], html: ['<>', '#E34F26', '#fff'], xml: ['<>', '#E37933', '#fff'], plist: ['<>', '#E37933', '#fff'], css: ['#', '#1572B6', '#fff'],
+  scss: ['S', '#CD6799', '#fff'], sh: ['>_', '#4EAA25', '#fff'], zsh: ['>_', '#4EAA25', '#fff'], bash: ['>_', '#4EAA25', '#fff'], sql: ['Q', '#D8A05A', '#1b1b1b'],
+  lock: ['L', '#7A7A7A', '#fff'], txt: ['T', '#7A7A7A', '#fff'], png: ['▣', '#26A69A', '#fff'], jpg: ['▣', '#26A69A', '#fff'], jpeg: ['▣', '#26A69A', '#fff'],
+  gif: ['▣', '#26A69A', '#fff'], webp: ['▣', '#26A69A', '#fff'], svg: ['▣', '#26A69A', '#fff'],
+};
+function badgeGlyph(name: string, dir: boolean): HTMLElement {
+  if (dir) {
+    const s = el('span', 'fglyph');
+    s.innerHTML = ICON_FOLDER.replace('width="13" height="13"', 'width="15" height="15"');
+    return s;
+  }
+  const lower = name.toLowerCase();
+  const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : '';
+  const badge = FILE_BADGES[ext] ?? (lower === 'pubspec.lock' ? FILE_BADGES.yaml : undefined);
+  if (badge) {
+    const s = el('span', 'fbadge', badge[0]);
+    s.style.background = badge[1];
+    s.style.color = badge[2];
+    return s;
+  }
+  const s = el('span', 'fglyph');
+  s.innerHTML = ICON_FILE.replace('width="13" height="13"', 'width="15" height="15"');
+  return s;
+}
+
+/**
+ * File icons come from the host: in VS Code the user's file icon theme (Seti, Material Icon Theme, ...),
+ * in JetBrains the IDE's file type icons. Until one arrives (or if the host has none) the badge shows.
+ */
+type HostIcon = { kind: 'img'; src: string } | { kind: 'font'; font: string; char: string; color?: string; size?: string } | null;
+const hostIcons = new Map<string, HostIcon>();
+const iconWanted = new Set<string>();
+let iconTimer = 0;
+/** Loaded theme fonts → their size (e.g. Seti asks for 150%). */
+const iconFonts = new Map<string, string | undefined>();
+
+function requestIcon(key: string): void {
+  iconWanted.add(key);
+  if (!iconTimer) {
+    iconTimer = window.setTimeout(() => {
+      iconTimer = 0;
+      const names = [...iconWanted].filter((n) => !hostIcons.has(n));
+      iconWanted.clear();
+      if (names.length) host.postMessage({ t: 'fileIcons', names });
+    }, 30);
+  }
+}
+
+function paintIcon(slot: HTMLElement): void {
+  const key = slot.dataset.icon!;
+  const ic = hostIcons.get(key);
+  const dir = key.endsWith('/');
+  const name = dir ? key.slice(0, -1) : key;
+  slot.replaceChildren();
+  slot.className = 'ficon';
+  if (ic?.kind === 'img') {
+    const img = el('img');
+    img.src = ic.src;
+    img.alt = '';
+    slot.append(img);
+  } else if (ic?.kind === 'font' && iconFonts.has(ic.font)) {
+    const g = el('span', 'fontglyph', ic.char);
+    g.style.fontFamily = `"rift-icons-${ic.font}"`;
+    if (ic.color) g.style.color = ic.color;
+    const size = ic.size ?? iconFonts.get(ic.font);
+    if (size) g.style.fontSize = size;
+    slot.append(g);
+  } else {
+    slot.append(badgeGlyph(name, dir));
+  }
+}
+
+/** Icon for a file (or folder, dir = true) name. */
+function fileGlyph(name: string, dir = false): HTMLElement {
+  const slot = el('span', 'ficon');
+  slot.dataset.icon = dir ? `${name}/` : name;
+  paintIcon(slot);
+  if (!hostIcons.has(slot.dataset.icon)) requestIcon(slot.dataset.icon);
+  return slot;
+}
+
+function onFileIcons(m: { icons?: Record<string, HostIcon>; fonts?: { id: string; data: string; format?: string; weight?: string; style?: string; size?: string }[] }): void {
+  const loads: Promise<unknown>[] = [];
+  for (const f of m.fonts ?? []) {
+    if (iconFonts.has(f.id)) continue;
+    const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
+    const face = new FontFace(`rift-icons-${f.id}`, bytes.buffer, { weight: f.weight ?? 'normal', style: f.style ?? 'normal' });
+    loads.push(face.load().then((ff) => { document.fonts.add(ff); iconFonts.set(f.id, f.size); }, () => {}));
+  }
+  for (const [k, v] of Object.entries(m.icons ?? {})) hostIcons.set(k, v);
+  void Promise.all(loads).then(() => {
+    document.querySelectorAll<HTMLElement>('.ficon[data-icon]').forEach((slot) => {
+      if (slot.dataset.icon! in (m.icons ?? {}) || loads.length) paintIcon(slot);
+    });
+  });
+}
+
+function onFileIconsReset(): void {
+  hostIcons.clear();
+  document.querySelectorAll<HTMLElement>('.ficon[data-icon]').forEach((slot) => {
+    paintIcon(slot);
+    requestIcon(slot.dataset.icon!);
+  });
+}
+
+const baseName = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+/** Claude Code's mark, shown before each of Claude's messages. */
+const ICON_CLAUDE = '<svg viewBox="0 0 24 24" width="16" height="16" aria-label="Claude"><path fill="#D97757" fill-rule="evenodd" clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z"/></svg>';
 const ICON_FOLDER = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
 const MODE_ICON: Record<string, string> = {
   default: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M5 8V3.5a1 1 0 0 1 2 0V7m0-4.5v-.5a1 1 0 0 1 2 0V7m0-4a1 1 0 0 1 2 0v4m0-2.5a1 1 0 0 1 2 0V10a5 5 0 0 1-5 5 4.6 4.6 0 0 1-3.8-2L2.5 9.8a1 1 0 0 1 1.6-1.2L5 9.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -218,7 +354,7 @@ app.innerHTML = `
   <div class="stage">
     <div class="messages" id="messages"></div>
     <div class="welcome" id="welcome"></div>
-    <button class="jump" id="jump" title="Jump to latest">${ICON_SEND.replace('M8 13V3M3.5 7.5 8 3l4.5 4.5', 'M8 3v10M3.5 8.5 8 13l4.5-4.5')}</button>
+    <button class="jump" id="jump" title="Jump to latest"><span>Scroll to bottom</span>${ICON_SEND.replace('M8 13V3M3.5 7.5 8 3l4.5 4.5', 'M3.5 6 8 10.5 12.5 6')}</button>
   </div>
   <div class="working" id="working"><span class="spark">✻</span><span id="state"></span></div>
   <div class="composer" id="composer">
@@ -665,7 +801,7 @@ const sameFile = (a: Attachment, b: Attachment) => a.path === b.path && a.startL
 function fileChip(a: Attachment, opts: { onRemove?: () => void; onToggle?: () => void; off?: boolean; title?: string } = {}): HTMLElement {
   const c = el('span', `fchip${opts.off ? ' off' : ''}${opts.onToggle ? ' editor' : ''}`);
   c.title = opts.title ?? a.path + (a.startLine ? ` (lines ${a.startLine}-${a.endLine ?? a.startLine})` : '');
-  c.insertAdjacentHTML('beforeend', a.dir ? ICON_FOLDER : ICON_FILE);
+  c.append(fileGlyph(baseName(a.path), !!a.dir));
   c.append(el('span', 'fname', fileLabel(a)));
   c.onclick = (e) => {
     if ((e.target as HTMLElement).closest('.x')) return;
@@ -730,8 +866,7 @@ function sentThumb(a: SentAttachment, onOpen: () => void): HTMLElement {
 function uploadChip(a: SentAttachment): HTMLElement {
   const c = el('span', 'fchip upload');
   c.title = `Open ${a.name}`;
-  c.insertAdjacentHTML('beforeend', ICON_FILE);
-  c.append(el('span', 'fname', a.name));
+  c.append(fileGlyph(a.name), el('span', 'fname', a.name));
   c.onclick = () => host.postMessage({ t: 'openAttachment', session: S.sessionId, ref: a.ref, name: a.name, kind: a.kind });
   return c;
 }
@@ -1010,7 +1145,7 @@ function renderMentionMenu(): void {
   }
   S.mention.items.forEach((a, i) => {
     const r = el('button', `frow${i === S.mention.index ? ' active' : ''}`);
-    r.insertAdjacentHTML('beforeend', a.dir ? ICON_FOLDER : ICON_FILE);
+    r.append(fileGlyph(baseName(a.path), !!a.dir));
     const slash = a.path.lastIndexOf('/');
     r.append(el('span', 'fname', a.path.slice(slash + 1)), el('span', 'fdir', slash > 0 ? a.path.slice(0, slash) : ''));
     r.onmousedown = (e) => {
@@ -1147,7 +1282,10 @@ function buildItem(it: Item): HTMLElement {
           pre.append(copyButton(() => code.textContent ?? '', 'copy code-copy'));
         });
       }
-      const row = bulleted(d, 'dot');
+      const row = el('div', 'bullet claude');
+      const mark = el('span', 'claude-mark');
+      mark.innerHTML = ICON_CLAUDE;
+      row.append(mark, d);
       if (!it.streaming && it.text.trim()) row.append(copyButton(() => it.text, 'copy msg-copy'));
       return row;
     }
@@ -1372,7 +1510,7 @@ function bashCard(it: Item): HTMLElement {
   const cmd = String(it.data?.command ?? '');
   const desc = String(it.data?.description ?? '');
   const sum = el('summary');
-  sum.append(el('span', `dot ${!it.done ? 'run' : it.isError ? 'err' : 'ok'}`), el('span', 'tool-name', label), el('span', `tool-sum${edited && !desc ? ' prose' : ''}`, desc || (edited ? editSummary(it, cmd) : cmd)));
+  sum.append(toolIcon(label, !it.done ? 'run' : it.isError ? 'err' : 'ok'), el('span', 'tool-name', label), el('span', `tool-sum${edited && !desc ? ' prose' : ''}`, desc || (edited ? editSummary(it, cmd) : cmd)));
   if (it.data?.run_in_background) sum.append(el('span', 'bash-tag', 'background'));
   sum.append(el('span', 'chev'));
   d.append(sum);
@@ -1415,14 +1553,15 @@ function changedFiles(files: Patch[], more: number): HTMLElement {
   for (const f of files) {
     const fd = el('details', 'changed-file');
     const sum = el('summary');
-    // As in the app: an icon for created / edited / deleted, the name in bold, its folder dimmed.
+    // The file's type icon, then the name in bold with its folder dimmed; a deleted file is struck through.
     const kind = f.created ? 'created' : f.deleted ? 'deleted' : 'modified';
-    const icon = el('span', `file-icon ${kind}`, f.created ? '+' : f.deleted ? '−' : '✎\uFE0E');
+    const icon = fileGlyph(baseName(f.path));
     icon.title = kind === 'created' ? 'New file' : kind === 'deleted' ? 'Deleted' : 'Edited';
     const slash = f.path.lastIndexOf('/');
     const name = el('a', 'file-link');
     name.append(el('b', '', f.path.slice(slash + 1)));
     if (slash > 0) name.append(el('span', 'file-dir', f.path.slice(0, slash)));
+    if (f.deleted) name.classList.add('deleted');
     name.title = f.deleted ? f.path : `Open ${f.path}`;
     name.onclick = (e) => {
       e.preventDefault();
@@ -1496,8 +1635,24 @@ function toolCard(it: Item): HTMLElement {
   const d = el('details', `tool${it.isError ? ' error' : ''}`);
   const sum = el('summary');
   const name = it.text.startsWith('mcp__') ? 'Rift' : it.text;
-  sum.append(el('span', `dot ${!it.done ? 'run' : it.isError ? 'err' : 'ok'}`), el('span', 'tool-name', name), el('span', 'tool-sum', toolSummary(it.text, it.data)));
   const path = it.data?.file_path;
+  const hasFile = typeof path === 'string' && !!path;
+  // A row that shows a file icon doesn't also need the tool icon; the state shows on the name instead.
+  if (!hasFile) sum.append(toolIcon(it.text, !it.done ? 'run' : it.isError ? 'err' : 'ok'));
+  sum.append(el('span', `tool-name${hasFile && !it.done ? ' run' : ''}`, name));
+  if (hasFile) {
+    // A file name with its type icon instead of the full path; ranged reads add "lines a-b".
+    const f = el('span', 'tool-sum file');
+    const ref = el('span', 'fileref');
+    ref.append(fileGlyph(baseName(path)), el('span', 'fname', baseName(path)));
+    f.append(ref);
+    const off = Number(it.data?.offset), lim = Number(it.data?.limit);
+    if (it.text === 'Read' && lim > 0) f.append(el('span', 'range', `lines ${off > 0 ? off : 1}-${(off > 0 ? off : 1) + lim - 1}`));
+    f.title = path;
+    sum.append(f);
+  } else {
+    sum.append(el('span', 'tool-sum', toolSummary(it.text, it.data)));
+  }
   if (path) {
     const open = el('a', 'link small', 'open');
     open.onclick = (e) => {
@@ -2087,6 +2242,12 @@ $('stop').onclick = () => S.sessionId && rpc('session.interrupt', { id: S.sessio
 window.addEventListener('message', (e) => {
   const m = e.data;
   switch (m.t) {
+    case 'fileIcons':
+      onFileIcons(m);
+      return;
+    case 'fileIconsReset':
+      onFileIconsReset();
+      return;
     case 'rpcResult': {
       const w = waiting.get(m.id);
       if (!w) return;

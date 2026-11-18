@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/file_icons.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'chat_controller.dart';
@@ -379,7 +380,7 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
                                   color: canSend ? RiftColors.accent : RiftColors.border,
                                   child: w.sending
                                       ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                      : Icon(Icons.arrow_upward_rounded, size: 19, color: canSend ? Colors.white : RiftColors.textDim),
+                                      : Icon(Icons.send_rounded, size: 17, color: canSend ? Colors.white : RiftColors.textDim),
                                 ),
                             ],
                           ),
@@ -530,7 +531,7 @@ class FileChip extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(file.dir ? Icons.folder_outlined : Icons.description_outlined, size: 14, color: RiftColors.secondary),
+        FileIconView(_base(file.path), size: 14, dir: file.dir, fallback: Icon(file.dir ? Icons.folder_outlined : Icons.description_outlined, size: 14, color: RiftColors.secondary)),
         const SizedBox(width: 5),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 200),
@@ -689,7 +690,7 @@ class FileRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         child: Row(
           children: [
-            Icon(file.dir ? Icons.folder_outlined : Icons.description_outlined, size: 17, color: selected ? RiftColors.secondary : RiftColors.textDim),
+            FileIconView(_base(file.path), size: 17, dir: file.dir, fallback: Icon(file.dir ? Icons.folder_outlined : Icons.description_outlined, size: 17, color: selected ? RiftColors.secondary : RiftColors.textDim)),
             const SizedBox(width: 10),
             Text(
               file.name,
@@ -1119,3 +1120,6 @@ class _FilePickerSheetState extends State<_FilePickerSheet> {
     ),
   );
 }
+
+/// Last path segment (file or folder name) for its icon.
+String _base(String p) => p.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).lastOrNull ?? p;

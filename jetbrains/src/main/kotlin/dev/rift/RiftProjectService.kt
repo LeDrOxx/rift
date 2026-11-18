@@ -35,7 +35,6 @@ import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.ui.components.JBList
-import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.util.Alarm
 import java.awt.Component
 import java.awt.datatransfer.StringSelection
@@ -50,7 +49,7 @@ import javax.swing.JList
 @Service(Service.Level.PROJECT)
 class RiftProjectService(val project: Project) : Disposable {
     private val client = RiftClient.getInstance()
-    var browser: JBCefBrowser? = null
+    var view: ChatView? = null
     var isPageReady = false
     private val pendingPosts = ArrayDeque<String>()
     private val editorAlarm = Alarm(Alarm.ThreadToUse.SWING_THREAD, this)
@@ -190,7 +189,7 @@ class RiftProjectService(val project: Project) : Disposable {
     fun post(msg: Any) {
         val json = if (msg is String) msg else Gson().toJson(msg)
         synchronized(pendingPosts) {
-            if (!isPageReady || browser == null) {
+            if (!isPageReady || view == null) {
                 pendingPosts.add(json)
                 return
             }
@@ -199,10 +198,7 @@ class RiftProjectService(val project: Project) : Disposable {
     }
 
     private fun executePost(json: String) {
-        val b = browser ?: return
-        val escaped = Gson().toJson(json) // Safely escape string for JS execution
-        val js = "window.postMessage(JSON.parse($escaped), '*');"
-        b.cefBrowser.executeJavaScript(js, b.cefBrowser.url ?: "http://rift.local/", 0)
+        view?.deliver(json)
     }
 
     fun onPageReady() {
@@ -272,6 +268,14 @@ class RiftProjectService(val project: Project) : Disposable {
         }
     }
 
+    private fun depth(vf: VirtualFile): Int = (rel(vf) ?: vf.path).count { it == '/' }
+
+    /** The match nearest the project root, or null when the nearest depth is shared by several files. */
+    private fun closest(hits: List<VirtualFile>): VirtualFile? {
+        val minDepth = hits.minOf { depth(it) }
+        return hits.filter { depth(it) == minDepth }.singleOrNull()
+    }
+
     fun openFileRef(ref: String) {
         val regex = Regex("""^(.*?)(?::(\d+)(?:[-:]\d+)?|#L(\d+)(?:-L?\d+)?)?$""")
         val match = regex.find(ref.trim())
@@ -299,7 +303,8 @@ class RiftProjectService(val project: Project) : Disposable {
                     var p: VirtualFile? = vf.parent
                     var excluded = false
                     while (p != null) {
-                        if (p.name in excludeDirs) {
+                        // Hidden directories (.symlinks, .dart_tool, .gradle, ...) hold copies, not project files.
+                        if (p.name in excludeDirs || (p.name.startsWith(".") && p.name.length > 1)) {
                             excluded = true
                             break
                         }
@@ -312,8 +317,11 @@ class RiftProjectService(val project: Project) : Disposable {
                         Desktop.notify(project, "$rawPath is not in this project.", NotificationType.INFORMATION)
                     } else if (hits.size == 1) {
                         OpenFileDescriptor(project, hits[0], if (line > 0) line - 1 else 0, 0).navigate(true)
+                    } else if (closest(hits) != null) {
+                        // One match is clearly nearest the project root (e.g. the root pubspec.yaml): open it.
+                        OpenFileDescriptor(project, closest(hits)!!, if (line > 0) line - 1 else 0, 0).navigate(true)
                     } else {
-                        val list = hits.sortedBy { rel(it) ?: it.name }
+                        val list = hits.sortedWith(compareBy({ depth(it) }, { rel(it) ?: it.name }))
                         JBPopupFactory.getInstance()
                             .createPopupChooserBuilder(list)
                             .setTitle("Open which $rawPath?")
@@ -609,6 +617,10 @@ class RiftProjectService(val project: Project) : Disposable {
                 val text = m.get("text")?.asString ?: ""
                 Desktop.notify(project, text, if (level == "error") NotificationType.ERROR else NotificationType.INFORMATION)
             }
+            "fileIcons" -> {
+                val names = m.get("names")?.takeIf { it.isJsonArray }?.asJsonArray ?: return
+                ApplicationManager.getApplication().executeOnPooledThread { post(FileIcons.resolve(names)) }
+            }
             "openExternal" -> {
                 val url = m.get("url")?.asString ?: ""
                 if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("mailto:")) {
@@ -629,7 +641,7 @@ class RiftProjectService(val project: Project) : Disposable {
         client.removeStateListener(stateListener)
         client.removeEventListener(eventListener)
         isPageReady = false
-        browser = null
+        view = null
         editorAlarm.cancelAllRequests()
     }
 }

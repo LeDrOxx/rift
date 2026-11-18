@@ -1,5 +1,7 @@
 package dev.rift
 
+import com.google.gson.Gson
+import com.google.gson.JsonObject
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
@@ -33,7 +35,7 @@ internal object ChatBrowser {
     fun install(project: Project, toolWindow: ToolWindow) {
         val browser = JBCefBrowser()
         val service = project.service<RiftProjectService>()
-        service.browser = browser
+        service.view = JcefChatView(browser)
 
         var html = ""
         val jsQuery = JBCefJSQuery.create(browser as JBCefBrowserBase)
@@ -88,13 +90,15 @@ internal object ChatBrowser {
         browser.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
             override fun onLoadEnd(b: CefBrowser, frame: CefFrame, httpStatusCode: Int) {
                 if (frame.isMain) {
-                    Theme.injectTheme(browser)
+                    injectTheme(browser)
                 }
             }
         }, browser.cefBrowser)
 
         Theme.registerListeners(toolWindow.disposable) {
-            Theme.injectTheme(browser)
+            injectTheme(browser)
+            FileIcons.reset()
+            service.post(JsonObject().apply { addProperty("t", "fileIconsReset") })
         }
 
         val nonce = UUID.randomUUID().toString().replace("-", "")
@@ -193,6 +197,32 @@ internal object ChatBrowser {
             offset += toCopy
             bytesRead.set(toCopy)
             return true
+        }
+    }
+
+    private fun injectTheme(browser: JBCefBrowser) {
+        val css = Theme.generateCss().replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+        val bodyClass = if (Theme.isDark()) "vscode-dark" else "vscode-light"
+        val js = """
+            (function() {
+                var style = document.getElementById('rift-theme');
+                if (!style) {
+                    style = document.createElement('style');
+                    style.id = 'rift-theme';
+                    document.head.appendChild(style);
+                }
+                style.textContent = "$css";
+                document.body.className = '$bodyClass';
+            })();
+        """.trimIndent()
+        browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url ?: "http://rift.local/", 0)
+    }
+
+    private class JcefChatView(private val browser: JBCefBrowser) : ChatView {
+        override fun deliver(json: String) {
+            val escaped = Gson().toJson(json)
+            val js = "window.postMessage(JSON.parse($escaped), '*');"
+            browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url ?: "http://rift.local/", 0)
         }
     }
 }

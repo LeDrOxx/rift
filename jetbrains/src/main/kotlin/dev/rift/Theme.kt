@@ -11,7 +11,6 @@ import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.colors.EditorColorsScheme
 import com.intellij.openapi.vcs.FileStatus
 import com.intellij.ui.JBColor
-import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
@@ -112,24 +111,6 @@ object Theme {
               --vscode-testing-iconPassed: $testingPassed;
             }
         """.trimIndent()
-    }
-
-    fun injectTheme(browser: JBCefBrowser) {
-        val css = generateCss().replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
-        val bodyClass = if (isDark()) "vscode-dark" else "vscode-light"
-        val js = """
-            (function() {
-                var style = document.getElementById('rift-theme');
-                if (!style) {
-                    style = document.createElement('style');
-                    style.id = 'rift-theme';
-                    document.head.appendChild(style);
-                }
-                style.textContent = "$css";
-                document.body.className = '$bodyClass';
-            })();
-        """.trimIndent()
-        browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url ?: "http://rift.local/", 0)
     }
 
     fun registerListeners(parentDisposable: Disposable, onThemeChanged: () -> Unit) {

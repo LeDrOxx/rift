@@ -4,8 +4,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/errors.dart';
+import '../../core/file_icons.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -30,6 +32,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
   final _input = TextEditingController();
   final _scroll = ScrollController();
   bool _sending = false;
+  bool _showJump = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -44,6 +47,9 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
     _scroll.addListener(() {
       // reversed list: maxScrollExtent is the top (oldest messages)
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 300) widget.controller.loadMore();
+      // reversed list: pixels 0 is the newest message; show the pill once scrolled up
+      final far = _scroll.position.pixels > 240;
+      if (far != _showJump && mounted) setState(() => _showJump = far);
     });
   }
 
@@ -82,7 +88,9 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
         final items = c.items.reversed.toList();
         return Column(children: [
           Expanded(
-            child: items.isEmpty && !c.loading
+            child: Stack(children: [
+              Positioned.fill(
+                child: items.isEmpty && !c.loading
                 ? const _EmptyChat()
                 // One selection area for the whole conversation, so a drag can run across
                 // paragraphs, replies split by tool calls, and messages.
@@ -102,6 +110,21 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
                       },
                     ),
                   ),
+              ),
+              if (_showJump)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 10,
+                  child: Center(
+                    child: _JumpPill(
+                      onTap: () {
+                        if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+                      },
+                    ),
+                  ),
+                ),
+            ]),
           ),
           if (c.busy) _Working(state: c.state),
           Composer(
@@ -129,7 +152,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
         uploads: ((it.data['uploads'] as List?) ?? const []).cast<String>(),
         images: (it.data['images'] as num?)?.toInt() ?? 0,
       ),
-      ItemKind.assistant => _Bulleted(dot: RiftColors.text, child: _Assistant(chat: c, text: it.text, streaming: it.streaming)),
+      ItemKind.assistant => _Assistant(chat: c, text: it.text, streaming: it.streaming),
       ItemKind.tool => _ToolRow(item: it, chat: c),
       ItemKind.permission => _PermissionCard(item: it, chat: c, onDecision: (d, {message}) => c.respond(it, d, message: message).catchError(_err)),
       ItemKind.question => _QuestionCard(item: it, onAnswer: (a) => c.answer(it, a).catchError(_err)),
@@ -197,54 +220,23 @@ class _WorkingState extends State<_Working> with SingleTickerProviderStateMixin 
 
 /// Leading timeline dot, like Claude Code's transcript.
 class _Bulleted extends StatelessWidget {
-  const _Bulleted({required this.dot, required this.child, this.pulse = false});
+  const _Bulleted({required this.dot, required this.child});
   final Color dot;
   final Widget child;
-  final bool pulse;
   @override
   Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SizedBox(width: 18, child: Padding(padding: const EdgeInsets.only(top: 7), child: _Dot(color: dot, pulse: pulse))),
+        SizedBox(width: 18, child: Padding(padding: const EdgeInsets.only(top: 7), child: _Dot(color: dot))),
         Expanded(child: child),
       ]);
 }
 
-class _Dot extends StatefulWidget {
-  const _Dot({required this.color, this.pulse = false});
+class _Dot extends StatelessWidget {
+  const _Dot({required this.color});
   final Color color;
-  final bool pulse;
-  @override
-  State<_Dot> createState() => _DotState();
-}
-
-class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
-  @override
-  void initState() {
-    super.initState();
-    if (widget.pulse) _c.repeat(reverse: true);
-  }
-
-  @override
-  void didUpdateWidget(_Dot old) {
-    super.didUpdateWidget(old);
-    if (widget.pulse && !_c.isAnimating) _c.repeat(reverse: true);
-    if (!widget.pulse && _c.isAnimating) _c.value = 0;
-    if (!widget.pulse) _c.stop();
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) => Align(
         alignment: Alignment.topLeft,
-        child: FadeTransition(
-          opacity: Tween(begin: 1.0, end: 0.25).animate(_c),
-          child: Container(width: 7, height: 7, decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle)),
-        ),
+        child: Container(width: 7, height: 7, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
       );
 }
 
@@ -265,21 +257,25 @@ class _UserMessage extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: RiftColors.panel,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: RiftColors.border),
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.centerRight,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.88),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: RiftColors.text.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              if (attachments.isNotEmpty || files.isNotEmpty || uploads.isNotEmpty || images > 0) ...[
+                SentAttachments(chat: chat, refs: attachments, files: [for (final f in files) _parse(f)], legacyUploads: uploads, legacyImages: images),
+                if (text.isNotEmpty) const SizedBox(height: 8),
+              ],
+              if (text.isNotEmpty) Text(text, style: const TextStyle(fontSize: 15, height: 1.4, color: RiftColors.text)),
+            ]),
+          ),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (attachments.isNotEmpty || files.isNotEmpty || uploads.isNotEmpty || images > 0) ...[
-            SentAttachments(chat: chat, refs: attachments, files: [for (final f in files) _parse(f)], legacyUploads: uploads, legacyImages: images),
-            if (text.isNotEmpty) const SizedBox(height: 8),
-          ],
-          if (text.isNotEmpty) Text(text, style: const TextStyle(fontSize: 15, height: 1.4, color: RiftColors.text)),
-        ]),
       );
 }
 
@@ -289,7 +285,52 @@ class _Assistant extends StatelessWidget {
   final String text;
   final bool streaming;
   @override
-  Widget build(BuildContext context) => RichMarkdown(text: text, chat: chat, streaming: streaming, ownSelection: false);
+  Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(padding: const EdgeInsets.only(top: 3, right: 9), child: ClaudeMark(pulsing: streaming)),
+        Expanded(child: RichMarkdown(text: text, chat: chat, streaming: streaming, ownSelection: false)),
+      ]);
+}
+
+const _claudeSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#D97757" fill-rule="evenodd" clip-rule="evenodd" '
+    'd="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949z'
+    'M6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z"/></svg>';
+
+/// Claude Code's mark before each of Claude's messages (same as the VS Code and JetBrains chats); pulses while streaming.
+class ClaudeMark extends StatefulWidget {
+  const ClaudeMark({super.key, this.size = 16, this.pulsing = false});
+  final double size;
+  final bool pulsing;
+  @override
+  State<ClaudeMark> createState() => _ClaudeMarkState();
+}
+
+class _ClaudeMarkState extends State<ClaudeMark> with SingleTickerProviderStateMixin {
+  late final _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.pulsing) _anim.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(ClaudeMark old) {
+    super.didUpdateWidget(old);
+    if (widget.pulsing && !_anim.isAnimating) _anim.repeat(reverse: true);
+    if (!widget.pulsing && _anim.isAnimating) _anim.animateTo(0, duration: const Duration(milliseconds: 150));
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+        opacity: Tween(begin: 1.0, end: 0.3).animate(_anim),
+        child: SvgPicture.string(_claudeSvg, width: widget.size, height: widget.size),
+      );
 }
 
 /// Display name for a tool: MCP tools show their server ("Rift", "ClickUp"), not the raw id.
@@ -431,9 +472,7 @@ class _ChangedFiles extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 3),
                 child: Row(children: [
-                  Icon(f.created ? Icons.add_circle_outline : f.deleted ? Icons.remove_circle_outline : Icons.edit_outlined, size: 14, color: f.deleted ? RiftColors.removed : f.created ? RiftColors.added : RiftColors.modified),
-                  const SizedBox(width: 6),
-                  Expanded(child: _FileName(path: f.path, onTap: () => f.deleted ? showDiffPreview(context, chat, f) : showFilePreview(context, chat, f.path))),
+                  Expanded(child: _FileName(path: f.path, deleted: f.deleted, onTap: () => f.deleted ? showDiffPreview(context, chat, f) : showFilePreview(context, chat, f.path))),
                   const SizedBox(width: 6),
                   DiffCounts(f),
                   const Icon(Icons.chevron_right, size: 16, color: RiftColors.textDim),
@@ -445,26 +484,40 @@ class _ChangedFiles extends StatelessWidget {
       );
 }
 
-/// File name in bold with its folder dimmed; tap to preview.
+/// File icon and name with its folder dimmed; tap to preview.
 class _FileName extends StatelessWidget {
-  const _FileName({required this.path, required this.onTap});
+  const _FileName({required this.path, required this.onTap, this.showDir = true, this.suffix, this.deleted = false});
   final String path;
   final VoidCallback onTap;
+  final bool showDir;
+  final bool deleted;
+  final String? suffix; // e.g. "lines 70-105"
   @override
   Widget build(BuildContext context) {
     final i = path.lastIndexOf('/');
-    final dir = i > 0 ? path.substring(0, i) : '';
+    final dir = showDir && i > 0 ? path.substring(0, i) : '';
+    final name = baseName(path);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Text.rich(
-        TextSpan(children: [
-          TextSpan(text: baseName(path), style: const TextStyle(fontFamily: monoFont, fontSize: 12.5, color: RiftColors.accentText, fontWeight: FontWeight.w600)),
-          if (dir.isNotEmpty) TextSpan(text: '  $dir', style: const TextStyle(fontFamily: monoFont, fontSize: 11.5, color: RiftColors.textDim)),
-        ]),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      child: Row(children: [
+        fileBadge(name),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text.rich(
+            TextSpan(children: [
+              TextSpan(
+                text: name.isEmpty ? path : name,
+                style: TextStyle(fontSize: 13.5, color: deleted ? RiftColors.removed : RiftColors.text, fontWeight: FontWeight.w500, decoration: deleted ? TextDecoration.lineThrough : null),
+              ),
+              if (dir.isNotEmpty) TextSpan(text: '  $dir', style: const TextStyle(fontFamily: monoFont, fontSize: 11.5, color: RiftColors.textDim)),
+              if (suffix != null) TextSpan(text: '  $suffix', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
+            ]),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ]),
     );
   }
 }
@@ -502,8 +555,11 @@ class _ToolRowState extends State<_ToolRow> {
             ? '${changed.length + it.moreFiles} file${changed.length + it.moreFiles == 1 ? '' : 's'} · via ${_program('${it.data['command'] ?? ''}')}'
             : toolSummary(it.text, it.data);
     final todos = it.text == 'TodoWrite' ? (it.data['todos'] as List?) ?? [] : const [];
-    final dot = !it.done ? RiftColors.accentText : it.isError ? RiftColors.error : RiftColors.added;
+    final dot = !it.done ? RiftColors.accentText : it.isError ? RiftColors.error : RiftColors.textDim;
     final readLine = (it.data['offset'] as num?)?.toInt();
+    final readLimit = (it.data['limit'] as num?)?.toInt();
+    final range = it.text == 'Read' && readLimit != null && readLimit > 0 ? 'lines ${readLine ?? 1}-${(readLine ?? 1) + readLimit - 1}' : null;
+    final label = isBash ? (changed.isNotEmpty || (files.isNotEmpty && _writesFiles(it)) ? 'Edit' : files.isNotEmpty ? 'Read' : 'Bash') : toolLabel(it.text);
     void openFile() {
       final added = patch?.addedLines ?? const <int>{};
       final first = added.isEmpty ? null : added.reduce((a, b) => a < b ? a : b);
@@ -511,8 +567,9 @@ class _ToolRowState extends State<_ToolRow> {
     }
     void toggle() => setState(() => _userOpen = !_open);
     final opensSheet = patch != null && !it.isError;
-    return _Bulleted(
-      dot: dot,
+    return _ToolLead(
+      icon: filePath != null ? null : _toolIcon(label),
+      color: dot,
       pulse: !it.done,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         InkWell(
@@ -521,11 +578,11 @@ class _ToolRowState extends State<_ToolRow> {
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(children: [
-              Text(isBash ? (changed.isNotEmpty || (files.isNotEmpty && _writesFiles(it)) ? 'Edit' : files.isNotEmpty ? 'Read' : 'Bash') : toolLabel(it.text), style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: it.isError ? RiftColors.error : RiftColors.text)),
+              Text(label, style: TextStyle(fontSize: 14, color: it.isError ? RiftColors.error : (!it.done && filePath != null) ? RiftColors.accentText : RiftColors.textDim)),
               const SizedBox(width: 8),
               Expanded(
                 child: filePath != null
-                    ? _FileName(path: filePath, onTap: openFile)
+                    ? _FileName(path: filePath, onTap: openFile, showDir: false, suffix: range)
                     : Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: bashEdit ? null : monoFont, fontSize: bashEdit ? 13 : 12.5, color: RiftColors.textDim)),
               ),
               if (patch != null) ...[const SizedBox(width: 6), DiffCounts(patch)],
@@ -668,24 +725,29 @@ class _FileChips extends StatelessWidget {
   final String title;
   static const _shown = 5;
 
-  Widget _chip(String label, VoidCallback onTap, {bool dim = false}) => Material(
-        color: RiftColors.panel,
+  Widget _chip(String label, VoidCallback onTap, {bool dim = false, bool file = false}) {
+    return Material(
+      color: RiftColors.panel,
+      borderRadius: BorderRadius.circular(6),
+      child: InkWell(
         borderRadius: BorderRadius.circular(6),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(6),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Text(label, style: TextStyle(fontFamily: monoFont, fontSize: 11.5, color: dim ? RiftColors.textDim : RiftColors.accentText)),
-          ),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (file) ...[fileBadge(label, size: 15), const SizedBox(width: 5)],
+            Text(label, style: TextStyle(fontFamily: monoFont, fontSize: 11.5, color: dim ? RiftColors.textDim : RiftColors.text)),
+          ]),
         ),
-      );
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 5),
         child: Wrap(spacing: 5, runSpacing: 5, children: [
-          for (final f in files.take(_shown)) _chip(baseName(f), () => showFilePreview(context, chat, f)),
+          for (final f in files.take(_shown)) _chip(baseName(f), () => showFilePreview(context, chat, f), file: true),
           if (files.length > _shown) _chip('+${files.length - _shown} more', () => showFileList(context, chat, title, files), dim: true),
         ]),
       );
@@ -1383,4 +1445,131 @@ class _TurnChanges extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Leading icon of a tool row (replaces the status dot); its colour shows running, error or done.
+class _ToolLead extends StatefulWidget {
+  const _ToolLead({required this.icon, required this.color, required this.child, this.pulse = false});
+  final IconData? icon; // null when the row already shows a file icon
+  final Color color;
+  final Widget child;
+  final bool pulse;
+  @override
+  State<_ToolLead> createState() => _ToolLeadState();
+}
+
+class _ToolLeadState extends State<_ToolLead> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.pulse) _c.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(_ToolLead old) {
+    super.didUpdateWidget(old);
+    if (widget.pulse && !_c.isAnimating) _c.repeat(reverse: true);
+    if (!widget.pulse) {
+      _c.stop();
+      _c.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = widget.icon;
+    if (icon == null) return widget.child;
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(
+        width: 24,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: FadeTransition(opacity: Tween<double>(begin: 1, end: 0.3).animate(_c), child: Icon(icon, size: 17, color: widget.color)),
+        ),
+      ),
+      Expanded(child: widget.child),
+    ]);
+  }
+}
+
+IconData _toolIcon(String tool) => switch (tool) {
+      'Read' => Icons.visibility_outlined,
+      'Grep' || 'Glob' || 'WebSearch' => Icons.search,
+      'Edit' || 'Write' || 'MultiEdit' || 'NotebookEdit' => Icons.edit_outlined,
+      'Bash' => Icons.terminal,
+      'WebFetch' => Icons.public,
+      _ => Icons.settings_outlined,
+    };
+
+/// "Scroll to bottom" pill, shown when the conversation is scrolled up.
+class _JumpPill extends StatelessWidget {
+  const _JumpPill({required this.onTap});
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Color.alphaBlend(RiftColors.accent.withValues(alpha: 0.3), RiftColors.sidebar),
+        shape: StadiumBorder(side: BorderSide(color: RiftColors.accent.withValues(alpha: 0.8))),
+        elevation: 3,
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: const Padding(
+            padding: EdgeInsets.fromLTRB(14, 6, 8, 6),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('Scroll to bottom', style: TextStyle(fontSize: 13, color: RiftColors.text)),
+              SizedBox(width: 2),
+              Icon(Icons.keyboard_arrow_down, size: 18, color: RiftColors.text),
+            ]),
+          ),
+        ),
+      );
+}
+
+/// File type badges: a short label on a coloured tile. The same table is used by the VS Code and JetBrains web chat.
+const _badges = <String, (String, Color, Color)>{
+  'dart': ('D', Color(0xFF0175C2), Colors.white), 'ts': ('TS', Color(0xFF3178C6), Colors.white), 'tsx': ('TS', Color(0xFF3178C6), Colors.white),
+  'mts': ('TS', Color(0xFF3178C6), Colors.white), 'cts': ('TS', Color(0xFF3178C6), Colors.white),
+  'js': ('JS', Color(0xFFF7DF1E), Color(0xFF1B1B1B)), 'jsx': ('JS', Color(0xFFF7DF1E), Color(0xFF1B1B1B)),
+  'mjs': ('JS', Color(0xFFF7DF1E), Color(0xFF1B1B1B)), 'cjs': ('JS', Color(0xFFF7DF1E), Color(0xFF1B1B1B)),
+  'json': ('{}', Color(0xFFCBB43A), Color(0xFF1B1B1B)), 'jsonc': ('{}', Color(0xFFCBB43A), Color(0xFF1B1B1B)),
+  'yaml': ('Y', Color(0xFFCB171E), Colors.white), 'yml': ('Y', Color(0xFFCB171E), Colors.white), 'toml': ('T', Color(0xFF9C4221), Colors.white),
+  'md': ('M', Color(0xFF519ABA), Colors.white), 'mdx': ('M', Color(0xFF519ABA), Colors.white),
+  'kt': ('K', Color(0xFF7F52FF), Colors.white), 'kts': ('K', Color(0xFF7F52FF), Colors.white), 'java': ('J', Color(0xFFE76F00), Colors.white),
+  'gradle': ('G', Color(0xFF3E8E7E), Colors.white), 'swift': ('S', Color(0xFFF05138), Colors.white), 'py': ('Py', Color(0xFF3776AB), Colors.white),
+  'rb': ('Rb', Color(0xFFCC342D), Colors.white), 'go': ('Go', Color(0xFF00ADD8), Colors.white), 'rs': ('Rs', Color(0xFFCE422B), Colors.white),
+  'html': ('<>', Color(0xFFE34F26), Colors.white), 'xml': ('<>', Color(0xFFE37933), Colors.white), 'plist': ('<>', Color(0xFFE37933), Colors.white),
+  'css': ('#', Color(0xFF1572B6), Colors.white), 'scss': ('S', Color(0xFFCD6799), Colors.white),
+  'sh': ('>_', Color(0xFF4EAA25), Colors.white), 'zsh': ('>_', Color(0xFF4EAA25), Colors.white), 'bash': ('>_', Color(0xFF4EAA25), Colors.white),
+  'sql': ('Q', Color(0xFFD8A05A), Color(0xFF1B1B1B)), 'lock': ('L', Color(0xFF7A7A7A), Colors.white), 'txt': ('T', Color(0xFF7A7A7A), Colors.white),
+  'png': ('▣', Color(0xFF26A69A), Colors.white), 'jpg': ('▣', Color(0xFF26A69A), Colors.white), 'jpeg': ('▣', Color(0xFF26A69A), Colors.white),
+  'gif': ('▣', Color(0xFF26A69A), Colors.white), 'webp': ('▣', Color(0xFF26A69A), Colors.white), 'svg': ('▣', Color(0xFF26A69A), Colors.white),
+};
+
+/// A file's icon: the computer's VS Code icon theme when the agent has it, else its type badge.
+Widget fileBadge(String name, {double size = 16}) => FileIconView(name, size: size, fallback: _typeBadge(name, size: size));
+
+/// A file's type badge (a plain document icon for unknown types).
+Widget _typeBadge(String name, {double size = 16}) {
+  final n = name.toLowerCase();
+  final ext = n.contains('.') ? n.substring(n.lastIndexOf('.') + 1) : '';
+  final b = _badges[ext] ?? (n == 'pubspec.lock' ? _badges['yaml'] : null);
+  if (b == null) return Icon(Icons.insert_drive_file_outlined, size: size, color: RiftColors.textDim);
+  final (label, bg, fg) = b;
+  return Container(
+    constraints: BoxConstraints(minWidth: size, minHeight: size),
+    height: size,
+    padding: const EdgeInsets.symmetric(horizontal: 3),
+    alignment: Alignment.center,
+    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(4)),
+    child: Text(label, style: TextStyle(fontSize: size * 0.56, height: 1, fontWeight: FontWeight.w800, color: fg, letterSpacing: -0.2)),
+  );
 }

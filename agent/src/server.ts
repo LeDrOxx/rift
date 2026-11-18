@@ -35,6 +35,7 @@ import { readAccount, tailscaleInfo, type AccountSummary } from './system.js';
 import { pairLink } from './pairing.js';
 import { claudeAvailable } from './claudeBin.js';
 import { ProjectWatcher } from './watcher.js';
+import { FileIconService } from './fileIcons.js';
 
 export { AGENT_VERSION };
 const MAX_WATCHERS = 5;
@@ -75,6 +76,7 @@ export class RiftServer {
   private conns = new Map<string, Conn>();
   private readonly startedAt = Date.now();
   private watchers = new Map<string, ProjectWatcher>();
+  private fileIcons = new FileIconService();
   private http?: Server;
   private admin?: Server;
   private account?: AccountSummary;
@@ -428,6 +430,8 @@ export class RiftServer {
         tailscale: await tailscaleInfo(),
         settings: this.publicSettings(),
       }),
+      // File icons from the user's VS Code icon theme, so the phone chat shows the same ones.
+      'fileIcons.get': (p) => this.fileIcons.get(p.names, p.haveFonts),
       'app.visibility': (p, conn) => {
         conn.foreground = !!p.foreground;
         return { ok: true };

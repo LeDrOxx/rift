@@ -3,6 +3,7 @@ import org.gradle.internal.os.OperatingSystem
 plugins {
     id("java")
     id("org.jetbrains.kotlin.jvm") version "2.2.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
     id("org.jetbrains.intellij.platform") version "2.10.4"
 }
 
@@ -21,8 +22,22 @@ dependencies {
         create("PS", "2025.1") { useInstaller = false } // Maven zip; unpacking the macOS .dmg fails
         bundledPlugin("Git4Idea")
         bundledPlugin("org.jetbrains.plugins.terminal")
+        composeUI()
+        bundledModule("intellij.platform.jewel.foundation")
+        bundledModule("intellij.platform.jewel.ui")
+        bundledModule("intellij.platform.jewel.ideLafBridge")
     }
     compileOnly("com.google.code.gson:gson:2.10.1")
+
+    testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testRuntimeOnly("junit:junit:4.13.2")
+    testImplementation("com.google.code.gson:gson:2.10.1")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 kotlin {
@@ -93,4 +108,8 @@ tasks.named("processResources") {
 // ./gradlew runLocalIde -PlocalIde="/Applications/Android Studio.app": sandbox run in an installed IDE.
 intellijPlatformTesting.runIde.register("runLocalIde") {
     providers.gradleProperty("localIde").orNull?.let { localPath = file(it) }
+}
+
+intellijPlatformTesting.runIde.register("runIdeNative") {
+    task { jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Drift.chat.native=true") } }
 }

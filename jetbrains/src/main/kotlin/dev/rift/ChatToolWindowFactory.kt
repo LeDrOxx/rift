@@ -11,6 +11,7 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.JBUI
+import dev.rift.nativechat.NativeChat
 import java.awt.FlowLayout
 import java.awt.GridBagLayout
 import javax.swing.BoxLayout
@@ -20,20 +21,34 @@ import javax.swing.JPanel
 import javax.swing.SwingConstants
 
 class ChatToolWindowFactory : ToolWindowFactory, DumbAware {
+    private val log = logger<ChatToolWindowFactory>()
+
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
-        if (jcefAvailable()) {
+        val forceNative = System.getProperty("rift.chat.native") == "true"
+        if (!forceNative && jcefAvailable()) {
+            log.info("Rift chat view: jcef")
             ChatBrowser.install(project, toolWindow)
-        } else {
-            val content = ContentFactory.getInstance().createContent(noJcefPanel(project), "", false)
-            toolWindow.contentManager.addContent(content)
+            return
         }
+
+        try {
+            NativeChat.install(project, toolWindow)
+            log.info("Rift chat view: native")
+            return
+        } catch (e: LinkageError) {
+            log.warn("Native chat unavailable: $e")
+        }
+
+        log.info("Rift chat view: none")
+        val content = ContentFactory.getInstance().createContent(noJcefPanel(project), "", false)
+        toolWindow.contentManager.addContent(content)
     }
 
     // Android Studio's default runtime ships without JCEF, and then the JCEF classes aren't even on the classpath.
     private fun jcefAvailable(): Boolean = try {
         ChatBrowser.isSupported()
     } catch (e: LinkageError) {
-        logger<ChatToolWindowFactory>().info("JCEF unavailable: $e")
+        log.info("JCEF unavailable: $e")
         false
     }
 
