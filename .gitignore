@@ -13,3 +13,4 @@ app/android/.gradle/
 app/android/local.properties
 vscode/dist/
 vscode/*.vsix
+jetbrains/bin/
