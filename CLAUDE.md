@@ -27,6 +27,7 @@ Monorepo: `agent/` (TypeScript, Node 22+, ESM) and `app/` (Flutter, iOS first). 
 - JetBrains plugin (`jetbrains/`) is chat-only like the VS Code extension; `./gradlew buildPlugin` → `build/distributions/*.zip`.
 
 ## Gotchas
+- Icons: one IconMCP set (thin outline, MIT) in `app/assets/icons/*.svg`, used by the phone app (`AppIcon`/`AppIcons`, `app/lib/core/app_icons.dart`) and, via `node scripts/gen-icons.mjs` → `shared/icons.ts`, by Desktop and the chat webview. To add one, fetch it from IconMCP (`get_icon`, default style) into that folder, then add the Dart constant and regenerate.
 - scrcpy-server and our client must match exactly (v5.0.1, SHA-256 pinned in `stream/scrcpySource.ts` and `scripts/setup.sh`).
 - node-datachannel's ESM build has no default export, so use named imports. Keep JS references to tracks and channels or they get garbage-collected.
 - Web preview: Rift's Chrome is driven over `--remote-debugging-pipe` (no port). Keep it that way. Screencast frames only come on change, so `BrowserSource` re-feeds the last JPEG at a steady rate to keep ffmpeg's 1 s keyframes flowing; ffmpeg needs `-flush_packets 1` or frames stall in the pipe buffer.

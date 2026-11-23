@@ -1,5 +1,7 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
+import * as I from '../../shared/icons';
+import { svg } from '../../shared/icons';
 
 declare function acquireVsCodeApi(): { postMessage(m: unknown): void };
 type RiftHostBridge = { postMessage(json: string): void };
@@ -174,7 +176,7 @@ const S = {
   /** Path of the editor file whose chip was removed; it stays hidden while that file is focused. */
   editorDismissed: undefined as string | undefined,
   includeEditor: true,
-  menu: undefined as undefined | 'mode' | 'model' | 'mention' | 'slash',
+  menu: undefined as undefined | 'mode' | 'model' | 'mention' | 'slash' | 'usage',
   mention: { items: [] as Attachment[], index: 0, gen: 0 },
   commands: { forSession: undefined as string | undefined, all: [] as Command[], items: [] as Command[], index: 0 },
 };
@@ -198,22 +200,27 @@ const effortLabel = (e?: string) => (!e ? 'Auto' : e === 'xhigh' ? 'Extra high' 
 // ---------------------------------------------------------------------------------------------
 // DOM skeleton
 
-const ICON_SEND = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const ICON_STOP = '<svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>';
-const ICON_PLUS = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 2.5v11M2.5 8h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
-const ICON_SLASH = '<svg viewBox="0 0 16 16" width="16" height="16"><rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M9.5 4.8 6.5 11.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
-const ICON_BELL = '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M4 11V7a4 4 0 0 1 8 0v4l1.2 1.5H2.8z M6.5 13.5a1.6 1.6 0 0 0 3 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
-const ICON_BELL_OFF = ICON_BELL.replace('</svg>', '<path d="M2.5 2.5l11 11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>');
-const ICON_FILE = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M4 1.5h5L12.5 5v9.5h-8.5z M9 1.5V5h3.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
-const TOOL_SVG = (body: string): string =>
-  `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+// Icons: IconMCP outline set shared with the phone app and Desktop (shared/icons.ts).
+const ICON_SEND = svg(I.arrowUp, 16);
+const ICON_JUMP = svg(I.chevronDown, 16);
+const ICON_STOP = svg(I.stop, 15);
+const ICON_PLUS = svg(I.plus, 16);
+// No IconMCP equivalent: a slash in a rounded square (the phone app draws the same glyph), stroked to match.
+const ICON_SLASH = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="M9.5 4.8 6.5 11.2"/></svg>';
+const ICON_BELL = svg(I.bell, 16);
+const ICON_BELL_OFF = svg(I.bellOff, 16);
+const ICON_FILE = svg(I.file, 15);
+const ICON_FOLDER = svg(I.folder, 15);
+const ICON_EDIT = svg(I.edit, 14);
+const ICON_CHECKBOX = svg(I.checkbox, 15);
+const ICON_CHECKBOX_ON = svg(I.checkboxChecked, 15);
 const TOOL_ICONS: Record<string, string> = {
-  Read: TOOL_SVG('<path d="M1.5 8s2.3-4.5 6.5-4.5S14.5 8 14.5 8s-2.3 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>'),
-  Search: TOOL_SVG('<circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3 14 14"/>'),
-  Edit: TOOL_SVG('<path d="M2.5 13.5l.7-3L11 2.7a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L5.5 12.8z"/>'),
-  Bash: TOOL_SVG('<rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.8"/><path d="M4.8 6.2 7 8 4.8 9.8M8.6 10h2.6"/>'),
-  Web: TOOL_SVG('<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/>'),
-  Other: TOOL_SVG('<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>'),
+  Read: svg(I.eye, 15),
+  Search: svg(I.search, 15),
+  Edit: svg(I.edit, 15),
+  Bash: svg(I.terminal, 15),
+  Web: svg(I.globe, 15),
+  Other: svg(I.settings, 15),
 };
 
 /** Leading icon of a tool row (replaces the status dot); its colour shows the state: running, error or done. */
@@ -240,7 +247,7 @@ const FILE_BADGES: Record<string, [label: string, bg: string, fg: string]> = {
 function badgeGlyph(name: string, dir: boolean): HTMLElement {
   if (dir) {
     const s = el('span', 'fglyph');
-    s.innerHTML = ICON_FOLDER.replace('width="13" height="13"', 'width="15" height="15"');
+    s.innerHTML = ICON_FOLDER;
     return s;
   }
   const lower = name.toLowerCase();
@@ -253,7 +260,7 @@ function badgeGlyph(name: string, dir: boolean): HTMLElement {
     return s;
   }
   const s = el('span', 'fglyph');
-  s.innerHTML = ICON_FILE.replace('width="13" height="13"', 'width="15" height="15"');
+  s.innerHTML = ICON_FILE;
   return s;
 }
 
@@ -341,12 +348,11 @@ const baseName = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?
 
 /** Claude Code's mark, shown before each of Claude's messages. */
 const ICON_CLAUDE = '<svg viewBox="0 0 24 24" width="16" height="16" aria-label="Claude"><path fill="#D97757" fill-rule="evenodd" clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z"/></svg>';
-const ICON_FOLDER = '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M1.5 3.5h4.5l1.5 1.5h7v8.5h-13z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
 const MODE_ICON: Record<string, string> = {
-  default: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M5 8V3.5a1 1 0 0 1 2 0V7m0-4.5v-.5a1 1 0 0 1 2 0V7m0-4a1 1 0 0 1 2 0v4m0-2.5a1 1 0 0 1 2 0V10a5 5 0 0 1-5 5 4.6 4.6 0 0 1-3.8-2L2.5 9.8a1 1 0 0 1 1.6-1.2L5 9.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  acceptEdits: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 1.5 2.5 3.5v4c0 3.4 2.3 6 5.5 7 3.2-1 5.5-3.6 5.5-7v-4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="m5.5 8 1.8 1.8L10.5 6.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  auto: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M9 1.5 3 9h4.5L7 14.5 13 7H8.5z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
-  plan: '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M5.5 2.5 1.5 4v9.5l4-1.5 5 1.5 4-1.5V2.5l-4 1.5zM5.5 2.5V12M10.5 4v9.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+  default: svg(I.handStop, 16),
+  acceptEdits: svg(I.shield, 16),
+  auto: svg(I.bolt, 16),
+  plan: svg(I.map, 16),
 };
 
 const app = document.getElementById('app')!;
@@ -358,7 +364,7 @@ app.innerHTML = `
   <div class="stage">
     <div class="messages" id="messages"></div>
     <div class="welcome" id="welcome"></div>
-    <button class="jump" id="jump" title="Jump to latest"><span>Scroll to bottom</span>${ICON_SEND.replace('M8 13V3M3.5 7.5 8 3l4.5 4.5', 'M3.5 6 8 10.5 12.5 6')}</button>
+    <button class="jump" id="jump" title="Jump to latest"><span>Scroll to bottom</span>${ICON_JUMP}</button>
   </div>
   <div class="working" id="working"><span class="spark">✻</span><span id="state"></span></div>
   <div class="composer" id="composer">
@@ -635,7 +641,9 @@ function renderQuota(): void {
     dismissedQuota.add(key);
     renderQuota();
   };
-  q.append(el('span', 'q-icon', exhausted ? '⏸' : '◔'), body, close);
+  const qIcon = el('span', 'q-icon');
+  qIcon.innerHTML = svg(exhausted ? I.pause : I.gauge, 16);
+  q.append(qIcon, body, close);
 }
 setInterval(() => S.quota.status !== 'ok' && renderQuota(), 30_000);
 
@@ -721,10 +729,11 @@ function renderToolbar(): void {
 }
 
 // ---------------------------------------------------------------------------------------------
-// plan usage: a ring for the 5-hour session window (details in the tooltip)
+// plan usage: a ring for the 5-hour session window; click it for every window (the phone's usage sheet)
 
 interface UsageWindow { key: string; label: string; usedPercent: number; resetsAt?: number }
-let usage: { available: boolean; windows: UsageWindow[]; fetchedAt: number; stale?: boolean } | undefined;
+let usage: { available: boolean; windows: UsageWindow[]; fetchedAt: number; stale?: boolean; subscription?: string; extraUsageEnabled?: boolean; error?: string } | undefined;
+let usageRefreshing = false;
 
 /** Small usage ring: track plus an arc for the used share, starting at 12 o'clock. */
 function usageRing(usedPercent: number): string {
@@ -747,7 +756,86 @@ function renderUsage(): void {
   b.className = `tb icon usage${used >= 90 ? ' err' : used >= 70 ? ' warn' : ''}`;
   b.innerHTML = usageRing(used);
   const reset = live?.resetsAt ? ` · resets ${new Date(live.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
-  b.title = `Plan usage (5-hour window): ${used}% used${reset}${usage.stale ? ' · may be out of date' : ''}. Click to refresh.`;
+  b.title = `Plan usage (5-hour window): ${used}% used${reset}${usage.stale ? ' · may be out of date' : ''}. Click for details.`;
+  if (S.menu === 'usage') renderUsageMenu();
+}
+
+const usageLevel = (used: number): string => (used >= 90 ? 'err' : used >= 70 ? 'warn' : 'ok');
+
+/** "resets 14:30 (2h 5m)" / "resets Fri 09:00 (3d 4h)", as on the phone. */
+function resetText(resetsAt?: number): string {
+  if (!resetsAt) return '';
+  const at = new Date(resetsAt);
+  const left = resetsAt - Date.now();
+  if (left <= 0) return 'resetting…';
+  const hm = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const when = at.toDateString() === new Date().toDateString() ? hm : `${at.toLocaleDateString([], { weekday: 'short' })} ${hm}`;
+  const m = Math.floor(left / 60_000);
+  const dur = m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h` : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : m >= 1 ? `${m}m` : '< 1m';
+  return `resets ${when} (${dur})`;
+}
+
+function showUsageMenu(): void {
+  if (S.menu === 'usage') return closeMenu();
+  renderUsageMenu();
+  void refreshUsage();
+}
+
+async function refreshUsage(): Promise<void> {
+  if (usageRefreshing) return;
+  usageRefreshing = true;
+  if (S.menu === 'usage') renderUsageMenu();
+  await loadUsage(true);
+  usageRefreshing = false;
+  if (S.menu === 'usage') renderUsageMenu();
+}
+
+function renderUsageMenu(): void {
+  const m = openMenu('usage');
+  m.onclick = (e) => e.stopPropagation(); // clicks inside keep it open
+  const head = el('div', 'mhead usage-head');
+  const sub = usage?.subscription ? ` · Claude ${usage.subscription[0].toUpperCase()}${usage.subscription.slice(1)}` : '';
+  head.append(el('span', '', `Plan usage${sub}`));
+  const refresh = el('button', `tb icon${usageRefreshing ? ' spin' : ''}`);
+  refresh.title = 'Refresh';
+  refresh.innerHTML = svg(I.refresh, 15);
+  refresh.disabled = usageRefreshing;
+  refresh.onclick = () => void refreshUsage();
+  head.append(refresh);
+  m.append(head);
+  if (S.quota.status === 'exhausted') m.append(el('div', 'usage-note err', 'Limit reached. Prompting is paused until the reset below.'));
+  if (!usage) {
+    m.append(el('div', 'mdesc pad', 'Loading usage…'));
+    return;
+  }
+  if (!usage.available) {
+    m.append(el('div', 'mdesc pad', usage.error ?? 'Usage isn’t available for this account.'));
+    return;
+  }
+  for (const w of usage.windows) {
+    const row = el('div', `usage-row ${usageLevel(w.usedPercent)}`);
+    const top = el('div', 'usage-top');
+    top.append(el('span', 'usage-label', w.label), el('span', 'usage-left', `${100 - w.usedPercent}% left`));
+    const bar = el('div', 'usage-bar');
+    const fill = el('span');
+    fill.style.width = `${w.usedPercent}%`;
+    bar.append(fill);
+    const reset = resetText(w.resetsAt);
+    row.append(top, bar, el('div', 'usage-sub', `${w.usedPercent}% used${reset ? ` · ${reset}` : ''}`));
+    m.append(row);
+  }
+  if (usage.extraUsageEnabled !== undefined) {
+    const extra = el('div', `usage-extra ${usage.extraUsageEnabled ? 'warn' : 'ok'}`);
+    extra.innerHTML = svg(usage.extraUsageEnabled ? I.alert : I.circleCheck, 15);
+    extra.append(el('span', '', usage.extraUsageEnabled
+      ? 'Extra usage is ON. Rift still stops when the plan runs out, but other Claude apps could spend credits.'
+      : 'Extra usage is off. Nothing is charged beyond your plan.'));
+    m.append(extra);
+  }
+  const mins = Math.floor((Date.now() - usage.fetchedAt) / 60_000);
+  m.append(el('div', 'mfoot', usage.stale
+    ? 'Some numbers may be out of date (the last reading looked incomplete). Refresh to retry.'
+    : `Updated ${mins < 1 ? 'just now' : `${mins}m ago`} · shared with Claude Code, the Rift app and claude.ai`));
 }
 
 function acceptUsage(u: any): void {
@@ -1032,11 +1120,12 @@ function closeMenu(): void {
   m.innerHTML = '';
 }
 
-function openMenu(kind: 'mode' | 'model' | 'mention' | 'slash'): HTMLElement {
+function openMenu(kind: 'mode' | 'model' | 'mention' | 'slash' | 'usage'): HTMLElement {
   S.menu = kind;
   const m = $('menu');
   m.innerHTML = '';
   m.className = `menu open ${kind}`;
+  m.onclick = null;
   return m;
 }
 
@@ -1977,7 +2066,10 @@ function questionCard(it: Item): HTMLElement {
     (q.options ?? []).forEach((o: any, n: number) => {
       const on = s.chosen[i].has(o.label);
       const b = el('button', `choice q-opt${on ? ' on' : ''}${q.multiSelect ? ' multi' : ''}`);
-      b.append(el('span', 'n', q.multiSelect ? (on ? '☑' : '☐') : String(n + 1)));
+      const num = el('span', 'n');
+      if (q.multiSelect) num.innerHTML = on ? ICON_CHECKBOX_ON : ICON_CHECKBOX;
+      else num.textContent = String(n + 1);
+      b.append(num);
       const txt = el('span', 'label');
       const rec = /\s*\(recommended\)\s*$/i;
       const lab = el('span', 'q-label', String(o.label).replace(rec, ''));
@@ -2006,7 +2098,8 @@ function questionCard(it: Item): HTMLElement {
     const other = el('input', 'other') as HTMLInputElement;
     other.placeholder = 'Type your own answer (Enter to continue)';
     // Collapsed to a row until clicked, so the options stay the focus.
-    const otherRow = el('button', 'other-row', '✎  Type your own answer');
+    const otherRow = el('button', 'other-row');
+    otherRow.innerHTML = `${ICON_EDIT}<span>Type your own answer</span>`;
     const showOther = !!s.other[i];
     other.hidden = !showOther;
     otherRow.hidden = showOther;
@@ -2022,7 +2115,7 @@ function questionCard(it: Item): HTMLElement {
       if (s.chosen[i].size) return;
       list.querySelectorAll('.q-opt.on').forEach((x) => {
         x.classList.remove('on');
-        if (q.multiSelect) x.querySelector('.n')!.textContent = '☐';
+        if (q.multiSelect) x.querySelector('.n')!.innerHTML = ICON_CHECKBOX;
       });
     };
     other.onkeydown = (e) => {
@@ -2361,7 +2454,10 @@ input.addEventListener('paste', (e) => {
 });
 $('attachBtn').onclick = () => host.postMessage({ t: 'pickFiles' });
 $('slashBtn').onclick = openSlash;
-$('usageBtn').onclick = () => void loadUsage(true);
+$('usageBtn').onclick = (e) => {
+  e.stopPropagation();
+  showUsageMenu();
+};
 $('modeBtn').onclick = (e) => {
   e.stopPropagation();
   showModeMenu();

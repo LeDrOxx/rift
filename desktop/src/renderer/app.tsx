@@ -1,5 +1,7 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import * as I from '../../../shared/icons';
+import { svg } from '../../../shared/icons';
 import type {
   AgentInfo,
   AppInfo,
@@ -91,26 +93,27 @@ function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []): T |
 // ---------------------------------------------------------------------------------------------
 // small components
 
-const ICON: Record<string, string> = { ok: '✓', action: '!', waiting: '…', optional: '○', skipped: '–', running: '◌' };
+// Icons: IconMCP outline set shared with the phone app and the chat (shared/icons.ts).
+const STATUS_ICON: Record<string, string> = { ok: I.check, action: I.exclamation, waiting: I.moreHorizontal, optional: I.circle, skipped: I.minus, running: I.refresh };
+
+function Icon({ i, size = 16, class: cls }: { i: string; size?: number; class?: string }) {
+  return <span class={cls ? `ico ${cls}` : 'ico'} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg(i, size) }} />;
+}
 
 
-// Line icons for the sidebar (24×24, stroke = currentColor).
-const NAV_ICON: Record<string, any> = {
-  dashboard: <><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /></>,
-  setup: <><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></>,
-  phone: <><rect x="7" y="3" width="10" height="18" rx="2.5" /><path d="M11 18h2" /></>,
-  preview: <><rect x="3" y="5" width="18" height="12" rx="2" /><path d="M10 9.5v4l3.5-2z" fill="currentColor" /><path d="M8 20h8" /></>,
-  logs: <><path d="M5 6h14M5 10h14M5 14h9M5 18h6" /></>,
-  chats: <><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" /></>,
-  settings: <><circle cx="12" cy="12" r="3" /><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" /></>,
+// Sidebar icons.
+const NAV_ICON: Record<string, string> = {
+  dashboard: I.dashboard,
+  setup: I.sliders,
+  phone: I.smartphone,
+  preview: I.browser,
+  logs: I.logs,
+  chats: I.message,
+  settings: I.settings,
 };
 
 function NavIcon({ v }: { v: string }) {
-  return (
-    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-      {NAV_ICON[v]}
-    </svg>
-  );
+  return <Icon i={NAV_ICON[v] ?? I.circle} size={19} class="nav-icon" />;
 }
 
 /** The Rift mark (orbits around a core), drawn in the logo's colours. */
@@ -132,7 +135,11 @@ function Orbit({ size = 28, live }: { size?: number; live?: boolean }) {
 }
 
 function StatusDot({ status }: { status: string }) {
-  return <span class={`dot dot-${status}`}>{ICON[status] ?? '•'}</span>;
+  return (
+    <span class={`dot dot-${status}`}>
+      <Icon i={STATUS_ICON[status] ?? I.dot} size={13} />
+    </span>
+  );
 }
 
 function Btn(props: { onClick: () => unknown; children: any; kind?: 'primary' | 'secondary' | 'danger' | 'link'; disabled?: boolean; title?: string }) {
@@ -262,7 +269,7 @@ function SetupView({ app, agent, st, go }: { app: AppInfo; agent?: AgentInfo; st
       {GROUPS.map((g, i) => (
         <section class={`card step-group ${groupDone(g) ? 'is-done' : ''} ${firstOpen === g.id ? 'is-current' : ''}`}>
           <h2>
-            <span class="num">{groupDone(g) ? '✓' : i + 1}</span>
+            <span class="num">{groupDone(g) ? <Icon i={I.check} size={14} /> : i + 1}</span>
             {g.title}
           </h2>
           {g.id === 'agent' ? <AgentStep agent={agent} step={steps.get('agent')} /> : null}
@@ -277,7 +284,7 @@ function SetupView({ app, agent, st, go }: { app: AppInfo; agent?: AgentInfo; st
 
       <section class={`card step-group ${phones.length && live.length ? 'is-done' : ''} ${firstOpen === 'phone' ? 'is-current' : ''}`}>
         <h2>
-          <span class="num">{phones.length && live.length ? '✓' : 4}</span>
+          <span class="num">{phones.length && live.length ? <Icon i={I.check} size={14} /> : 4}</span>
           Connect your phone
         </h2>
         {!accessReady ? (
@@ -298,7 +305,7 @@ function SetupView({ app, agent, st, go }: { app: AppInfo; agent?: AgentInfo; st
         <p class="muted">
           Make sure simulators, emulators and web pages can be streamed to your phone.{' '}
           <a href="#" onClick={(e) => (e.preventDefault(), go('preview'))}>
-            Open the preview checks →
+            Open the preview checks <Icon i={I.arrowRight} size={13} class="inline" />
           </a>
         </p>
         <PreviewSummary steps={steps} />
@@ -306,7 +313,7 @@ function SetupView({ app, agent, st, go }: { app: AppInfo; agent?: AgentInfo; st
 
       <section class="card step-group optional">
         <h2>
-          <span class="num">{done(steps.get('claude.installed')) && done(steps.get('claude.login')) ? '✓' : '+'}</span>
+          <span class="num">{done(steps.get('claude.installed')) && done(steps.get('claude.login')) ? <Icon i={I.check} size={14} /> : <Icon i={I.plus} size={14} />}</span>
           Claude Code <span class="tag">optional</span>
         </h2>
         <p class="muted">Needed for chat with Claude from your phone. Devices and previews work without it.</p>
@@ -664,9 +671,7 @@ function OpenWith(props: { items: { label: string; hint?: string; onClick: () =>
     <div class="open-with" ref={ref}>
       <button class="btn btn-secondary" disabled={props.disabled} title={props.title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         Open with
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
-        </svg>
+        <Icon i={I.externalLink} size={14} />
       </button>
       {open ? (
         <div class="menu" role="menu">
@@ -1128,7 +1133,7 @@ function LogsView() {
               setTimeout(() => setCopied(false), 2000);
             }}
           >
-            {copied ? 'Copied ✓' : 'Copy diagnostics'}
+            {copied ? <>Copied <Icon i={I.check} size={14} class="inline" /></> : 'Copy diagnostics'}
           </Btn>
         </div>
       </header>

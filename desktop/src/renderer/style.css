@@ -95,10 +95,19 @@ pre {
 .nav-label {
   flex: 1;
 }
+.ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.ico.inline {
+  vertical-align: -2px;
+  margin-left: 2px;
+}
 .nav-icon {
   width: 19px;
   height: 19px;
-  flex: none;
 }
 .nav:hover {
   background: var(--glass);
@@ -354,6 +363,9 @@ h3 {
 .dot-waiting {
   background: rgba(143, 148, 230, 0.2);
   color: var(--accent-hi);
+}
+.dot-running .ico {
+  animation: spin 1s linear infinite;
 }
 .dot-optional,
 .dot-skipped {
