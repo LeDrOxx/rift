@@ -11,10 +11,12 @@ import 'core/speech.dart';
 import 'core/providers.dart';
 import 'core/storage.dart';
 import 'core/theme.dart';
+import 'features/chat/general_chat_screen.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/role_screen.dart';
 import 'features/pair/pair_screen.dart';
 import 'features/settings/settings_screen.dart';
+import 'features/terminal/terminal_screen.dart';
 import 'features/workspace/workspace_screen.dart';
 import 'core/host.dart';
 
@@ -46,6 +48,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/home', builder: (_, _) => const HomeScreen()),
       GoRoute(path: '/onboarding', builder: (_, _) => const RoleScreen()),
       GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
+      GoRoute(path: '/terminal', builder: (_, _) => const TerminalScreen()),
+      // Free chat in the computer's home folder; `extra` is a first message to send.
+      GoRoute(
+        path: '/chat',
+        builder: (_, s) => GeneralChatScreen(
+          key: ValueKey(s.uri.toString()),
+          sessionId: s.uri.queryParameters['session'],
+          fresh: s.uri.queryParameters['new'] == '1',
+          firstMessage: s.extra is String ? s.extra as String : null,
+        ),
+      ),
       GoRoute(
         path: '/w',
         builder: (_, s) => WorkspaceScreen(
@@ -92,12 +105,17 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// Handles `rift://pair?host=…&code=…` and `rift://w/PROJECT/chat?session=…` (from notifications).
+  /// Handles `rift://pair?host=…&code=…`, `rift://w/PROJECT/chat?session=…` and
+  /// `rift://chat?session=…` (free chats; both from notifications).
   void _openLink(Uri u) {
     if (u.scheme != 'rift') return;
     final router = ref.read(routerProvider);
     if (u.host == 'pair') {
       router.go('/pair?link=${Uri.encodeComponent(u.toString())}');
+    } else if (u.host == 'chat') {
+      final session = u.queryParameters['session'];
+      router.go('/home');
+      router.push(Uri(path: '/chat', queryParameters: {'session': ?session}).toString());
     } else if (u.host == 'w' && u.pathSegments.isNotEmpty) {
       final project = Uri.decodeComponent(u.pathSegments.first);
       final tab = u.pathSegments.length > 1 ? u.pathSegments[1] : 'chat';
@@ -127,7 +145,8 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
 
   Future<void> _unlock() async {
     if (_authing) return;
-    if (!await Prefs.faceIdLock()) {
+    // Off until the user turns it on (they're asked once on the home screen).
+    if (await Prefs.faceIdLock() != true) {
       if (mounted) setState(() => _locked = false);
       return;
     }

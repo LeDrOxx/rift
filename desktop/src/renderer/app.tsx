@@ -4,6 +4,7 @@ import type {
   AgentInfo,
   AppInfo,
   Connection,
+  FreeChat,
   PairedDevice,
   PairLink,
   PreviewCheckResult,
@@ -24,7 +25,7 @@ declare global {
 }
 const rift = window.rift;
 
-type View = 'setup' | 'dashboard' | 'phone' | 'preview' | 'logs' | 'settings';
+type View = 'setup' | 'dashboard' | 'chats' | 'phone' | 'preview' | 'logs' | 'settings';
 
 // ---------------------------------------------------------------------------------------------
 // shared state
@@ -100,6 +101,7 @@ const NAV_ICON: Record<string, any> = {
   phone: <><rect x="7" y="3" width="10" height="18" rx="2.5" /><path d="M11 18h2" /></>,
   preview: <><rect x="3" y="5" width="18" height="12" rx="2" /><path d="M10 9.5v4l3.5-2z" fill="currentColor" /><path d="M8 20h8" /></>,
   logs: <><path d="M5 6h14M5 10h14M5 14h9M5 18h6" /></>,
+  chats: <><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" /></>,
   settings: <><circle cx="12" cy="12" r="3" /><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" /></>,
 };
 
@@ -225,7 +227,7 @@ function SetupView({ app, agent, st, go }: { app: AppInfo; agent?: AgentInfo; st
   const { steps, running, run, resetServe } = st;
   const devices = usePoll(() => rift.devices(), 3000);
   const conns = usePoll(() => rift.connections(), 2000);
-  const phones = (devices ?? []).filter((d) => !d.name.startsWith('VS Code'));
+  const phones = (devices ?? []).filter((d) => !/^(VS Code|JetBrains|Rift Desktop)/.test(d.name));
   const live = (conns ?? []).filter((c) => c.client === 'phone' && c.deviceId && c.viaTailnet);
 
   // Re-check while something is on its way (HTTPS certificate, Tailscale sign-in), and on focus.
@@ -546,6 +548,95 @@ function PairPanel({ compact }: { compact?: boolean }) {
         <p class="muted small">Each code works once and expires after 5 minutes.</p>
         <Btn onClick={load}>New code</Btn>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Free chats (Claude in the home folder, started from the phone): open one here and keep going,
+ * or hand it to the Claude Code CLI in a terminal.
+ */
+function ChatsView() {
+  const [chats, setChats] = useState<FreeChat[]>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState<string>();
+  const load = useCallback(() => {
+    rift.chats().then(
+      (c) => {
+        setChats(c);
+        setError(undefined);
+      },
+      (e) => setError(String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')),
+    );
+  }, []);
+  useEffect(() => {
+    load();
+    const off = rift.onChatsChanged(load);
+    const t = setInterval(load, 15_000);
+    return () => {
+      off();
+      clearInterval(t);
+    };
+  }, []);
+  const act = async (key: string, fn: () => Promise<unknown>) => {
+    setBusy(key);
+    try {
+      await fn();
+    } catch (e: any) {
+      setError(String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+    } finally {
+      setBusy(undefined);
+      load();
+    }
+  };
+  const live = (s: string) => s === 'running' || s === 'waiting' || s === 'starting';
+  return (
+    <div class="page">
+      <header class="page-head">
+        <div>
+          <h1>Chats</h1>
+          <p class="muted">Chats with Claude that aren't tied to a project. Start one on your phone, then take over here.</p>
+        </div>
+        <Btn kind="primary" onClick={() => act('new', () => rift.openChat())} disabled={busy === 'new'}>
+          New chat
+        </Btn>
+      </header>
+      {error ? <section class="card"><p class="muted">{error}</p></section> : null}
+      <section class="card">
+        {!chats ? (
+          <p class="muted">Loading…</p>
+        ) : chats.length === 0 ? (
+          <p class="muted">No chats yet. Tap “Ask Claude” on your phone, or start one here.</p>
+        ) : (
+          <div class="chat-list">
+            {chats.map((c) => (
+              <div class="chat-row">
+                <div class="chat-main">
+                  <div class="chat-title">
+                    {live(c.state) ? <span class={`live-dot ${c.state === 'waiting' ? 'waiting' : ''}`} /> : null}
+                    {c.title || 'Untitled chat'}
+                  </div>
+                  <div class="muted small">
+                    {live(c.state) ? (c.state === 'waiting' ? 'Waiting for you' : 'Working') : ago(c.updatedAt)}
+                    {c.origin === 'desk' ? ' · started in a terminal' : ''}
+                  </div>
+                </div>
+                <Btn kind="secondary" onClick={() => act(`o:${c.id}`, () => rift.openChat(c.id))} disabled={busy === `o:${c.id}`}>
+                  Open
+                </Btn>
+                <Btn
+                  kind="link"
+                  title={c.sdkSessionId ? 'Continue with the Claude Code CLI in a terminal (Rift lets go of this chat)' : 'Send a message first'}
+                  onClick={() => act(`t:${c.id}`, () => rift.continueInTerminal(c.id, c.sdkSessionId ?? ''))}
+                  disabled={!c.sdkSessionId || busy === `t:${c.id}`}
+                >
+                  Continue in Terminal
+                </Btn>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -1103,6 +1194,7 @@ function App() {
   const nav: Array<[View, string]> = [
     ['dashboard', 'Overview'],
     ['setup', 'Setup'],
+    ['chats', 'Chats'],
     ['phone', 'Phones'],
     ['preview', 'Previews'],
     ['logs', 'Logs'],
@@ -1130,6 +1222,7 @@ function App() {
       <main class="main">
         {view === 'setup' ? <SetupView app={app} agent={agent} st={st} go={go} /> : null}
         {view === 'dashboard' ? <Dashboard agent={agent} st={st} go={go} /> : null}
+        {view === 'chats' ? <ChatsView /> : null}
         {view === 'phone' ? <PhoneView /> : null}
         {view === 'preview' ? <PreviewView app={app} st={st} /> : null}
         {view === 'logs' ? <LogsView /> : null}

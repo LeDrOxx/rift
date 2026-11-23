@@ -34,6 +34,21 @@ export type PreviewMode = 'mobile' | 'web' | 'both';
 export const PREVIEW_MODES: readonly PreviewMode[] = ['mobile', 'web', 'both'];
 export type EffortSetting = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export const EFFORT_LEVELS: readonly EffortSetting[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** Agentic turns per prompt. 40 was the default before 0.x and cut long tasks short. */
+export const DEFAULT_MAX_TURNS = 200;
+const OLD_DEFAULT_MAX_TURNS = 40;
+export const MAX_TURNS_LIMIT = 1000;
+
+/**
+ * A stored turn limit clamped to 1–MAX_TURNS_LIMIT. The old default (40) was written back to every
+ * config, so it is migrated unless the user picked it themselves (`chosen`).
+ */
+export function normalizeMaxTurns(v: unknown, chosen = false): number {
+  if (!Number.isInteger(v)) return DEFAULT_MAX_TURNS;
+  const n = v as number;
+  if (n === OLD_DEFAULT_MAX_TURNS && !chosen) return DEFAULT_MAX_TURNS;
+  return Math.min(MAX_TURNS_LIMIT, Math.max(1, n));
+}
 
 export interface RiftConfig {
   /** Port the agent listens on, bound to 127.0.0.1 only. */
@@ -51,6 +66,8 @@ export interface RiftConfig {
   effort?: EffortSetting;
   /** Max agentic turns (model round-trips) per prompt before Claude stops. */
   maxTurns: number;
+  /** Set once the user picks a turn limit, so the old-default migration leaves it alone. */
+  maxTurnsChosen?: boolean;
   /** Built-in tools Claude may use; anything else is removed from its context. */
   tools: string[];
   /** Load MCP servers from user/project settings and plugins too. Off = only Rift's own server. */
@@ -124,7 +141,7 @@ function defaults(): RiftConfig {
     notifications: true,
     permissionMode: 'auto',
     model: DEFAULT_MODEL,
-    maxTurns: 40,
+    maxTurns: DEFAULT_MAX_TURNS,
     tools: DEFAULT_TOOLS,
     extraMcp: false,
     connectors: true,
@@ -141,7 +158,7 @@ export function loadConfig(): RiftConfig {
     cfg = { ...cfg, ...JSON.parse(readFileSync(CONFIG_PATH, 'utf8')) };
   }
   cfg.model = pinModel(cfg.model);
-  if (!Number.isInteger(cfg.maxTurns) || cfg.maxTurns < 1) cfg.maxTurns = 40;
+  cfg.maxTurns = normalizeMaxTurns(cfg.maxTurns, cfg.maxTurnsChosen);
   // Refuse $HOME (or above) as an allowed root: it holds keys and other sensitive folders.
   cfg.allowedRoots = cfg.allowedRoots.filter(isSafeRoot);
   saveConfig(cfg);

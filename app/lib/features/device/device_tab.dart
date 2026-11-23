@@ -29,6 +29,9 @@ class DeviceTab extends ConsumerStatefulWidget {
 class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveClientMixin {
   List<DeviceInfo> _devices = [];
   String? _selected;
+  /// The selection came from the user (picker, Boot) or Claude, not from the default rule: keep it
+  /// even while that device is off.
+  bool _userPicked = false;
   /// A device picked from "Show all devices" that isn't in the short list (yet: it joins it once booted).
   DeviceInfo? _picked;
   String _quality = 'balanced';
@@ -73,12 +76,22 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
             }
           case 'stream.state':
             final id = e.map['deviceId'] as String?;
-            if (id != _streamingId) setState(() => _streamingId = id);
+            if (id != _streamingId) {
+              setState(() {
+                _streamingId = id;
+                if (id != null && !_userPicked) _selected = id;
+              });
+            }
             if (id != null && _video.state == 'idle') _video.connect().catchError((_) {});
             _video.knownSize((e.map['width'] as num?)?.toInt() ?? 0, (e.map['height'] as num?)?.toInt() ?? 0);
           case 'ui.navigate':
             final id = e.map['deviceId'] as String?;
-            if (id != null) setState(() => _selected = id);
+            if (id != null) {
+              setState(() {
+                _selected = id;
+                _userPicked = true;
+              });
+            }
         }
       }),
     );
@@ -88,7 +101,12 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
   @override
   void didUpdateWidget(DeviceTab old) {
     super.didUpdateWidget(old);
-    if (widget.preferDeviceId != null && widget.preferDeviceId != old.preferDeviceId) setState(() => _selected = widget.preferDeviceId);
+    if (widget.preferDeviceId != null && widget.preferDeviceId != old.preferDeviceId) {
+      setState(() {
+        _selected = widget.preferDeviceId;
+        _userPicked = true;
+      });
+    }
   }
 
   @override
@@ -112,7 +130,10 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
         _configs = [for (final c in (cfg?['configs'] as List?) ?? const []) (c as Map)['name'] as String];
         _config = _configs.contains(_config) ? _config : cfg?['selected'] as String?;
         _video.knownSize((stream['width'] as num?)?.toInt() ?? 0, (stream['height'] as num?)?.toInt() ?? 0);
-        _selected ??= widget.preferDeviceId;
+        if (_selected == null && widget.preferDeviceId != null) {
+          _selected = widget.preferDeviceId;
+          _userPicked = true;
+        }
         _setDevices(r);
       });
       if (_streamingId != null && _video.state == 'idle') await _video.connect();
@@ -121,13 +142,19 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
     }
   }
 
-  /// Takes a new device list (call inside setState). The agent sends a short list that changes as
-  /// simulators and emulators start and stop, so a selection that dropped out of it falls back to the
-  /// streaming device, then a running one, then the first (the most recently used).
+  /// Takes a new device list (call inside setState). The default is always a running device: the
+  /// streaming one, then any booted simulator or emulator, then the first (the most recently used).
+  /// The list changes as devices start and stop (in Rift or outside it), so the default follows;
+  /// only a device the user picked themselves stays selected while it's off.
   void _setDevices(List raw) {
     _devices = _parseDevices(raw);
     if (_picked != null && _devices.any((d) => d.id == _picked!.id)) _picked = null;
-    if (_device == null) _selected = _streamingId ?? _devices.where((d) => d.booted).firstOrNull?.id ?? _devices.firstOrNull?.id;
+    final d = _device;
+    final off = d != null && !d.booted && d.state != 'booting';
+    if (d == null || (off && !_userPicked)) {
+      if (d == null) _userPicked = false;
+      _selected = _streamingId ?? _devices.where((d) => d.booted).firstOrNull?.id ?? _devices.firstOrNull?.id;
+    }
   }
 
   DeviceInfo? get _device => [..._devices, ?_picked].where((d) => d.id == _selected || d.avd == _selected || d.serial == _selected).firstOrNull;
@@ -150,7 +177,10 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
     if (!d.booted) {
       final r = await _c.call('devices.boot', {'id': d.id}, const Duration(minutes: 5)) as Map;
       d = DeviceInfo.fromJson(Map<String, dynamic>.from(r));
-      setState(() => _selected = d.id);
+      setState(() {
+        _selected = d.id;
+        _userPicked = true;
+      });
     }
     await _c.call('stream.start', {'deviceId': d.id, 'quality': _quality}, const Duration(seconds: 90));
     setState(() => _streamingId = d.id);
@@ -295,6 +325,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
     if (picked != null) {
       setState(() {
         _selected = picked.id;
+        _userPicked = true;
         _picked = _devices.any((d) => d.id == picked.id) ? null : picked;
       });
     }

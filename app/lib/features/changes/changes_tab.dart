@@ -9,6 +9,7 @@ import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../chat/rich_markdown.dart';
 import 'code_view.dart';
 import 'graph_view.dart';
 import '../../core/host.dart';
@@ -21,8 +22,10 @@ class TurnRange {
 }
 
 class ChangesTab extends ConsumerStatefulWidget {
-  const ChangesTab({super.key, required this.project, required this.turn, required this.onClearTurn});
+  const ChangesTab({super.key, required this.project, required this.turn, required this.onClearTurn, this.onCount});
   final String project;
+  /// Number of uncommitted files in the working tree (for the tab badge), on load and on change.
+  final ValueChanged<int>? onCount;
   final TurnRange? turn;
   final VoidCallback onClearTurn;
   @override
@@ -48,9 +51,9 @@ class _ChangesTabState extends ConsumerState<ChangesTab> with AutomaticKeepAlive
     super.initState();
     _load();
     _sub = _c.events.where((e) => e.type == 'changes.updated' && e.project == widget.project).listen((e) {
-      if (widget.turn == null) {
-        setState(() => _files = ((e.map['files'] as List?) ?? []).map((f) => ChangedFile.fromJson(Map<String, dynamic>.from(f as Map))).toList());
-      }
+      final files = ((e.map['files'] as List?) ?? []).map((f) => ChangedFile.fromJson(Map<String, dynamic>.from(f as Map))).toList();
+      widget.onCount?.call(files.length);
+      if (widget.turn == null) setState(() => _files = files);
     });
   }
 
@@ -81,6 +84,7 @@ class _ChangesTabState extends ConsumerState<ChangesTab> with AutomaticKeepAlive
         final r = await _c.call('changes.get', {'project': widget.project}) as Map;
         _isRepo = r['isRepo'] == true;
         _files = ((r['files'] as List?) ?? []).map((f) => ChangedFile.fromJson(Map<String, dynamic>.from(f as Map))).toList();
+        widget.onCount?.call(_files.length);
       }
     } catch (e) {
       if (mounted) showError(context, e);
@@ -457,7 +461,7 @@ class _DiffScreenState extends ConsumerState<DiffScreen> {
               child: Text(_error!, style: const TextStyle(color: RiftColors.error)),
             )
           : _full
-          ? (_content == null ? const Center(child: CircularProgressIndicator()) : CodeView(content: _content!, path: widget.file.path))
+          ? (_content == null ? const Center(child: CircularProgressIndicator()) : _fileBody(_content!, widget.file.path))
           : (_lines == null
                 ? const Center(child: CircularProgressIndicator())
                 : _lines!.isEmpty
@@ -548,9 +552,13 @@ class FileScreen extends ConsumerWidget {
             return const Center(
               child: Text('Binary file', style: TextStyle(color: RiftColors.textDim)),
             );
-          return CodeView(content: '${r['content']}${r['truncated'] == true ? '\n… (truncated at 1 MB)' : ''}', path: path);
+          return _fileBody('${r['content']}${r['truncated'] == true ? '\n… (truncated at 1 MB)' : ''}', path);
         },
       ),
     );
   }
 }
+
+/// A whole file: Markdown rendered (with a Source toggle), anything else as highlighted code.
+Widget _fileBody(String content, String path) =>
+    isMarkdownPath(path) ? MarkdownFileView(content: content, source: () => CodeView(content: content, path: path)) : CodeView(content: content, path: path);

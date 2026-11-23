@@ -4,7 +4,7 @@ import { basename, join, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { expandHome, type RiftConfig } from './config.js';
 import { detectFramework } from './frameworks.js';
-import { isWithin } from './paths.js';
+import { homeDir, isWithin } from './paths.js';
 import { run, runOk, TOOLS } from './proc.js';
 import { RpcError } from './rpcError.js';
 import { gradleRoot, reactNativeFlavor, xcodeContainer } from './runners/detect.js';
@@ -54,6 +54,21 @@ export class Projects {
     const ok = this.roots().some((root) => isWithin(root, real));
     if (!ok) throw new RpcError('FORBIDDEN', `Outside allowed folders: ${real}`);
     return real;
+  }
+
+  /**
+   * Where a Claude session may run: a project folder, or exactly the home folder for free chats.
+   * Only session methods use this; files, changes and git stay limited to `assertAllowed`.
+   */
+  assertSessionDir(p: string): string {
+    if (typeof p === 'string' && p) {
+      try {
+        if (realpathSync(resolve(expandHome(p))) === homeDir()) return homeDir();
+      } catch {
+        /* fall through to the normal check and its error */
+      }
+    }
+    return this.assertAllowed(p);
   }
 
   isAllowed(p: string): boolean {
@@ -119,7 +134,11 @@ export class Projects {
   }
 
   setLastSession(path: string, sessionId: string): void {
-    this.db.prepare('UPDATE projects SET last_session_id = ? WHERE path = ?').run(sessionId, path);
+    // The home folder (free chats) has no row from `open`; insert one. `list` skips it because
+    // home is never an allowed root.
+    this.db
+      .prepare('INSERT INTO projects(path, last_opened, last_session_id) VALUES(?, ?, ?) ON CONFLICT(path) DO UPDATE SET last_session_id = excluded.last_session_id')
+      .run(path, Date.now(), sessionId);
   }
 
   lastSession(path: string): string | undefined {

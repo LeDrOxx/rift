@@ -9,6 +9,8 @@ class Host {
   static String _os = '';
   static List<String>? _caps;
   static String? _claude;
+  static String? _home;
+  static String _name = '';
 
   /// Loads the last known host OS (call once at startup).
   static Future<void> load() async => _os = (await SharedPreferences.getInstance()).getString('hostOs') ?? '';
@@ -20,6 +22,8 @@ class Host {
     final caps = hello['capabilities'];
     _caps = caps is List ? caps.cast<String>() : null;
     _claude = hello['claude'] as String?;
+    _home = host is Map ? host['home'] as String? : null;
+    _name = host is Map ? host['name'] as String? ?? '' : '';
     if (os != null && os != _os) {
       _os = os;
       SharedPreferences.getInstance().then((p) => p.setString('hostOs', os));
@@ -39,7 +43,18 @@ class Host {
   /// An agent without a `capabilities` list predates it and supports everything.
   static bool has(String cap) => _caps == null || _caps!.contains(cap);
 
+  /// Features added after capabilities existed: an agent must list them.
+  static bool supports(String cap) => _caps?.contains(cap) ?? false;
+
   static bool get iosSim => has('ios-sim');
+
+  /// The computer's home folder, where free chats run (null on agents without them).
+  static String? get home => supports('home-chat') ? _home : null;
+
+  /// The computer's name ("droxx-mbp"), empty until connected.
+  static String get name => _name;
+
+  static String get os => _os;
 
   /// Claude Code on the computer: `missing` (not installed) or `signed-out`. Chat needs it; devices
   /// and previews don't. Older agents don't say, and a check still running (`unknown`) counts as ready.

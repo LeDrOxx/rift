@@ -48,7 +48,8 @@ List<md.InlineSyntax> fileInlineSyntaxes() => [_CodeFileSyntax(), _BareFileSynta
 class RichMarkdown extends StatelessWidget {
   const RichMarkdown({super.key, required this.text, required this.chat, this.streaming = false, this.style, this.ownSelection = true});
   final String text;
-  final ChatController chat;
+  /// Null for Markdown outside a chat (a file preview): file names aren't linked then.
+  final ChatController? chat;
   final bool streaming;
   final MarkdownStyleSheet? style;
 
@@ -78,7 +79,7 @@ class RichMarkdown extends StatelessWidget {
     final body = MarkdownBody(
       data: streaming ? '$text ▍' : text,
       styleSheet: style ?? sheet(context),
-      inlineSyntaxes: fileInlineSyntaxes(),
+      inlineSyntaxes: chat == null ? const [] : fileInlineSyntaxes(),
       builders: {'pre': _CodeBlockBuilder()},
       onTapLink: (_, href, _) {
         if (href != null) openLink(context, chat, href);
@@ -180,4 +181,49 @@ class _CodeBlockState extends State<CodeBlock> {
       ],
     );
   }
+}
+
+/// Whether a file is Markdown, so it can be shown rendered instead of as source.
+bool isMarkdownPath(String path) {
+  final p = path.toLowerCase();
+  return p.endsWith('.md') || p.endsWith('.markdown') || p.endsWith('.mdx');
+}
+
+/// A Markdown file: rendered by default, with a toggle to read the source ([source] builds it).
+class MarkdownFileView extends StatefulWidget {
+  const MarkdownFileView({super.key, required this.content, required this.source, this.chat});
+  final String content;
+  final Widget Function() source;
+  final ChatController? chat;
+  @override
+  State<MarkdownFileView> createState() => _MarkdownFileViewState();
+}
+
+class _MarkdownFileViewState extends State<MarkdownFileView> {
+  bool _source = false;
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      child: SegmentedButton<bool>(
+        showSelectedIcon: false,
+        style: const ButtonStyle(visualDensity: VisualDensity.compact),
+        segments: const [
+          ButtonSegment(value: false, label: Text('Preview'), icon: Icon(Icons.visibility_outlined, size: 16)),
+          ButtonSegment(value: true, label: Text('Source'), icon: Icon(Icons.code_rounded, size: 16)),
+        ],
+        selected: {_source},
+        onSelectionChanged: (v) => setState(() => _source = v.first),
+      ),
+    ),
+    const Divider(height: 1),
+    Expanded(
+      child: _source
+          ? widget.source()
+          : SelectionArea(
+              child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 32), children: [RichMarkdown(text: widget.content, chat: widget.chat, ownSelection: false)]),
+            ),
+    ),
+  ]);
 }

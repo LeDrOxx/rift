@@ -6,7 +6,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { DatabaseSync } from 'node:sqlite';
 import { Auth } from './auth.js';
 import { hostname as osHostname } from 'node:os';
-import { addAllowedRoot, adminEndpoint, AGENT_VERSION, PERMISSION_MODES, PREVIEW_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
+import { addAllowedRoot, adminEndpoint, AGENT_VERSION, MAX_TURNS_LIMIT, PERMISSION_MODES, PREVIEW_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
 import { Devices } from './devices.js';
 import { EventBus, type RiftEvent } from './events.js';
 import { AppRunners } from './runners/index.js';
@@ -36,6 +36,9 @@ import { pairLink } from './pairing.js';
 import { claudeAvailable } from './claudeBin.js';
 import { ProjectWatcher } from './watcher.js';
 import { FileIconService } from './fileIcons.js';
+import { homeDir } from './paths.js';
+import { SystemStats } from './stats.js';
+import { loadPty, Terminals, type TerminalSink } from './terminal.js';
 
 export { AGENT_VERSION };
 const MAX_WATCHERS = 5;
@@ -45,8 +48,8 @@ const SELF_TEST = '\u0000rift-self-test';
 interface Conn {
   id: string;
   ws: WebSocket;
-  /** 'phone' (Rift iOS app), 'vscode' (Rift extension on the Mac) or 'jetbrains' (Rift JetBrains plugin). */
-  client: 'phone' | 'vscode' | 'jetbrains';
+  /** 'phone' (Rift app), 'vscode' (Rift extension), 'jetbrains' (Rift JetBrains plugin) or 'desktop' (Rift Desktop's chat window). */
+  client: 'phone' | 'vscode' | 'jetbrains' | 'desktop';
   deviceId?: string;
   deviceName?: string;
   foreground: boolean;
@@ -77,6 +80,8 @@ export class RiftServer {
   private readonly startedAt = Date.now();
   private watchers = new Map<string, ProjectWatcher>();
   private fileIcons = new FileIconService();
+  private stats = new SystemStats();
+  private terminals: Terminals;
   private http?: Server;
   private admin?: Server;
   private account?: AccountSummary;
@@ -87,6 +92,9 @@ export class RiftServer {
     this.bus = new EventBus(db);
     this.auth = new Auth(db);
     this.projects = new Projects(db, cfg);
+    this.terminals = new Terminals((cwd) => this.projects.assertSessionDir(cwd));
+    // Loads node-pty early so `hello` can list the `terminal` capability.
+    void loadPty().then((m) => (terminalAvailable = !!m));
     this.quota = new QuotaGuard(db, this.bus, notifier);
     this.sessions = new SessionManager(db, cfg, this.bus, this.quota, notifier);
     this.runner = new AppRunners([new FlutterRunner(this.bus), new ReactNativeRunner(this.bus), new IosRunner(this.bus), new AndroidRunner(this.bus)]);
@@ -211,6 +219,8 @@ export class RiftServer {
   }
 
   async close(): Promise<void> {
+    this.terminals.closeAll();
+    this.stats.stop();
     this.sessions.closeAll();
     this.runner.stopAll();
     this.services.stopAll();
@@ -239,6 +249,7 @@ export class RiftServer {
     ws.ping();
     ws.on('close', () => {
       this.conns.delete(conn.id);
+      this.terminals.detach(conn.id);
       this.streams.disconnectPeer(conn.id);
     });
     ws.on('message', async (raw) => {
@@ -290,7 +301,14 @@ export class RiftServer {
     }
     conn.deviceId = dev.id;
     conn.deviceName = dev.name;
-    conn.client = p.client === 'jetbrains' || dev.name.startsWith('JetBrains') ? 'jetbrains' : p.client === 'vscode' || dev.name.startsWith('VS Code') ? 'vscode' : 'phone';
+    conn.client =
+      p.client === 'jetbrains' || dev.name.startsWith('JetBrains')
+        ? 'jetbrains'
+        : p.client === 'vscode' || dev.name.startsWith('VS Code')
+          ? 'vscode'
+          : p.client === 'desktop' || dev.name.startsWith('Rift Desktop')
+            ? 'desktop'
+            : 'phone';
     // Replay what this phone missed while disconnected (durable events only).
     const missed = typeof p.lastSeq === 'number' && p.lastSeq >= 0 ? this.bus.since(p.lastSeq, 2000) : [];
     setImmediate(() => missed.forEach((ev) => this.send(conn, { jsonrpc: '2.0', method: 'event', params: ev })));
@@ -299,7 +317,7 @@ export class RiftServer {
       deviceId: dev.id,
       agentVersion: AGENT_VERSION,
       protocolVersion: PROTOCOL_VERSION,
-      host: hostInfo(),
+      host: hostInfo(true),
       capabilities: capabilities(),
       claude: this.claudeStatus(),
       lastSeq: this.bus.lastSeq(),
@@ -325,6 +343,10 @@ export class RiftServer {
       f.n = 0;
     }
     this.failedAuth.set(ip, f);
+  }
+
+  private termSink(conn: Conn): TerminalSink {
+    return (m) => this.send(conn, { jsonrpc: '2.0', ...m });
   }
 
   private send(conn: Conn, msg: unknown): void {
@@ -353,6 +375,11 @@ export class RiftServer {
 
   private project(p: any): string {
     return this.projects.assertAllowed(String(p.project ?? ''));
+  }
+
+  /** A project, or the home folder for free chats (session methods only). */
+  private sessionDir(p: any): string {
+    return this.projects.assertSessionDir(String(p.project ?? ''));
   }
 
   private watch(project: string): void {
@@ -386,6 +413,7 @@ export class RiftServer {
       ntfyServer: this.cfg.ntfyServer,
       allowedRoots: this.cfg.allowedRoots,
       previewMode: this.cfg.previewMode ?? null,
+      maxTurns: this.cfg.maxTurns,
       browserAvailable: ChromeBrowser.available(),
     };
   }
@@ -437,6 +465,26 @@ export class RiftServer {
         return { ok: true };
       },
 
+      /** Battery, network, CPU and temperature for the phone's home screen (sampled while polled). */
+      'system.stats': () => this.stats.get(),
+
+      // terminals: output goes only to connections that opened or attached them
+      'term.list': () => this.terminals.list(),
+      'term.open': (p, conn) => this.terminals.open(p, conn.id, this.termSink(conn)),
+      'term.attach': (p, conn) => this.terminals.attach(String(p.id), conn.id, this.termSink(conn), { cols: p.cols, rows: p.rows }),
+      'term.input': (p) => {
+        this.terminals.input(String(p.id), p.data);
+        return { ok: true };
+      },
+      'term.resize': (p) => {
+        this.terminals.resize(String(p.id), p);
+        return { ok: true };
+      },
+      'term.close': (p) => {
+        this.terminals.close(String(p.id));
+        return { ok: true };
+      },
+
       // projects
       'projects.list': () => this.projects.list(),
       'projects.browse': (p) => this.projects.browse(p.path),
@@ -462,16 +510,16 @@ export class RiftServer {
       'fs.search': async (p) => git.searchFiles(this.project(p), String(p.query ?? ''), Math.min(Number(p.limit ?? 30), 100)),
 
       // sessions
-      'session.list': (p) => this.sessions.list(this.project(p)),
+      'session.list': (p) => this.sessions.list(this.sessionDir(p)),
       'session.start': (p, conn) => {
-        const project = this.project(p);
+        const project = this.sessionDir(p);
         const s = this.sessions.start(project, p.resumeSdkId ? String(p.resumeSdkId) : undefined);
         this.focus(project, s.id, conn);
         return s.summary();
       },
       /** Opens the project's last session (or a new one) — used when entering a workspace. */
       'session.resumeLast': (p) => {
-        const project = this.project(p);
+        const project = this.sessionDir(p);
         const last = this.projects.lastSession(project);
         let s;
         try {
@@ -525,11 +573,15 @@ export class RiftServer {
         return { ok: true };
       },
       'permission.respond': (p) => {
-        this.sessions.get(String(p.sessionId)).respondPermission(String(p.id), p.decision, p.message);
+        this.sessions.get(String(p.sessionId)).respondPermission(String(p.id), p.decision, p.message, p.mode == null ? undefined : String(p.mode));
         return { ok: true };
       },
       'question.answer': (p) => {
         this.sessions.get(String(p.sessionId)).answerQuestion(String(p.id), p.answers ?? {});
+        return { ok: true };
+      },
+      'question.decline': (p) => {
+        this.sessions.get(String(p.sessionId)).declineQuestion(String(p.id));
         return { ok: true };
       },
 
@@ -726,6 +778,10 @@ export class RiftServer {
         if (typeof p.autoHotReload === 'boolean') this.cfg.autoHotReload = p.autoHotReload;
         if (typeof p.notifications === 'boolean') this.cfg.notifications = p.notifications;
         if (PREVIEW_MODES.includes(p.previewMode)) this.cfg.previewMode = p.previewMode;
+        if (Number.isInteger(p.maxTurns) && p.maxTurns >= 10 && p.maxTurns <= MAX_TURNS_LIMIT) {
+          this.cfg.maxTurns = p.maxTurns;
+          this.cfg.maxTurnsChosen = true;
+        }
         saveConfig(this.cfg);
         const s = this.publicSettings();
         // Keeps every screen's toggles (e.g. the mute bell in VS Code and the app) in sync.
@@ -900,16 +956,21 @@ export class RiftServer {
 }
 
 /** The computer the agent runs on, so clients can say "your PC" or "your Mac". */
-function hostInfo(): { os: NodeJS.Platform; name: string } {
-  return { os: process.platform, name: osHostname().replace(/\.local$/, '') };
+function hostInfo(paired = false): { os: NodeJS.Platform; name: string; home?: string } {
+  // `home` (free chats run there) only goes to paired clients: it holds the account name.
+  return { os: process.platform, name: osHostname().replace(/\.local$/, ''), ...(paired ? { home: homeDir() } : {}) };
 }
 
 /**
  * Features this agent supports; clients hide the rest. A client talking to an older agent (no
  * `capabilities` field) assumes everything.
  */
+/** Set once node-pty has loaded (see the constructor). */
+let terminalAvailable = false;
+
 function capabilities(): string[] {
-  const caps = ['android-emu', 'web-preview', 'services', 'attachments', 'launch-configs'];
+  const caps = ['android-emu', 'web-preview', 'services', 'attachments', 'launch-configs', 'system-stats', 'home-chat'];
+  if (terminalAvailable) caps.push('terminal');
   if (process.platform === 'darwin') caps.push('ios-sim');
   return caps;
 }

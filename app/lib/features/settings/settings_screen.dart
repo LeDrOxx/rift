@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/biometrics.dart';
 import '../../core/providers.dart';
 import '../../core/speech.dart';
 import '../../core/storage.dart';
@@ -24,7 +25,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  bool _faceId = true;
+  bool _faceId = false;
   Timer? _tick;
   bool _testingNotif = false;
 
@@ -60,7 +61,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    Prefs.faceIdLock().then((v) => setState(() => _faceId = v));
+    Prefs.faceIdLock().then((v) => mounted ? setState(() => _faceId = v == true) : null);
     Future.microtask(() => ref.read(usageProvider.notifier).refresh());
     _tick = Timer.periodic(const Duration(seconds: 30), (_) => mounted ? setState(() {}) : null);
   }
@@ -186,6 +187,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onChanged: (v) => _set({'permissionMode': v}),
             ),
           ),
+          if (s['maxTurns'] is int)
+            ListTile(
+              title: const Text('Turn limit per prompt'),
+              subtitle: const Text('How many steps Claude may take before it pauses and asks you to continue. Applies to new chats', style: TextStyle(fontSize: 12)),
+              trailing: DropdownButton<int>(
+                value: s['maxTurns'] as int,
+                underline: const SizedBox(),
+                items: [
+                  for (final n in {50, 100, 200, 500, 1000, s['maxTurns'] as int}.toList()..sort()) DropdownMenuItem(value: n, child: Text('$n')),
+                ],
+                onChanged: (v) => _set({'maxTurns': v}),
+              ),
+            ),
           SwitchListTile(
             title: const Text('Auto hot reload'),
             subtitle: const Text('Reload the running app after Claude edits .dart files (no quota used)', style: TextStyle(fontSize: 12)),
@@ -308,12 +322,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ],
           const SectionHeader('Security'),
           SwitchListTile(
-            title: const Text('Face ID lock'),
-            subtitle: Text('Rift can run code on your ${Host.word}', style: const TextStyle(fontSize: 12)),
+            title: Text(Biometrics.settingLabel),
+            subtitle: Text('Ask for ${Biometrics.lockName} when you open Rift. It can run code on your ${Host.word}', style: const TextStyle(fontSize: 12)),
             value: _faceId,
             onChanged: (v) async {
+              // Turning it on proves it works first, so nobody locks themselves out.
+              if (v && !await Biometrics.authenticate()) return;
               await Prefs.setFaceIdLock(v);
-              setState(() => _faceId = v);
+              if (mounted) setState(() => _faceId = v);
             },
           ),
           ListTile(

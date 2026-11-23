@@ -32,7 +32,8 @@ class PairingStore {
 class Prefs {
   static Future<int?> lastSeq() async => (await SharedPreferences.getInstance()).getInt('lastSeq');
   static Future<void> setLastSeq(int v) async => (await SharedPreferences.getInstance()).setInt('lastSeq', v);
-  static Future<bool> faceIdLock() async => (await SharedPreferences.getInstance()).getBool('faceIdLock') ?? true;
+  /// The app lock choice; null until the user has been asked (the lock is off until then).
+  static Future<bool?> faceIdLock() async => (await SharedPreferences.getInstance()).getBool('faceIdLock');
   static Future<void> setFaceIdLock(bool v) async => (await SharedPreferences.getInstance()).setBool('faceIdLock', v);
 
   /// Read Claude's replies aloud in the visible chat (on-device speech, off by default).

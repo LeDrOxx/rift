@@ -17,6 +17,7 @@ import 'composer.dart';
 import 'edit_diff.dart';
 import 'links.dart';
 import 'preview_sheet.dart';
+import 'prompt_actions.dart';
 import 'rich_markdown.dart';
 import '../../core/host.dart';
 
@@ -154,8 +155,10 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
       ),
       ItemKind.assistant => _Assistant(chat: c, text: it.text, streaming: it.streaming),
       ItemKind.tool => _ToolRow(item: it, chat: c),
-      ItemKind.permission => _PermissionCard(item: it, chat: c, onDecision: (d, {message}) => c.respond(it, d, message: message).catchError(_err)),
-      ItemKind.question => _QuestionCard(item: it, onAnswer: (a) => c.answer(it, a).catchError(_err)),
+      ItemKind.permission => _PermissionCard(item: it, chat: c),
+      // Once answered, the AskUserQuestion row above shows the answers: don't repeat them.
+      ItemKind.question when it.resolution != null && c.hasQuestionRow => const SizedBox.shrink(),
+      ItemKind.question => _QuestionCard(item: it, onAnswer: (a) => c.answer(it, a).catchError(_err), onSkip: () => c.declineQuestion(it).catchError(_err)),
       ItemKind.result => _TurnResult(data: it.data),
       ItemKind.changes => _TurnChanges(data: it.data, onTap: () => widget.onShowTurnChanges(it.data['before'] as String, it.data['after'] as String)),
       ItemKind.error => _Bulleted(dot: RiftColors.error, child: Text(it.text, style: const TextStyle(color: RiftColors.error, height: 1.45))),
@@ -973,92 +976,128 @@ class _PromptCard extends StatelessWidget {
       );
 }
 
-/// Numbered full-width choice, like Claude Code's permission menu.
-class _Choice extends StatelessWidget {
-  const _Choice({required this.n, required this.label, required this.onTap, this.primary = false});
-  final int n;
+/// "Approved · Auto mode", "Rejected"… on a decided card.
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({required this.label, required this.good});
   final String label;
-  final VoidCallback? onTap;
-  final bool primary;
+  final bool good;
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 6),
-        child: Material(
-          color: primary ? RiftColors.accent : RiftColors.panel,
-          borderRadius: BorderRadius.circular(8),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: onTap,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: primary ? null : Border.all(color: RiftColors.border)),
-              child: Row(children: [
-                Text('$n', style: TextStyle(fontFamily: monoFont, fontSize: 12.5, color: primary ? Colors.white70 : RiftColors.textDim)),
-                const SizedBox(width: 12),
-                Expanded(child: Text(label, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500, color: primary ? Colors.white : RiftColors.text))),
-              ]),
-            ),
-          ),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final c = good ? RiftColors.added : RiftColors.error;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: c.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(good ? Icons.check_rounded : Icons.close_rounded, size: 13, color: c),
+        const SizedBox(width: 4),
+        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c)),
+      ]),
+    );
+  }
 }
 
-class _PermissionCard extends StatefulWidget {
-  const _PermissionCard({required this.item, required this.chat, required this.onDecision});
+class _PermissionCard extends ConsumerStatefulWidget {
+  const _PermissionCard({required this.item, required this.chat});
   final ChatItem item;
   final ChatController chat;
-  final Future<void> Function(String decision, {String? message}) onDecision;
   @override
-  State<_PermissionCard> createState() => _PermissionCardState();
+  ConsumerState<_PermissionCard> createState() => _PermissionCardState();
 }
 
-class _PermissionCardState extends State<_PermissionCard> {
-  bool _busy = false;
-  final _feedback = TextEditingController();
-  bool _revising = false;
+class _PermissionCardState extends ConsumerState<_PermissionCard> {
+  String? _busy;
+  bool _explaining = false;
+  final _reason = TextEditingController();
 
   @override
   void dispose() {
-    _feedback.dispose();
+    _reason.dispose();
     super.dispose();
   }
 
-  Future<void> _decide(String d, {String? message}) async {
-    setState(() => _busy = true);
+  bool get _isPlan => widget.item.data['kind'] == 'plan';
+
+  Future<void> _decide(String d, {String? message, String? mode}) async {
     HapticFeedback.mediumImpact();
-    await widget.onDecision(d, message: message);
-    if (mounted) setState(() => _busy = false);
+    try {
+      await widget.chat.respond(widget.item, d, message: message, mode: mode, outcome: outcomeLabel(d, mode: mode, plan: _isPlan, feedback: d == 'deny' && message != null && !message.startsWith('The user rejected')));
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
   }
+
+  Future<void> _tap(String key, String d, {String? message}) async {
+    if (_busy != null) return;
+    setState(() => _busy = key);
+    await _decide(d, message: message);
+    if (mounted) setState(() => _busy = null);
+  }
+
+  /// "Approve" continues in the user's usual mode (never plan mode itself).
+  String _defaultMode() {
+    final m = ref.read(settingsProvider)['permissionMode'] as String?;
+    return m == null || m == 'plan' ? 'acceptEdits' : m;
+  }
+
+  void _openPlan(String plan) => PlanReviewScreen.open(
+        context,
+        plan: plan,
+        chat: widget.chat,
+        item: widget.item,
+        defaultMode: _defaultMode(),
+        onDecide: widget.item.resolution == null ? _decide : null,
+      );
 
   @override
   Widget build(BuildContext context) {
     final it = widget.item;
     final d = it.data;
     final input = (d['input'] is Map) ? Map<String, dynamic>.from(d['input'] as Map) : <String, dynamic>{};
-    final isPlan = d['kind'] == 'plan';
+    final isPlan = _isPlan;
     final resolved = it.resolution != null;
     final denied = it.resolution == 'deny';
     final patch = _editTools.contains(it.text) ? FilePatch.tryParse(d['patch']) : null;
+    final plan = '${input['plan'] ?? ''}';
+    final outcome = d['outcome'] as String? ?? (denied ? (isPlan ? 'Not approved' : 'Denied') : (isPlan ? 'Approved' : 'Allowed'));
     return _PromptCard(
       active: !resolved,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Icon(isPlan ? Icons.map_outlined : Icons.shield_outlined, size: 18, color: resolved ? RiftColors.textDim : RiftColors.secondary),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(isPlan ? 'Plan ready for review' : 'Allow ${it.text.startsWith('mcp__') ? '${toolLabel(it.text)} ${_mcpSummary(it.text, const {})}' : it.text}?',
+            child: Text(isPlan ? (resolved ? 'Plan' : 'Plan ready for review') : 'Allow ${it.text.startsWith('mcp__') ? '${toolLabel(it.text)} ${_mcpSummary(it.text, const {})}' : it.text}?',
                 style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
           ),
-          if (resolved)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(color: (denied ? RiftColors.error : RiftColors.added).withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
-              child: Text(denied ? 'Denied' : 'Allowed', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: denied ? RiftColors.error : RiftColors.added)),
+          if (resolved) _StatusChip(label: outcome, good: !denied),
+          if (isPlan)
+            IconButton(
+              tooltip: 'Open full screen',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.open_in_full_rounded, size: 18, color: RiftColors.textDim),
+              onPressed: () => _openPlan(plan),
             ),
         ]),
         const SizedBox(height: 10),
         if (isPlan)
-          ConstrainedBox(constraints: const BoxConstraints(maxHeight: 420), child: SingleChildScrollView(child: RichMarkdown(text: '${input['plan'] ?? ''}', chat: widget.chat, ownSelection: false)))
+          if (resolved)
+            // Decided: a short preview; the whole plan is one tap away.
+            GestureDetector(
+              onTap: () => _openPlan(plan),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                ShaderMask(
+                  shaderCallback: (r) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white, Colors.transparent], stops: [0.55, 1]).createShader(r),
+                  blendMode: BlendMode.dstIn,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 110),
+                    child: ClipRect(child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(), child: RichMarkdown(text: plan, chat: widget.chat, ownSelection: false))),
+                  ),
+                ),
+                const Text('View plan', style: TextStyle(color: RiftColors.accentText, fontWeight: FontWeight.w500)),
+              ]),
+            )
+          else
+            ConstrainedBox(constraints: const BoxConstraints(maxHeight: 420), child: SingleChildScrollView(child: RichMarkdown(text: plan, chat: widget.chat, ownSelection: false)))
         else if (patch != null) ...[
           Row(children: [
             Expanded(child: _FileName(path: patch.path, onTap: () => showFilePreview(context, widget.chat, patch.path))),
@@ -1076,22 +1115,44 @@ class _PermissionCardState extends State<_PermissionCard> {
           if (d['decisionReason'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${d['decisionReason']}', style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim))),
         ],
         if (!resolved) ...[
-          const SizedBox(height: 6),
-          if (isPlan) ...[
-            _Choice(n: 1, label: 'Approve plan', primary: true, onTap: _busy ? null : () => _decide('allow')),
-            if (_revising) ...[
-              const SizedBox(height: 8),
-              TextField(controller: _feedback, autofocus: true, maxLines: 3, minLines: 1, decoration: const InputDecoration(hintText: 'What should change in the plan?')),
-            ],
-            _Choice(
-              n: 2,
-              label: _revising ? 'Send feedback' : 'No, keep planning…',
-              onTap: _busy ? null : () => _revising && _feedback.text.trim().isNotEmpty ? _decide('deny', message: _feedback.text.trim()) : setState(() => _revising = true),
+          const SizedBox(height: 12),
+          if (isPlan)
+            PlanActions(defaultMode: _defaultMode(), onDecide: _decide)
+          else if (_explaining) ...[
+            TextField(
+              controller: _reason,
+              autofocus: true,
+              minLines: 1,
+              maxLines: 4,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(hintText: 'Tell Claude what to do instead (optional)'),
             ),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(child: ActionButton(label: 'Cancel', kind: ActionKind.text, onTap: _busy != null ? null : () => setState(() => _explaining = false))),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: ActionButton(
+                  label: 'Deny',
+                  kind: ActionKind.dangerFilled,
+                  busy: _busy == 'deny',
+                  onTap: () => _tap('deny', 'deny', message: _reason.text.trim().isEmpty ? null : _reason.text.trim()),
+                ),
+              ),
+            ]),
           ] else ...[
-            _Choice(n: 1, label: 'Yes', primary: true, onTap: _busy ? null : () => _decide('allow')),
-            if (d['canAlways'] == true) _Choice(n: 2, label: "Yes, and don't ask again", onTap: _busy ? null : () => _decide('always')),
-            _Choice(n: d['canAlways'] == true ? 3 : 2, label: 'No', onTap: _busy ? null : () => _decide('deny')),
+            ActionButton(label: 'Yes', icon: Icons.check_rounded, kind: ActionKind.primary, busy: _busy == 'allow', onTap: () => _tap('allow', 'allow')),
+            if (d['canAlways'] == true) ...[
+              const SizedBox(height: 8),
+              ActionButton(label: "Yes, and don't ask again", kind: ActionKind.tonal, busy: _busy == 'always', onTap: () => _tap('always', 'always')),
+            ],
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(child: ActionButton(label: 'No', icon: Icons.close_rounded, kind: ActionKind.danger, busy: _busy == 'deny', onTap: () => _tap('deny', 'deny'))),
+              const SizedBox(width: 8),
+              Expanded(child: ActionButton(label: 'No, explain…', kind: ActionKind.outlined, onTap: _busy != null ? null : () => setState(() => _explaining = true))),
+            ]),
           ],
         ],
       ]),
@@ -1099,10 +1160,14 @@ class _PermissionCardState extends State<_PermissionCard> {
   }
 }
 
+/// "(Recommended)" at the end of an option label becomes a pill.
+final _recommended = RegExp(r'\s*\(recommended\)\s*$', caseSensitive: false);
+
 class _QuestionCard extends StatefulWidget {
-  const _QuestionCard({required this.item, required this.onAnswer});
+  const _QuestionCard({required this.item, required this.onAnswer, required this.onSkip});
   final ChatItem item;
   final Future<void> Function(Map<String, String>) onAnswer;
+  final Future<void> Function() onSkip;
   @override
   State<_QuestionCard> createState() => _QuestionCardState();
 }
@@ -1111,8 +1176,11 @@ class _QuestionCardState extends State<_QuestionCard> {
   /// Selected option labels per question index.
   final _selected = <int, Set<String>>{};
   final _other = <int, TextEditingController>{};
+  /// Questions whose "type your own answer" field is open.
+  final _otherOpen = <int>{};
   int _tab = 0;
   bool _sending = false;
+  bool _skipping = false;
 
   @override
   void dispose() {
@@ -1130,15 +1198,27 @@ class _QuestionCardState extends State<_QuestionCard> {
   }
 
   bool _answered(int i) => _answerOf(i).isNotEmpty;
+  bool get _allAnswered => List.generate(_qs.length, _answered).every((a) => a);
 
   Future<void> _submit() async {
     final qs = _qs;
-    if (_sending || !List.generate(qs.length, _answered).every((a) => a)) return;
+    if (_sending || !_allAnswered) return;
     setState(() => _sending = true);
+    HapticFeedback.mediumImpact();
     try {
       await widget.onAnswer({for (var i = 0; i < qs.length; i++) '${qs[i]['question']}': _answerOf(i)});
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _skip() async {
+    if (_skipping || _sending) return;
+    setState(() => _skipping = true);
+    try {
+      await widget.onSkip();
+    } finally {
+      if (mounted) setState(() => _skipping = false);
     }
   }
 
@@ -1154,7 +1234,9 @@ class _QuestionCardState extends State<_QuestionCard> {
           ..add(label);
       }
       _otherFor(i).clear();
+      _otherOpen.remove(i);
     });
+    // One tap answers a single-choice question: go on (or send, when it was the only one).
     if (!multi) _next();
   }
 
@@ -1172,14 +1254,18 @@ class _QuestionCardState extends State<_QuestionCard> {
     final answered = widget.item.resolution != null;
     final given = (widget.item.data['answers'] as Map?) ?? const {};
     if (answered) {
+      final skipped = widget.item.resolution == 'deny';
       return _PromptCard(
         active: false,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (skipped) const Padding(padding: EdgeInsets.only(bottom: 8), child: _StatusChip(label: 'Skipped', good: false)),
           for (final q in qs) ...[
             _QHeader('${q['header'] ?? ''}'),
             Text('${q['question']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 2),
-            Text('→ ${given[q['question']] ?? ''}', style: const TextStyle(color: RiftColors.added)),
+            if (!skipped) ...[
+              const SizedBox(height: 2),
+              Text('→ ${given[q['question']] ?? ''}', style: const TextStyle(color: RiftColors.added)),
+            ],
             const SizedBox(height: 10),
           ],
         ]),
@@ -1189,7 +1275,18 @@ class _QuestionCardState extends State<_QuestionCard> {
     final onSubmitTab = !single && _tab >= qs.length;
     return _PromptCard(
       active: true,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          const Icon(Icons.help_outline_rounded, size: 18, color: RiftColors.secondary),
+          const SizedBox(width: 8),
+          Expanded(child: Text(single ? 'Claude has a question' : 'Claude has ${qs.length} questions', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15))),
+          TextButton(
+            onPressed: _skipping || _sending ? null : _skip,
+            style: TextButton.styleFrom(foregroundColor: RiftColors.textDim, visualDensity: VisualDensity.compact),
+            child: Text(_skipping ? 'Skipping…' : 'Skip'),
+          ),
+        ]),
+        const SizedBox(height: 8),
         if (!single) ...[
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -1214,7 +1311,6 @@ class _QuestionCardState extends State<_QuestionCard> {
   }
 
   List<Widget> _review(List<Map> qs) {
-    final all = List.generate(qs.length, _answered).every((a) => a);
     return [
       const Text('Review your answers', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
       const SizedBox(height: 8),
@@ -1222,21 +1318,20 @@ class _QuestionCardState extends State<_QuestionCard> {
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
           child: Material(
-            color: RiftColors.sidebar,
-            borderRadius: BorderRadius.circular(8),
+            color: RiftColors.panel,
+            borderRadius: BorderRadius.circular(10),
             child: InkWell(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(10),
               onTap: () => setState(() => _tab = i),
               child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(border: Border.all(color: RiftColors.border), borderRadius: BorderRadius.circular(8)),
+                decoration: BoxDecoration(border: Border.all(color: RiftColors.border), borderRadius: BorderRadius.circular(10)),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   _QHeader('${qs[i]['header'] ?? ''}'),
                   Text('${qs[i]['question']}', style: const TextStyle(fontWeight: FontWeight.w500)),
                   const SizedBox(height: 2),
-                  Text(_answered(i) ? '→ ${_answerOf(i)}' : 'Not answered yet',
-                      style: TextStyle(color: _answered(i) ? RiftColors.added : RiftColors.warning)),
+                  Text(_answered(i) ? '→ ${_answerOf(i)}' : 'Not answered yet — tap to answer', style: TextStyle(color: _answered(i) ? RiftColors.added : RiftColors.warning)),
                 ]),
               ),
             ),
@@ -1244,14 +1339,9 @@ class _QuestionCardState extends State<_QuestionCard> {
         ),
       const SizedBox(height: 6),
       Row(children: [
-        OutlinedButton(onPressed: () => setState(() => _tab = qs.length - 1), child: const Text('Back')),
+        Expanded(child: ActionButton(label: 'Back', kind: ActionKind.outlined, onTap: () => setState(() => _tab = qs.length - 1))),
         const SizedBox(width: 8),
-        Expanded(
-          child: FilledButton(
-            onPressed: all && !_sending ? _submit : null,
-            child: Text(_sending ? 'Submitting…' : 'Submit answers'),
-          ),
-        ),
+        Expanded(flex: 2, child: ActionButton(label: 'Submit answers', icon: Icons.send_rounded, kind: ActionKind.primary, busy: _sending, onTap: _allAnswered ? _submit : null)),
       ]),
     ];
   }
@@ -1260,9 +1350,12 @@ class _QuestionCardState extends State<_QuestionCard> {
     final multi = q['multiSelect'] == true;
     final sel = _selected[i] ?? const <String>{};
     final options = ((q['options'] as List?) ?? []).cast<Map>();
+    final last = single || i == _qs.length - 1;
+    final otherOpen = _otherOpen.contains(i) || _otherFor(i).text.isNotEmpty;
     return [
       if (single && '${q['header'] ?? ''}'.isNotEmpty) _QHeader('${q['header']}'),
       Text('${q['question']}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+      if (multi) const Padding(padding: EdgeInsets.only(top: 2), child: Text('Pick any that apply', style: TextStyle(fontSize: 12, color: RiftColors.textDim))),
       const SizedBox(height: 10),
       for (var n = 0; n < options.length; n++)
         Padding(
@@ -1276,31 +1369,60 @@ class _QuestionCardState extends State<_QuestionCard> {
             onTap: () => _pick(i, q, '${options[n]['label']}'),
           ),
         ),
-      const SizedBox(height: 2),
-      TextField(
-        controller: _otherFor(i),
-        textInputAction: TextInputAction.next,
-        onChanged: (v) {
-          if (v.trim().isNotEmpty) setState(() => _selected[i]?.clear());
-        },
-        onSubmitted: (v) {
-          if (v.trim().isNotEmpty) _next();
-        },
-        decoration: const InputDecoration(hintText: 'Other… type your own answer'),
-      ),
-      const SizedBox(height: 12),
-      Row(children: [
-        if (!single && i > 0) ...[
-          OutlinedButton(onPressed: () => setState(() => _tab = i - 1), child: const Text('Back')),
-          const SizedBox(width: 8),
-        ],
-        Expanded(
-          child: FilledButton(
-            onPressed: _answered(i) && !_sending ? _next : null,
-            child: Text(single ? (_sending ? 'Submitting…' : 'Submit') : 'Next'),
+      if (otherOpen)
+        TextField(
+          controller: _otherFor(i),
+          autofocus: _otherFor(i).text.isEmpty,
+          textInputAction: TextInputAction.next,
+          textCapitalization: TextCapitalization.sentences,
+          onChanged: (v) {
+            if (v.trim().isNotEmpty) setState(() => _selected[i]?.clear());
+          },
+          onSubmitted: (v) {
+            if (v.trim().isNotEmpty) _next();
+          },
+          decoration: const InputDecoration(hintText: 'Type your own answer'),
+        )
+      else
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _otherOpen.add(i)),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: RiftColors.border)),
+              child: const Row(children: [
+                Icon(Icons.edit_outlined, size: 16, color: RiftColors.textDim),
+                SizedBox(width: 10),
+                Text('Type your own answer', style: TextStyle(color: RiftColors.textDim)),
+              ]),
+            ),
           ),
         ),
-      ]),
+      // Single-choice picks move on by themselves; the button is for multi-select and typed answers.
+      if (multi || otherOpen || (!single && _answered(i))) ...[
+        const SizedBox(height: 12),
+        Row(children: [
+          if (!single && i > 0) ...[
+            Expanded(child: ActionButton(label: 'Back', kind: ActionKind.outlined, onTap: () => setState(() => _tab = i - 1))),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            flex: 2,
+            child: ActionButton(
+              label: single ? 'Submit' : (last ? 'Review' : 'Next'),
+              icon: single ? Icons.send_rounded : Icons.arrow_forward_rounded,
+              kind: ActionKind.primary,
+              busy: _sending,
+              onTap: _answered(i) ? _next : null,
+            ),
+          ),
+        ]),
+      ] else if (!single && i > 0) ...[
+        const SizedBox(height: 12),
+        Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => setState(() => _tab = i - 1), icon: const Icon(Icons.arrow_back_rounded, size: 16), label: const Text('Back'))),
+      ],
     ];
   }
 }
@@ -1360,39 +1482,55 @@ class _QOption extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   @override
-  Widget build(BuildContext context) => Material(
-    color: selected ? RiftColors.accent.withValues(alpha: 0.18) : RiftColors.sidebar,
-    borderRadius: BorderRadius.circular(8),
-    child: InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: onTap,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          border: Border.all(color: selected ? RiftColors.accent : RiftColors.border),
-          borderRadius: BorderRadius.circular(8),
+  Widget build(BuildContext context) {
+    final recommended = _recommended.hasMatch(label);
+    final shown = label.replaceFirst(_recommended, '');
+    return Material(
+      color: selected ? RiftColors.accent.withValues(alpha: 0.18) : RiftColors.panel,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            border: Border.all(color: selected ? RiftColors.accent : (recommended ? RiftColors.accent.withValues(alpha: 0.45) : RiftColors.border)),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(
+              width: 26,
+              child: multi
+                  ? Icon(selected ? Icons.check_box : Icons.check_box_outline_blank, size: 18, color: selected ? RiftColors.accentText : RiftColors.textDim)
+                  : Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 18, color: selected ? RiftColors.accentText : RiftColors.textDim),
+            ),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, runSpacing: 4, children: [
+                  Text(shown, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14.5)),
+                  if (recommended)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(color: RiftColors.accentSoft, borderRadius: BorderRadius.circular(20)),
+                      child: const Text('Recommended', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: RiftColors.accentText)),
+                    ),
+                ]),
+                if (description != null && description!.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(description!, style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim)),
+                ],
+              ]),
+            ),
+          ]),
         ),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(
-            width: 22,
-            child: multi
-                ? Icon(selected ? Icons.check_box : Icons.check_box_outline_blank, size: 18, color: selected ? RiftColors.accentText : RiftColors.textDim)
-                : Text('$index', style: const TextStyle(fontFamily: monoFont, fontSize: 12, color: RiftColors.textDim)),
-          ),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
-              if (description != null && description!.isNotEmpty) ...[
-                const SizedBox(height: 2),
-                Text(description!, style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim)),
-              ],
-            ]),
-          ),
-        ]),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _TurnResult extends StatelessWidget {

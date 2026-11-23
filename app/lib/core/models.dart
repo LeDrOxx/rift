@@ -22,7 +22,7 @@ class RiftEvent {
 }
 
 class ProjectInfo {
-  ProjectInfo({required this.path, required this.name, required this.kind, this.branch, this.dirty, this.lastOpened, this.source});
+  ProjectInfo({required this.path, required this.name, required this.kind, this.branch, this.dirty, this.lastOpened, this.source, this.lastSessionId});
   final String path;
   final String name;
   final String kind;
@@ -30,6 +30,7 @@ class ProjectInfo {
   final bool? dirty;
   final int? lastOpened;
   final String? source;
+  final String? lastSessionId;
 
   factory ProjectInfo.fromJson(Map<String, dynamic> j) => ProjectInfo(
         path: j['path'] as String,
@@ -39,6 +40,7 @@ class ProjectInfo {
         dirty: j['dirty'] as bool?,
         lastOpened: (j['lastOpened'] as num?)?.toInt(),
         source: j['source'] as String?,
+        lastSessionId: j['lastSessionId'] as String?,
       );
 
   String get shortPath => path.replaceFirst(RegExp(r'^/Users/[^/]+'), '~');

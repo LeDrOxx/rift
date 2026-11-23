@@ -64,6 +64,7 @@ class RiftClient extends ChangeNotifier {
   final _calls = <int, Completer<dynamic>>{};
   final _events = StreamController<RiftEvent>.broadcast();
   final _signals = StreamController<Map<String, dynamic>>.broadcast();
+  final _notes = StreamController<({String method, Map<String, dynamic> params})>.broadcast();
   int _lastSeq = 0;
   int _attempt = 0;
   Timer? _retry;
@@ -77,6 +78,8 @@ class RiftClient extends ChangeNotifier {
 
   Stream<RiftEvent> get events => _events.stream;
   Stream<Map<String, dynamic>> get webrtcSignals => _signals.stream;
+  /// Other per-connection notifications (`term.data`, `term.exit`).
+  Stream<({String method, Map<String, dynamic> params})> get notifications => _notes.stream;
   bool get connected => state == ConnState.connected;
 
   Future<void> start() async {
@@ -160,6 +163,8 @@ class RiftClient extends ChangeNotifier {
         _events.add(ev);
       case 'webrtc.signal':
         _signals.add(Map<String, dynamic>.from(m['params'] as Map));
+      case final String method when m['params'] is Map:
+        _notes.add((method: method, params: Map<String, dynamic>.from(m['params'] as Map)));
     }
   }
 
@@ -195,6 +200,19 @@ class RiftClient extends ChangeNotifier {
 
   void setForeground(bool fg) {
     _foreground = fg;
+    if (fg && connected) {
+      // After iOS suspends the app the socket can look open while it's dead: a quick round trip
+      // proves it, and a timeout drops it so we reconnect and replay what was missed.
+      final ch = _ch;
+      unawaited(call('app.visibility', {'foreground': true}, const Duration(seconds: 5)).then((_) => null, onError: (Object _) {
+        if (identical(_ch, ch) && state == ConnState.connected) {
+          unawaited(ch?.sink.close());
+          _onClosed();
+          reconnectNow();
+        }
+      }));
+      return;
+    }
     if (connected) unawaited(call('app.visibility', {'foreground': fg}).catchError((_) => null));
     if (fg) reconnectNow();
   }
@@ -233,6 +251,7 @@ class RiftClient extends ChangeNotifier {
     _close();
     _events.close();
     _signals.close();
+    _notes.close();
     super.dispose();
   }
 

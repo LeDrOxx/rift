@@ -24,6 +24,7 @@ import type { Notifier } from './notify.js';
 import type { QuotaGuard } from './quota.js';
 import { bashMayWrite, patchFromInput, patchFromResult, patchFromUnified, type FilePatch } from './patch.js';
 import { RpcError } from './rpcError.js';
+import { homeDir } from './paths.js';
 import { toolEnv } from './proc.js';
 import { claudeAvailable, claudeExecOption } from './claudeBin.js';
 
@@ -148,6 +149,9 @@ interface Pending {
   toolName: string;
 }
 
+/** Modes a plan can be approved into (not `plan` itself). */
+const PLAN_EXIT_MODES: readonly PermissionModeSetting[] = ['default', 'acceptEdits', 'auto'];
+
 export type SessionState = 'starting' | 'idle' | 'running' | 'waiting' | 'closed';
 
 export interface SessionSummary {
@@ -180,6 +184,11 @@ export interface TurnHooks {
 
 export class Session {
   readonly id: string;
+  /**
+   * A free chat in the home folder rather than a project. No working-tree snapshots there: `git
+   * add -A` over all of ~ (a dotfiles repo, say) would be slow and pointless.
+   */
+  readonly general: boolean;
   sdkSessionId?: string;
   state: SessionState = 'starting';
   model?: string;
@@ -202,6 +211,7 @@ export class Session {
     opts: { id?: string; resumeSdkId?: string },
   ) {
     this.id = opts.id ?? randomUUID();
+    this.general = project === homeDir();
     this.sdkSessionId = opts.resumeSdkId;
     this.model = mgr.cfg.model;
     this.effort = mgr.cfg.effort;
@@ -210,6 +220,16 @@ export class Session {
 
   private publish(type: string, data: unknown): void {
     this.mgr.bus.publish(type, data, { sessionId: this.id, project: this.project });
+  }
+
+  /** Where a notification about this session opens in the phone app. */
+  private link(): string {
+    return this.general ? `rift://chat?session=${this.id}` : `rift://w/${encodeURIComponent(this.project)}/chat?session=${this.id}`;
+  }
+
+  /** Generic notification body: the folder name, or "Chat" for a free chat. */
+  private place(): string {
+    return this.general ? 'Chat' : basename(this.project);
   }
 
   /**
@@ -290,7 +310,7 @@ export class Session {
     // Read attachments up front so a bad path or upload fails the send instead of reaching Claude.
     const attached = files.slice(0, MAX_ATTACHMENTS).map((f) => git.readAttachment(this.project, f));
     const phone = uploadBlocks(images, uploads);
-    if (this.state !== 'running' && this.state !== 'waiting') {
+    if (!this.general && this.state !== 'running' && this.state !== 'waiting') {
       this.beforeTree = await git.snapshot(this.project).catch(() => undefined);
     }
     const content: any[] = [...phone.blocks];
@@ -415,7 +435,7 @@ export class Session {
 
   private async beforeBash(input: unknown, id: string | undefined): Promise<HookJSONOutput> {
     const cmd = String((input as any)?.tool_input?.command ?? '');
-    if (id && bashMayWrite(cmd)) {
+    if (id && !this.general && bashMayWrite(cmd)) {
       const snap = git.snapshot(this.project).catch(() => undefined);
       this.bashBefore.set(id, snap);
       await snap;
@@ -475,10 +495,10 @@ export class Session {
       }
       this.setState('waiting');
       const title = kind === 'question' ? 'Claude has a question' : kind === 'plan' ? 'Plan ready for review' : 'Claude needs approval';
-      const click = `rift://w/${encodeURIComponent(this.project)}/chat?session=${this.id}`;
-      void this.mgr.notifier.send({ title, body: basename(this.project), click, tags: ['bell'], priority: 4 });
+      const click = this.link();
+      void this.mgr.notifier.send({ title, body: this.place(), click, tags: ['bell'], priority: 4 });
       p.reminder = setTimeout(() => {
-        void this.mgr.notifier.send({ title: `Still waiting: ${title.toLowerCase()}`, body: basename(this.project), click, priority: 4 });
+        void this.mgr.notifier.send({ title: `Still waiting: ${title.toLowerCase()}`, body: this.place(), click, priority: 4 });
       }, PERMISSION_REMINDER_MS);
       p.reminder.unref();
     });
@@ -494,7 +514,11 @@ export class Session {
     return true;
   }
 
-  respondPermission(id: string, decision: 'allow' | 'always' | 'deny', message?: string): void {
+  /**
+   * `mode` (plans only) is the permission mode Claude continues in once the plan is approved, like
+   * Claude Code's "Yes, and auto-accept edits" / "Yes, and manually approve edits".
+   */
+  respondPermission(id: string, decision: 'allow' | 'always' | 'deny', message?: string, mode?: string): void {
     const p = this.pending.get(id);
     if (!p || p.kind === 'question') throw new RpcError('NOT_FOUND', 'No such pending request');
     if (decision === 'deny') {
@@ -502,11 +526,19 @@ export class Session {
       this.settle(id, { behavior: 'deny', message: message?.trim() || 'The user denied this from Rift.' });
       return;
     }
-    this.settle(id, {
-      behavior: 'allow',
-      updatedInput: p.input,
-      updatedPermissions: decision === 'always' ? p.suggestions : undefined,
-    });
+    let updatedPermissions = decision === 'always' ? p.suggestions : undefined;
+    if (p.kind === 'plan' && mode !== undefined) {
+      if (!PLAN_EXIT_MODES.includes(mode as PermissionModeSetting)) throw new RpcError('BAD_MODE', `Unknown mode ${mode}`);
+      updatedPermissions = [{ type: 'setMode', mode: mode as PermissionModeSetting, destination: 'session' }];
+    }
+    this.settle(id, { behavior: 'allow', updatedInput: p.input, updatedPermissions });
+  }
+
+  /** The user skipped a question: Claude carries on without an answer. */
+  declineQuestion(id: string): void {
+    const p = this.pending.get(id);
+    if (!p || p.kind !== 'question') throw new RpcError('NOT_FOUND', 'No such question');
+    this.settle(id, { behavior: 'deny', message: 'The user skipped this question; continue with your best judgment.' });
   }
 
   answerQuestion(id: string, answers: Record<string, string>): void {
@@ -648,8 +680,8 @@ export class Session {
     }
     void this.mgr.notifier.send({
       title: 'Claude finished',
-      body: `${basename(this.project)}${changed.length ? ` · ${changed.length} file${changed.length === 1 ? '' : 's'} changed` : ''}`,
-      click: `rift://w/${encodeURIComponent(this.project)}/chat?session=${this.id}`,
+      body: `${this.place()}${changed.length ? ` · ${changed.length} file${changed.length === 1 ? '' : 's'} changed` : ''}`,
+      click: this.link(),
       tags: ['white_check_mark'],
     });
     this.mgr.hooks.onTurnEnd?.(this, changed);

@@ -76,13 +76,23 @@ export interface PairedDevice {
 
 export interface Connection {
   id: string;
-  client: 'phone' | 'vscode';
+  client: 'phone' | 'vscode' | 'jetbrains' | 'desktop';
   deviceId?: string;
   deviceName?: string;
   connectedAt: number;
   viaTailnet: boolean;
   rttMs?: number;
   foreground: boolean;
+}
+
+/** A chat with Claude in the home folder (no project), started from the phone or here. */
+export interface FreeChat {
+  id: string;
+  sdkSessionId?: string;
+  title?: string;
+  state: string;
+  updatedAt: number;
+  origin: 'rift' | 'desk';
 }
 
 export interface StreamPeer {
@@ -176,4 +186,9 @@ export interface RiftApi {
   onAgent(cb: (a: AgentInfo) => void): () => void;
   /** Main asks the renderer to show a view (tray menu items). */
   onNavigate(cb: (view: string) => void): () => void;
+  chats(): Promise<FreeChat[]>;
+  openChat(sessionId?: string): Promise<void>;
+  continueInTerminal(sessionId: string, sdkSessionId: string): Promise<void>;
+  /** The free chats changed (a reply arrived, a chat started or stopped). */
+  onChatsChanged(cb: () => void): () => void;
 }

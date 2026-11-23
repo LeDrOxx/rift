@@ -1,0 +1,34 @@
+/* The VS Code theme variables the shared chat UI reads, in Rift's dark palette. */
+:root {
+  --vscode-foreground: #eceaf2;
+  --vscode-descriptionForeground: #9d9ba9;
+  --vscode-errorForeground: #ef6b6b;
+  --vscode-editorWarning-foreground: #e0b341;
+  --vscode-textLink-foreground: #a9ace6;
+  --vscode-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --vscode-font-size: 13px;
+  --vscode-editor-font-family: Menlo, Consolas, "SF Mono", monospace;
+  --vscode-editor-background: #16161a;
+  --vscode-sideBar-background: #1d1d22;
+  --vscode-editorWidget-background: #1d1d22;
+  --vscode-editorWidget-border: #303038;
+  --vscode-widget-border: #303038;
+  --vscode-panel-border: #303038;
+  --vscode-input-background: #25252b;
+  --vscode-input-border: #303038;
+  --vscode-input-foreground: #eceaf2;
+  --vscode-input-placeholderForeground: #75737f;
+  --vscode-list-hoverBackground: #25252b;
+  --vscode-toolbar-hoverBackground: rgba(255, 255, 255, 0.07);
+  --vscode-editor-inactiveSelectionBackground: #3a3d41;
+  --vscode-textCodeBlock-background: #25252b;
+  --vscode-terminal-background: #16161a;
+  --vscode-terminal-foreground: #eceaf2;
+  --vscode-diffEditor-insertedLineBackground: rgba(72, 176, 110, 0.15);
+  --vscode-diffEditor-removedLineBackground: rgba(210, 86, 74, 0.16);
+  --vscode-gitDecoration-addedResourceForeground: #7fc89a;
+  --vscode-gitDecoration-modifiedResourceForeground: #e2c08d;
+  --vscode-gitDecoration-deletedResourceForeground: #e5776b;
+  --vscode-testing-iconPassed: #73c991;
+}
+html, body { margin: 0; height: 100%; background: var(--vscode-editor-background); color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); }

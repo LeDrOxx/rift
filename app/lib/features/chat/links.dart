@@ -12,16 +12,17 @@ const fileScheme = 'riftfile:';
 /// Opens a link from the chat. Web and app links go to the installed app or the browser
 /// (universal links / App Links open e.g. ClickUp when it's installed); file references open a
 /// preview sheet over the chat.
-Future<void> openLink(BuildContext context, ChatController chat, String href) async {
+/// Without a [chat] (a Markdown file shown outside a conversation) file references do nothing.
+Future<void> openLink(BuildContext context, ChatController? chat, String href) async {
   href = href.trim();
   if (href.isEmpty) return;
-  if (href.startsWith(fileScheme)) return openFileRef(context, chat, Uri.decodeComponent(href.substring(fileScheme.length)));
+  if (href.startsWith(fileScheme)) return chat == null ? null : openFileRef(context, chat, Uri.decodeComponent(href.substring(fileScheme.length)));
   final uri = Uri.tryParse(href);
   final scheme = uri?.scheme.toLowerCase() ?? '';
   // No scheme (or a one-letter "scheme" like C:): a path in the project.
   // `main.dart:12` parses with scheme "main.dart".
-  if (uri == null || scheme.length < 2 || scheme.contains('.')) return openFileRef(context, chat, href);
-  if (scheme == 'file') return openFileRef(context, chat, uri.toFilePath());
+  if (uri == null || scheme.length < 2 || scheme.contains('.')) return chat == null ? null : openFileRef(context, chat, href);
+  if (scheme == 'file') return chat == null ? null : openFileRef(context, chat, uri.toFilePath());
   if (scheme == 'javascript' || scheme == 'data' || scheme == 'blob') return;
   var ok = false;
   try {

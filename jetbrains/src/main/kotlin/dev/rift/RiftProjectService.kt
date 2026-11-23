@@ -31,6 +31,7 @@ import com.intellij.openapi.vcs.changes.actions.diff.ShowDiffAction
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.testFramework.LightVirtualFile
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
@@ -588,6 +589,15 @@ class RiftProjectService(val project: Project) : Disposable {
                     "rift.setup.claudeLogin" -> Desktop.claudeLogin(project)
                     "rift.openDesktop" -> Desktop.openDesktop(project)
                     "rift.reconnect" -> client.reconnectNow()
+                }
+            }
+            "openPlan" -> {
+                // The plan in an editor tab (rendered by the Markdown plugin when it's installed).
+                val markdown = m.get("markdown")?.asString ?: return
+                ApplicationManager.getApplication().invokeLater {
+                    if (project.isDisposed) return@invokeLater
+                    val file = LightVirtualFile("Plan.md", markdown)
+                    FileEditorManager.getInstance(project).openFile(file, true)
                 }
             }
             "openFile" -> {

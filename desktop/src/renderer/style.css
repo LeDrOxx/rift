@@ -648,3 +648,14 @@ dd {
 .usage-fill.crit {
   background: var(--err);
 }
+
+/* Chats view */
+.chat-list { display: flex; flex-direction: column; }
+.chat-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.chat-row:first-child { border-top: 0; }
+.chat-main { flex: 1; min-width: 0; }
+.chat-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; }
+.small { font-size: 12px; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #a9ace6; flex: none; animation: live-pulse 1.1s ease-in-out infinite alternate; }
+.live-dot.waiting { background: #e0b341; }
+@keyframes live-pulse { from { opacity: 0.35; } to { opacity: 1; } }

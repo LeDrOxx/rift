@@ -6,6 +6,7 @@ import qrcode from 'qrcode-generator';
 import { adminRequest } from '../../../shared/agentLocal';
 import type { AgentInfo, AppInfo, PairLink, PreviewCheckResult, PreviewTarget, SetupStep, Settings } from '../common/api';
 import { AgentController } from './agent';
+import { DesktopChat, registerChatIpc } from './chat';
 import { diagnosticsReport, redact } from './diagnostics';
 import { LogTail } from './logs';
 import { Updater } from './updater';
@@ -34,6 +35,14 @@ const steps = new Map<string, SetupStep>();
 let win: BrowserWindow | undefined;
 let tray: Tray | undefined;
 let quitting = false;
+/** Free chats: the Chats view and the chat window. Changes are throttled to one refresh a second. */
+let chatsTimer: NodeJS.Timeout | undefined;
+const chat = new DesktopChat(() => {
+  chatsTimer ??= setTimeout(() => {
+    chatsTimer = undefined;
+    send('chats:changed', null);
+  }, 1000);
+});
 
 // ---- small persisted state (userData/state.json) ----------------------------------------------
 
@@ -395,6 +404,10 @@ function registerIpc(): void {
     }
     return settings();
   });
+  handle('chats', () => chat.list());
+  handle('chats:open', (id: unknown) => chat.open(typeof id === 'string' && id ? id : undefined));
+  handle('chats:terminal', (id: unknown, sdk: unknown) => chat.continueInTerminal(String(id), String(sdk)));
+  registerChatIpc(chat);
   handle('update', () => updater.state);
   handle('update:check', () => updater.check());
   handle('update:install', () => {
@@ -407,7 +420,10 @@ function registerIpc(): void {
 
 app.on('second-instance', () => showWindow());
 app.on('activate', () => showWindow());
-app.on('before-quit', () => (quitting = true));
+app.on('before-quit', () => {
+  quitting = true;
+  chat.dispose();
+});
 // Keep running in the tray with every window closed.
 app.on('window-all-closed', () => undefined);
 

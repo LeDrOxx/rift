@@ -37,6 +37,8 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   ChatController? _chat;
   String? _error;
   TurnRange? _turn;
+  /// Uncommitted files, shown as a badge on the Changes tab.
+  int _changedCount = 0;
   String? _navDevice;
   /// Which preview shows when the preview mode is "both" (`device` or `browser`).
   String _previewKind = 'device';
@@ -224,7 +226,14 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                         _tab = 1;
                       }),
                     ),
-                  ChangesTab(project: info.path, turn: _turn, onClearTurn: () => setState(() => _turn = null)),
+                  ChangesTab(
+                    project: info.path,
+                    turn: _turn,
+                    onClearTurn: () => setState(() => _turn = null),
+                    onCount: (n) {
+                      if (mounted && n != _changedCount) setState(() => _changedCount = n);
+                    },
+                  ),
                   _preview(info, mode),
                 ]),
         ),
@@ -234,7 +243,11 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: [
           const NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'Chat'),
-          const NavigationDestination(icon: Icon(Icons.difference_outlined), selectedIcon: Icon(Icons.difference), label: 'Changes'),
+          NavigationDestination(
+            icon: Badge(label: Text(_changedCount > 99 ? '99+' : '$_changedCount'), isLabelVisible: _changedCount > 0, child: const Icon(Icons.difference_outlined)),
+            selectedIcon: Badge(label: Text(_changedCount > 99 ? '99+' : '$_changedCount'), isLabelVisible: _changedCount > 0, child: const Icon(Icons.difference)),
+            label: 'Changes',
+          ),
           NavigationDestination(
             icon: Icon(web ? Icons.web_outlined : Icons.phone_iphone_outlined),
             selectedIcon: Icon(web ? Icons.web : Icons.phone_iphone),

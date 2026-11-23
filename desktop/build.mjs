@@ -6,6 +6,10 @@ import { copyFileSync, mkdirSync } from 'node:fs';
 const watch = process.argv.includes('--watch');
 mkdirSync('dist/renderer', { recursive: true });
 for (const f of ['index.html', 'style.css']) copyFileSync(`src/renderer/${f}`, `dist/renderer/${f}`);
+// The chat window reuses the VS Code / JetBrains chat UI (vscode/webview) with a Rift theme.
+mkdirSync('dist/chat', { recursive: true });
+for (const f of ['chat.html', 'theme.css']) copyFileSync(`src/chat/${f}`, `dist/chat/${f}`);
+copyFileSync('../vscode/webview/style.css', 'dist/chat/style.css');
 const common = { bundle: true, sourcemap: true, logLevel: 'info', minify: !watch };
 const ctxs = await Promise.all([
   esbuild.context({
@@ -19,6 +23,8 @@ const ctxs = await Promise.all([
     define: { __UPDATE_URL__: JSON.stringify(process.env.RIFT_UPDATE_URL ?? '') },
   }),
   esbuild.context({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.js', platform: 'node', format: 'cjs', target: 'node22', external: ['electron'] }),
+  esbuild.context({ ...common, entryPoints: ['src/preload/chat-preload.ts'], outfile: 'dist/chat-preload.js', platform: 'node', format: 'cjs', target: 'node22', external: ['electron'] }),
+  esbuild.context({ ...common, entryPoints: ['../vscode/webview/main.ts'], outfile: 'dist/chat/webview.js', platform: 'browser', format: 'iife', target: 'chrome130' }),
   esbuild.context({
     ...common,
     entryPoints: ['src/renderer/app.tsx'],

@@ -131,7 +131,7 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
   RegExpMatch? _mention() {
     final v = widget.controller.value;
     final cursor = v.selection.isValid ? v.selection.baseOffset : v.text.length;
-    if (cursor < 0 || cursor > v.text.length) return null;
+    if (cursor < 0 || cursor > v.text.length || !widget.chat.filesAllowed) return null;
     return _mentionRe.firstMatch(v.text.substring(0, cursor));
   }
 
@@ -186,7 +186,7 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
     final choice = await showModalBottomSheet<_AttachSource>(
       context: context,
       useSafeArea: true,
-      builder: (_) => _AttachSheet(clipHasImage: _clipHasImage),
+      builder: (_) => _AttachSheet(clipHasImage: _clipHasImage, projectFiles: widget.chat.filesAllowed),
     );
     if (!mounted) return;
     switch (choice) {
@@ -625,8 +625,10 @@ class AttachmentPill extends StatelessWidget {
 enum _AttachSource { project, photos, camera, files, paste }
 
 class _AttachSheet extends StatelessWidget {
-  const _AttachSheet({required this.clipHasImage});
+  const _AttachSheet({required this.clipHasImage, this.projectFiles = true});
   final bool clipHasImage;
+  /// False in a free chat (no project to pick files from).
+  final bool projectFiles;
   @override
   Widget build(BuildContext context) {
     Widget tile(_AttachSource s, IconData icon, String title, String subtitle) => ListTile(
@@ -640,7 +642,7 @@ class _AttachSheet extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const _SheetTitle('ATTACH'),
-        tile(_AttachSource.project, Icons.folder_outlined, 'Project files', 'Files and folders on your ${Host.word}'),
+        if (projectFiles) tile(_AttachSource.project, Icons.folder_outlined, 'Project files', 'Files and folders on your ${Host.word}'),
         tile(_AttachSource.photos, Icons.photo_library_outlined, 'Photos', 'Screenshots and pictures from this phone'),
         tile(_AttachSource.camera, Icons.photo_camera_outlined, 'Camera', 'Take a photo'),
         tile(_AttachSource.files, Icons.upload_file_outlined, 'Files on this phone', 'Images, PDFs and text files'),

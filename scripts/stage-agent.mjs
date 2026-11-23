@@ -9,7 +9,7 @@
 // usage: node scripts/stage-agent.mjs --target win32-x64|darwin-arm64|darwin-x64|linux-x64|linux-arm64 --out <dir>
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,6 +78,21 @@ const addon = existsSync(ndc) ? readdirSync(ndc) : [];
 // Names carry an ABI suffix: win32-x64-msvc, linux-x64-gnu, darwin-arm64.
 const mine = (d) => d === `${os}-${cpu}` || d.startsWith(`${os}-${cpu}-`);
 if (!addon.some(mine)) throw new Error(`node-datachannel has no prebuilt package for ${os}-${cpu} (found: ${addon.join(', ') || 'none'})`);
+// node-pty (the phone's Terminal) ships prebuilds for macOS and Windows inside its package. Linux
+// has none (it would need node-gyp), so the agent just leaves the terminal capability out there.
+if (os !== 'linux') {
+  const pre = join(out, 'agent', 'node_modules', 'node-pty', 'prebuilds', `${os}-${cpu}`);
+  if (!existsSync(join(pre, os === 'win32' ? 'conpty.node' : 'pty.node'))) throw new Error(`node-pty has no prebuild for ${os}-${cpu}`);
+  // --ignore-scripts skips node-pty's postinstall, which would make spawn-helper executable.
+  if (os === 'darwin') chmodSync(join(pre, 'spawn-helper'), 0o755);
+}
+
+// macOS temperature helper (agent/native/rift-sensors.swift), built for the target arch.
+if (os === 'darwin') {
+  mkdirSync(join(out, 'agent', 'bin'), { recursive: true });
+  const arch = cpu === 'arm64' ? 'arm64' : 'x86_64';
+  sh('/usr/bin/swiftc', ['-O', '-target', `${arch}-apple-macos13`, join(agentSrc, 'native', 'rift-sensors.swift'), '-o', join(out, 'agent', 'bin', 'rift-sensors')]);
+}
 
 // 4. Node.js runtime, verified against the release's SHASUMS256.txt.
 const base = `https://nodejs.org/dist/${NODE_VERSION}`;

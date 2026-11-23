@@ -14,6 +14,7 @@ type FromView =
   | { t: 'ready' }
   | { t: 'rpc'; id: number; method: string; params?: Record<string, unknown> }
   | { t: 'openFile'; path: string }
+  | { t: 'openPlan'; markdown: string }
   | { t: 'openFileRef'; ref: string }
   | { t: 'openChange'; path: string }
   | { t: 'notify'; level: 'info' | 'error'; text: string }
@@ -255,6 +256,13 @@ class ChatPanel {
       case 'copy':
         await vscode.env.clipboard.writeText(m.text);
         return;
+      case 'openPlan': {
+        // The plan as a rendered Markdown preview in its own editor tab, easier to read than the card.
+        if (typeof m.markdown !== 'string') return;
+        const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: m.markdown });
+        await vscode.commands.executeCommand('markdown.showPreview', doc.uri).then(undefined, () => vscode.window.showTextDocument(doc, { preview: true }));
+        return;
+      }
       case 'command':
         // Only the setup / reconnect actions the panel offers (Claude setup screen, offline banner).
         if (VIEW_COMMANDS.has(m.id)) await vscode.commands.executeCommand(m.id);

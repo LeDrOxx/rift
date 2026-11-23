@@ -116,6 +116,12 @@ class ChatController extends ChangeNotifier {
 
   String? knownPath(String name) => _paths[name];
 
+  /// A free chat in the computer's home folder rather than a project.
+  bool get general => Host.home != null && project == Host.home;
+
+  /// Project files can be searched and attached (not in a free chat: home is too big and private).
+  bool get filesAllowed => !general;
+
   void _notePath(Object? p) {
     if (p is! String || p.isEmpty) return;
     var rel = p;
@@ -166,17 +172,45 @@ class ChatController extends ChangeNotifier {
     });
     await _loadTranscript();
     try {
-      final s = await client.call('session.open', {'id': sessionId}) as Map;
-      state = s['state'] as String? ?? state;
-      if (s['settings'] is Map) _applySettings(Map<String, dynamic>.from(s['settings'] as Map));
-      for (final p in (s['pending'] as List? ?? [])) {
-        final m = Map<String, dynamic>.from(p as Map);
-        _apply(RiftEvent(seq: 0, ts: 0, type: m['type'] as String, sessionId: sessionId, data: m));
-      }
-      notifyListeners();
+      _applyOpen(await client.call('session.open', {'id': sessionId}) as Map);
     } catch (_) {}
+    _wasConnected = client.connected;
+    client.addListener(_onConnChanged);
     // Display names for the composer's model chip (best effort; the label falls back to prettyModel).
     unawaited(loadModels().catchError((Object _) {}));
+  }
+
+  bool _wasConnected = false;
+
+  /// `session.state` is transient, so a phone that was asleep or offline when the turn ended never
+  /// hears `idle`. On every reconnect (after the missed durable events replay) read the live state
+  /// again, so the chat doesn't stay stuck on "working".
+  void _onConnChanged() {
+    final now = client.connected;
+    if (now && !_wasConnected) unawaited(_resync());
+    _wasConnected = now;
+  }
+
+  Future<void> _resync() async {
+    try {
+      _applyOpen(await client.call('session.open', {'id': sessionId}) as Map);
+    } catch (_) {}
+  }
+
+  /// Applies a `session.open` reply: live state, composer settings and pending prompts.
+  void _applyOpen(Map s) {
+    state = s['state'] as String? ?? state;
+    if (s['settings'] is Map) _applySettings(Map<String, dynamic>.from(s['settings'] as Map));
+    for (final p in (s['pending'] as List? ?? [])) {
+      final m = Map<String, dynamic>.from(p as Map);
+      _apply(RiftEvent(seq: 0, ts: 0, type: m['type'] as String, sessionId: sessionId, data: m));
+    }
+    if (!busy && _streaming != null) {
+      // The final message was missed while away: keep what streamed in, but stop the cursor.
+      _streaming!.streaming = false;
+      _streaming = null;
+    }
+    notifyListeners();
   }
 
   /// The conversation so far comes from Claude Code's own transcript, so turns typed in VS Code or
@@ -456,9 +490,12 @@ class ChatController extends ChangeNotifier {
     return client.call('session.interrupt', {'id': sessionId});
   }
 
-  Future<void> respond(ChatItem it, String decision, {String? message}) async {
-    await client.call('permission.respond', {'sessionId': sessionId, 'id': it.id, 'decision': decision, 'message': ?message});
+  /// `mode` (plans) is the permission mode Claude continues in after approval. [outcome] is what
+  /// the card shows once decided ("Approved · Auto mode", "Feedback sent"…).
+  Future<void> respond(ChatItem it, String decision, {String? message, String? mode, String? outcome}) async {
+    await client.call('permission.respond', {'sessionId': sessionId, 'id': it.id, 'decision': decision, 'message': ?message, 'mode': ?mode});
     it.resolution = decision == 'deny' ? 'deny' : 'allow';
+    if (outcome != null) it.data = {...it.data, 'outcome': outcome};
     notifyListeners();
   }
 
@@ -466,12 +503,35 @@ class ChatController extends ChangeNotifier {
     await client.call('question.answer', {'sessionId': sessionId, 'id': it.id, 'answers': answers});
     it.resolution = 'allow';
     it.data = {...it.data, 'answers': answers};
+    // The AskUserQuestion row shows the answers from here on (and after reopening, from its
+    // result), so the card itself can step aside instead of repeating them.
+    final row = _openQuestionRow();
+    if (row != null) row.data = {...row.data, 'answers': answers};
     notifyListeners();
   }
+
+  /// Skips a question: Claude continues with its best judgment.
+  Future<void> declineQuestion(ChatItem it) async {
+    await client.call('question.decline', {'sessionId': sessionId, 'id': it.id});
+    it.resolution = 'deny';
+    notifyListeners();
+  }
+
+  /// The newest AskUserQuestion tool row still waiting for its result.
+  ChatItem? _openQuestionRow() {
+    for (final i in items.reversed) {
+      if (i.kind == ItemKind.tool && i.text == 'AskUserQuestion' && !i.done) return i;
+    }
+    return null;
+  }
+
+  /// True when the chat has an AskUserQuestion row, which shows the answers itself.
+  bool get hasQuestionRow => items.any((i) => i.kind == ItemKind.tool && i.text == 'AskUserQuestion');
 
   @override
   void dispose() {
     speechActive = false;
+    client.removeListener(_onConnChanged);
     _sub?.cancel();
     super.dispose();
   }

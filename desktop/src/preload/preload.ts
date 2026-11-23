@@ -42,6 +42,10 @@ const api: RiftApi = {
   onUpdate: (cb) => on('update', cb),
   onAgent: (cb) => on('agent', cb),
   onNavigate: (cb) => on('navigate', cb),
+  chats: () => invoke('chats'),
+  openChat: (id) => invoke('chats:open', id),
+  continueInTerminal: (id, sdk) => invoke('chats:terminal', id, sdk),
+  onChatsChanged: (cb) => on('chats:changed', cb),
 };
 
 contextBridge.exposeInMainWorld('rift', api);

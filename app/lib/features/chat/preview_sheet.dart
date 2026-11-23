@@ -8,6 +8,7 @@ import '../../core/theme.dart';
 import '../changes/code_view.dart';
 import 'chat_controller.dart';
 import 'edit_diff.dart';
+import 'rich_markdown.dart';
 
 /// Bottom sheets over the chat, so previews never leave the chat tab.
 Future<void> _sheet(BuildContext context, {required String title, String? subtitle, List<Widget> actions = const [], required Widget body}) => showModalBottomSheet<void>(
@@ -188,7 +189,11 @@ class _FilePreviewState extends State<_FilePreview> {
           if (!snap.hasData) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
           final r = snap.data as Map;
           if (r['binary'] == true) return const _Message('Binary file');
-          return CodeView(content: '${r['content']}${r['truncated'] == true ? '\n… (truncated at 1 MB)' : ''}', path: widget.path, line: widget.line, changed: widget.changed);
+          final content = '${r['content']}${r['truncated'] == true ? '\n… (truncated at 1 MB)' : ''}';
+          Widget code() => CodeView(content: content, path: widget.path, line: widget.line, changed: widget.changed);
+          // Markdown opens rendered, unless the preview was asked to show a particular line.
+          if (isMarkdownPath(widget.path) && widget.line == null) return MarkdownFileView(content: content, chat: widget.chat, source: code);
+          return code();
         },
       );
 

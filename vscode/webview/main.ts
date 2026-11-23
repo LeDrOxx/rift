@@ -146,6 +146,8 @@ interface Patch {
 
 const S = {
   project: undefined as string | undefined,
+  /** A free chat in the home folder (Rift Desktop): no project, so no projects.open or file search. */
+  general: false,
   projectName: '',
   conn: 'connecting',
   connError: undefined as string | undefined,
@@ -163,6 +165,8 @@ const S = {
   followHint: undefined as { sessionId: string } | undefined,
   // composer: model / effort / mode pickers and attachments
   settings: { permissionMode: 'auto' } as Settings,
+  /** The user's usual permission mode (agent setting): what a plain "Approve" continues in. */
+  defaultMode: 'auto',
   models: [] as ModelInfo[],
   files: [] as Attachment[],
   images: [] as PastedImage[],
@@ -1120,7 +1124,7 @@ function mentionAt(): { start: number; query: string } | undefined {
 
 async function updateMention(): Promise<void> {
   const at = mentionAt();
-  if (!at || !S.project) {
+  if (!at || !S.project || S.general) {
     if (S.menu === 'mention') closeMenu();
     return;
   }
@@ -1704,45 +1708,143 @@ function toolCard(it: Item): HTMLElement {
   return d;
 }
 
+/** Label shown on a decided permission/plan card. */
+function outcomeLabel(decision: string, plan: boolean, mode?: string, feedback = false): string {
+  if (decision === 'deny') return plan ? (feedback ? 'Feedback sent' : 'Rejected') : 'Denied';
+  if (plan) return `Approved${mode ? ` · ${MODE_LABEL[mode] ?? mode}` : ''}`;
+  return decision === 'always' ? "Allowed · won't ask again" : 'Allowed';
+}
+
+/** A full-width action button: `primary`, `tonal`, `outline`, `danger`, `danger-fill` or `text`. */
+function action(label: string, kind: string, onClick: () => void, opts: { sub?: string; n?: number } = {}): HTMLButtonElement {
+  const b = el('button', `act ${kind}`);
+  const main = el('span', 'act-label', label);
+  if (opts.n !== undefined) b.append(el('span', 'n', String(opts.n)));
+  const col = el('span', 'act-col');
+  col.append(main);
+  if (opts.sub) col.append(el('span', 'act-sub', opts.sub));
+  b.append(col);
+  b.onclick = onClick;
+  return b;
+}
+
+/** Opens the plan in an editor tab (VS Code: Markdown preview; JetBrains: a scratch file). */
+function openPlan(markdown: string): void {
+  host.postMessage({ t: 'openPlan', markdown });
+}
+
 function permissionCard(it: Item): HTMLElement {
   const d = it.data;
   const isPlan = d.kind === 'plan';
+  const plan = String(d.input?.plan ?? '');
   const c = el('div', `card permission${it.resolution ? ' resolved' : ''}`);
-  const head = el('div', 'card-title', isPlan ? 'Plan ready for review' : `Allow ${it.text.startsWith('mcp__') ? toolSummary(it.text, {}) : it.text}?`);
-  if (it.resolution) head.append(el('span', `badge ${it.resolution === 'deny' ? 'deny' : 'allow'}`, it.resolution === 'deny' ? 'Denied' : 'Allowed'));
+  const head = el('div', 'card-title', isPlan ? (it.resolution ? 'Plan' : 'Plan ready for review') : `Allow ${it.text.startsWith('mcp__') ? toolSummary(it.text, {}) : it.text}?`);
+  if (it.resolution) {
+    const label = d.outcome ?? (it.resolution === 'deny' ? (isPlan ? 'Not approved' : 'Denied') : isPlan ? 'Approved' : 'Allowed');
+    head.append(el('span', `status-chip ${it.resolution === 'deny' ? 'deny' : 'allow'}`, label));
+  }
+  if (isPlan) {
+    const open = el('button', 'link open-plan', 'Open full plan');
+    open.title = 'Open the plan in an editor tab';
+    open.onclick = () => openPlan(plan);
+    head.append(open);
+  }
   c.append(head);
   if (isPlan) {
-    const p = el('div', 'plan');
-    p.innerHTML = md(String(d.input?.plan ?? ''));
+    const p = el('div', `plan${it.resolution ? ' collapsed' : ''}`);
+    p.innerHTML = md(plan);
     c.append(p);
   } else {
     c.append(d.patch ? patchView(d.patch) : el('pre', 'mono', toolSummary(it.text, d.input) || JSON.stringify(d.input, null, 2)));
     if (d.decisionReason) c.append(el('div', 'dim', d.decisionReason));
   }
-  if (!it.resolution) {
-    const row = el('div', 'choices');
-    const respond = async (decision: string, message?: string) => {
-      row.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = true));
-      try {
-        await rpc('permission.respond', { sessionId: S.sessionId, id: it.id, decision, message });
-        it.resolution = decision === 'deny' ? 'deny' : 'allow';
-        renderItem(it);
-      } catch (e: any) {
-        notify(friendly(e));
-        row.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = false));
-      }
-    };
-    if (isPlan) {
-      const fb = el('textarea', 'feedback') as HTMLTextAreaElement;
-      fb.placeholder = 'What should change? (for option 2)';
-      row.append(choice(1, 'Approve plan', true, () => respond('allow')), fb, choice(2, 'No, keep planning…', false, () => respond('deny', fb.value.trim() || 'Please revise the plan.')));
-    } else {
-      row.append(choice(1, 'Yes', true, () => respond('allow')));
-      if (d.canAlways) row.append(choice(2, "Yes, and don't ask again", false, () => respond('always')));
-      row.append(choice(d.canAlways ? 3 : 2, 'No', false, () => respond('deny')));
+  if (it.resolution) return c;
+
+  const box = el('div', 'choices');
+  c.append(box);
+  const respond = async (decision: string, message?: string, mode?: string) => {
+    box.querySelectorAll('button, textarea').forEach((b) => ((b as HTMLButtonElement).disabled = true));
+    try {
+      await rpc('permission.respond', { sessionId: S.sessionId, id: it.id, decision, message, mode });
+      it.resolution = decision === 'deny' ? 'deny' : 'allow';
+      it.data = { ...it.data, outcome: outcomeLabel(decision, isPlan, mode, decision === 'deny' && !!message && !message.startsWith('The user rejected')) };
+      renderItem(it);
+    } catch (e: any) {
+      notify(friendly(e));
+      box.querySelectorAll('button, textarea').forEach((b) => ((b as HTMLButtonElement).disabled = false));
     }
-    c.append(row);
-  }
+  };
+  /** Number keys pick the numbered buttons while the card has focus. */
+  let keys: Array<() => void> = [];
+
+  const feedbackStep = (placeholder: string, sendLabel: string, required: boolean, send: (text: string) => void) => {
+    box.innerHTML = '';
+    keys = [];
+    const fb = el('textarea', 'feedback') as HTMLTextAreaElement;
+    fb.placeholder = placeholder;
+    const row = el('div', 'choice-row');
+    const cancel = action('Cancel', 'text', () => (isPlan ? planStep() : permStep()));
+    const go = action(sendLabel, required ? 'primary' : 'danger-fill', () => send(fb.value.trim()));
+    go.disabled = required;
+    fb.oninput = () => (go.disabled = required && !fb.value.trim());
+    fb.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !go.disabled) go.click();
+      if (e.key === 'Escape') cancel.click();
+    };
+    row.append(cancel, go);
+    box.append(fb, row);
+    fb.focus();
+  };
+
+  const planStep = () => {
+    box.innerHTML = '';
+    const def = !S.defaultMode || S.defaultMode === 'plan' ? 'acceptEdits' : S.defaultMode;
+    const alt = def === 'default' ? 'acceptEdits' : 'default';
+    const approve = () => respond('allow', undefined, def);
+    const approveAlt = () => respond('allow', undefined, alt);
+    const revise = () => feedbackStep('What should change in the plan?', 'Send feedback', true, (t) => respond('deny', t));
+    const reject = () => {
+      box.innerHTML = '';
+      keys = [];
+      box.append(el('div', 'confirm-title', 'Stop and discard this plan?'), el('div', 'dim', 'Claude stops and waits for new instructions.'));
+      const row = el('div', 'choice-row');
+      row.append(action('Keep it', 'outline', planStep), action('Reject plan', 'danger-fill', () => respond('deny', 'The user rejected the plan. Stop and wait for new instructions.')));
+      box.append(row);
+    };
+    keys = [approve, approveAlt, revise, reject];
+    const row = el('div', 'choice-row');
+    row.append(action('Revise…', 'outline', revise, { n: 3 }), action('Reject', 'danger', reject, { n: 4 }));
+    box.append(
+      action('Approve', 'primary', approve, { n: 1, sub: `then: ${MODE_LABEL[def] ?? def}` }),
+      action(alt === 'default' ? 'Approve, ask before each edit' : 'Approve, edit automatically', 'tonal', approveAlt, { n: 2 }),
+      row,
+    );
+  };
+
+  const permStep = () => {
+    box.innerHTML = '';
+    const allow = () => respond('allow');
+    const always = () => respond('always');
+    const deny = () => respond('deny');
+    const explain = () => feedbackStep('Tell Claude what to do instead (optional)', 'Deny', false, (t) => respond('deny', t || undefined));
+    keys = d.canAlways ? [allow, always, deny] : [allow, deny];
+    box.append(action('Yes', 'primary', allow, { n: 1 }));
+    if (d.canAlways) box.append(action("Yes, and don't ask again", 'tonal', always, { n: 2 }));
+    const row = el('div', 'choice-row');
+    row.append(action('No', 'danger', deny, { n: d.canAlways ? 3 : 2 }), action('No, explain…', 'outline', explain));
+    box.append(row);
+  };
+
+  isPlan ? planStep() : permStep();
+  c.tabIndex = 0;
+  c.onkeydown = (e) => {
+    const n = Number(e.key);
+    if (Number.isInteger(n) && n >= 1 && n <= keys.length) {
+      e.preventDefault();
+      keys[n - 1]();
+    }
+  };
   return c;
 }
 
@@ -1759,6 +1861,12 @@ function questionCard(it: Item): HTMLElement {
   const qs: any[] = it.data.questions ?? [];
   const c = el('div', `card question${it.resolution ? ' resolved' : ''}`);
   if (it.resolution) {
+    // The AskUserQuestion row above already shows the answers: don't repeat them.
+    if (S.items.some((x) => x.kind === 'tool' && x.text === 'AskUserQuestion')) {
+      c.hidden = true;
+      return c;
+    }
+    if (it.resolution === 'deny') c.append(el('span', 'status-chip deny', 'Skipped'));
     for (const q of qs) {
       const row = el('div', 'q-done');
       row.append(el('span', 'q-header', String(q.header ?? '')), el('span', 'q-text', q.question), el('span', 'answer', `→ ${it.data.answers?.[q.question] || '(no answer)'}`));
@@ -1789,6 +1897,12 @@ function questionCard(it: Item): HTMLElement {
       await rpc('question.answer', { sessionId: S.sessionId, id: it.id, answers });
       it.resolution = 'allow';
       it.data = { ...it.data, answers };
+      // Show the answers on the AskUserQuestion row right away (its result arrives later).
+      const row = [...S.items].reverse().find((x) => x.kind === 'tool' && x.text === 'AskUserQuestion' && !x.done);
+      if (row) {
+        row.data = { ...row.data, answers };
+        renderItem(row);
+      }
       renderItem(it);
     } catch (e: any) {
       s.sending = false;
@@ -1802,9 +1916,27 @@ function questionCard(it: Item): HTMLElement {
     c.focus({ preventScroll: true });
   };
   const next = () => (single ? void submit() : go(s.tab + 1));
+  const skip = async () => {
+    if (s.sending) return;
+    s.sending = true;
+    try {
+      await rpc('question.decline', { sessionId: S.sessionId, id: it.id });
+      it.resolution = 'deny';
+      renderItem(it);
+    } catch (e: any) {
+      s.sending = false;
+      notify(friendly(e));
+    }
+  };
 
   function render(): void {
     c.innerHTML = '';
+    const top = el('div', 'q-top');
+    top.append(el('span', 'q-top-title', single ? 'Claude has a question' : `Claude has ${qs.length} questions`));
+    const sk = button('Skip', 'link', () => void skip());
+    sk.title = 'Skip: Claude continues with its best judgment';
+    top.append(sk);
+    c.append(top);
     if (!single) {
       const tabs = el('div', 'q-tabs');
       qs.forEach((q, i) => {
@@ -1847,7 +1979,13 @@ function questionCard(it: Item): HTMLElement {
       const b = el('button', `choice q-opt${on ? ' on' : ''}${q.multiSelect ? ' multi' : ''}`);
       b.append(el('span', 'n', q.multiSelect ? (on ? '☑' : '☐') : String(n + 1)));
       const txt = el('span', 'label');
-      txt.append(el('span', 'q-label', o.label));
+      const rec = /\s*\(recommended\)\s*$/i;
+      const lab = el('span', 'q-label', String(o.label).replace(rec, ''));
+      if (rec.test(String(o.label))) {
+        lab.append(el('span', 'pill recommended', 'Recommended'));
+        b.classList.add('rec');
+      }
+      txt.append(lab);
       if (o.description) txt.append(el('span', 'q-desc', o.description));
       b.append(txt);
       b.onclick = () => {
@@ -1866,7 +2004,17 @@ function questionCard(it: Item): HTMLElement {
       list.append(b);
     });
     const other = el('input', 'other') as HTMLInputElement;
-    other.placeholder = 'Other… (type your own answer, Enter to continue)';
+    other.placeholder = 'Type your own answer (Enter to continue)';
+    // Collapsed to a row until clicked, so the options stay the focus.
+    const otherRow = el('button', 'other-row', '✎  Type your own answer');
+    const showOther = !!s.other[i];
+    other.hidden = !showOther;
+    otherRow.hidden = showOther;
+    otherRow.onclick = () => {
+      otherRow.hidden = true;
+      other.hidden = false;
+      other.focus();
+    };
     other.value = s.other[i];
     other.oninput = () => {
       s.other[i] = other.value;
@@ -1891,11 +2039,11 @@ function questionCard(it: Item): HTMLElement {
       send.disabled = s.sending || !answered(0);
       actions.append(send);
     } else {
-      const nb = button('Next', q.multiSelect ? '' : 'secondary', () => go(i + 1));
+      const nb = button(i === qs.length - 1 ? 'Review' : 'Next', q.multiSelect ? '' : 'secondary', () => go(i + 1));
       nb.disabled = !answered(i);
       actions.append(nb);
     }
-    c.append(list, other, actions);
+    c.append(list, otherRow, other, actions);
   }
 
   c.tabIndex = 0;
@@ -1915,14 +2063,6 @@ function questionCard(it: Item): HTMLElement {
   };
   render();
   return c;
-}
-
-/** Numbered full-width option, like Claude Code's permission menu. */
-function choice(n: number, label: string, primary: boolean, onClick: () => void): HTMLButtonElement {
-  const b = el('button', `choice${primary ? ' primary' : ''}`);
-  b.append(el('span', 'n', String(n)), el('span', 'label', label));
-  b.onclick = onClick;
-  return b;
 }
 
 function button(label: string, cls: string, onClick: () => void): HTMLButtonElement {
@@ -2079,7 +2219,7 @@ async function loadSession(summary: any): Promise<void> {
 async function openProject(): Promise<void> {
   if (!S.project || S.conn !== 'connected') return;
   try {
-    await rpc('projects.open', { path: S.project });
+    if (!S.general) await rpc('projects.open', { path: S.project });
     const s = await rpc('session.resumeLast', { project: S.project });
     await loadSession(s);
   } catch (e: any) {
@@ -2260,11 +2400,13 @@ window.addEventListener('message', (e) => {
       const projectChanged = m.project !== S.project;
       const reconnected = m.state === 'connected' && S.conn !== 'connected';
       S.project = m.project;
+      S.general = m.general === true;
       S.projectName = m.projectName ?? '';
       S.conn = m.state;
       S.connError = m.error;
       if (m.hello?.quota) S.quota = m.hello.quota;
       if (m.hello && 'claude' in m.hello) S.claude = m.hello.claude;
+      if (typeof m.hello?.settings?.permissionMode === 'string') S.defaultMode = m.hello.settings.permissionMode;
       if (S.conn === 'connected' && (claudeProblem() || S.claude === 'unknown')) void checkClaude();
       if (notificationsOn === undefined && typeof m.hello?.settings?.notifications === 'boolean') notificationsOn = m.hello.settings.notifications;
       renderMute();
