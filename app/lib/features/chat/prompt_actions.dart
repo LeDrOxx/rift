@@ -120,7 +120,7 @@ class _PlanActionsState extends State<PlanActions> {
     switch (_step) {
       case _PlanStep.revise:
         final text = _feedback.text.trim();
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           TextField(
             controller: _feedback,
             autofocus: true,
@@ -146,7 +146,7 @@ class _PlanActionsState extends State<PlanActions> {
           ]),
         ]);
       case _PlanStep.reject:
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('Stop and discard this plan?', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 2),
           const Text('Claude stops and waits for new instructions.', style: TextStyle(fontSize: 12.5, color: RiftColors.textDim)),
@@ -168,7 +168,7 @@ class _PlanActionsState extends State<PlanActions> {
         final def = widget.defaultMode;
         // The second approve offers the other common choice to the default.
         final alt = def == 'default' ? 'acceptEdits' : 'default';
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           ActionButton(
             label: 'Approve',
             subtitle: 'then: ${modeLabel(def)}',
