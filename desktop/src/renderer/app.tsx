@@ -624,29 +624,67 @@ function ChatsView({ app }: { app: AppInfo }) {
                 <Btn kind="secondary" onClick={() => act(`o:${c.id}`, () => rift.openChat(c.id))} disabled={busy === `o:${c.id}`}>
                   Open
                 </Btn>
-                <Btn
-                  kind="link"
-                  title={c.sdkSessionId ? 'Continue with the Claude Code CLI in a terminal (Rift lets go of this chat)' : 'Send a message first'}
-                  onClick={() => act(`t:${c.id}`, () => rift.continueInTerminal(c.id, c.sdkSessionId ?? ''))}
-                  disabled={!c.sdkSessionId || busy === `t:${c.id}`}
-                >
-                  Continue in Terminal
-                </Btn>
-                {app.platform !== 'linux' ? (
-                  <Btn
-                    kind="link"
-                    title={c.sdkSessionId ? 'Continue in the Claude Desktop app (Rift lets go of this chat)' : 'Send a message first'}
-                    onClick={() => act(`d:${c.id}`, () => rift.continueInDesktopApp(c.id, c.sdkSessionId ?? ''))}
-                    disabled={!c.sdkSessionId || busy === `d:${c.id}`}
-                  >
-                    Continue in Claude Desktop
-                  </Btn>
-                ) : null}
+                <OpenWith
+                  disabled={!c.sdkSessionId || busy === `t:${c.id}` || busy === `d:${c.id}`}
+                  title={c.sdkSessionId ? 'Continue this chat in another app (Rift lets go of it)' : 'Send a message first'}
+                  items={[
+                    { label: 'Terminal', hint: 'Claude Code CLI', onClick: () => act(`t:${c.id}`, () => rift.continueInTerminal(c.id, c.sdkSessionId ?? '')) },
+                    ...(app.platform !== 'linux'
+                      ? [{ label: 'Claude Desktop', hint: 'Desktop app', onClick: () => act(`d:${c.id}`, () => rift.continueInDesktopApp(c.id, c.sdkSessionId ?? '')) }]
+                      : []),
+                  ]}
+                />
               </div>
             ))}
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+/** "Open with ↗" button that drops down a small menu of apps to hand the chat to. */
+function OpenWith(props: { items: { label: string; hint?: string; onClick: () => unknown }[]; disabled?: boolean; title?: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return (
+    <div class="open-with" ref={ref}>
+      <button class="btn btn-secondary" disabled={props.disabled} title={props.title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Open with
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
+        </svg>
+      </button>
+      {open ? (
+        <div class="menu" role="menu">
+          {props.items.map((it) => (
+            <button
+              class="menu-item"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                it.onClick();
+              }}
+            >
+              <span>{it.label}</span>
+              {it.hint ? <span class="muted small">{it.hint}</span> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
