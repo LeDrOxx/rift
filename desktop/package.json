@@ -1,7 +1,7 @@
 {
   "name": "rift-desktop",
   "productName": "Rift",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Rift for desktop: sets up and runs the Rift agent that connects your phone to this computer.",
   "main": "dist/main.js",
   "private": true,

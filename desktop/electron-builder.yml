@@ -30,6 +30,8 @@ dmg:
   title: Rift
 win:
   target: [nsis]
+  # Not Rift.exe: Discord treats that name as the MMO "RIFT" and injects its game overlay.
+  executableName: RiftDesktop
   artifactName: Rift-Setup-${version}.${ext}
 nsis:
   oneClick: true
