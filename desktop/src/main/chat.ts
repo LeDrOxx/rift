@@ -2,13 +2,13 @@
  * Rift Desktop's chat: the free chats (Claude in the home folder, started from the phone) listed in
  * the Chats view, and a window that opens one in the same chat UI as the VS Code and JetBrains
  * plugins (vscode/webview, bundled into dist/chat). "Continue in Terminal" hands a chat over to
- * the Claude Code CLI instead.
+ * the Claude Code CLI instead; "Continue in Claude Desktop" hands it to Anthropic's desktop app.
  */
 import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { RiftClient, RpcError, type SocketFactory, type TokenStore } from '../../../shared/agentClient';
 import type { FreeChat } from '../common/api';
 
@@ -118,6 +118,42 @@ export class DesktopChat {
     });
     const home = homedir();
     await openTerminal(home, ['claude', '--resume', sdkSessionId]);
+    this.onListChanged();
+  }
+
+  /**
+   * Hands a chat to Anthropic's Claude Desktop app through the CLI's own handoff
+   * (`claude --resume <id> --desktop`). Rift lets go of the session first, as for the terminal.
+   */
+  async continueInDesktopApp(sessionId: string, sdkSessionId: string): Promise<void> {
+    if (!UUID.test(sdkSessionId)) throw new Error("This chat hasn't started yet, so there's nothing to continue.");
+    const claude = findClaude();
+    if (!claude) throw new Error('Install Claude Code to hand chats to Claude Desktop.');
+    const c = await this.connected();
+    await c.call('session.close', { id: sessionId }).catch((e) => {
+      if (!(e instanceof RpcError && e.code === 'NOT_FOUND')) throw e;
+    });
+    const argv = ['--resume', sdkSessionId, '--desktop'];
+    if (process.platform !== 'darwin') {
+      // `--desktop` refuses to run without a terminal, and Windows has no `script`: use a visible one.
+      await openTerminal(homedir(), ['claude', ...argv]);
+    } else {
+      // `--desktop` refuses redirected output, so give it a pseudo-terminal with BSD script(1).
+      // script needs a real file as stdin (a pipe/socket fails tcgetattr), hence 'ignore' (/dev/null).
+      await new Promise<void>((resolve, reject) => {
+        const p = spawn('/usr/bin/script', ['-q', '/dev/null', claude, ...argv], { cwd: homedir(), stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000 });
+        let out = '';
+        p.stdout!.on('data', (d) => (out += d));
+        p.stderr!.on('data', (d) => (out += d));
+        p.on('error', reject);
+        p.on('close', (code) => {
+          if (code === 0) return resolve();
+          // eslint-disable-next-line no-control-regex
+          const last = out.replace(/\x1b\[[0-9;?]*[A-Za-z]|\^D/g, '').trim().split(/\r?\n/).pop()?.trim();
+          reject(new Error(last || "Couldn't open Claude Desktop. Is it installed?"));
+        });
+      });
+    }
     this.onListChanged();
   }
 
@@ -243,6 +279,13 @@ function openTerminal(cwd: string, argv: string[]): Promise<void> {
     return run(ps, ['-NoProfile', '-Command', `Start-Process powershell -WorkingDirectory '${cwd.replace(/'/g, "''")}' -ArgumentList '-NoExit','-Command','${argv.join(' ')}'`]);
   }
   return run('x-terminal-emulator', ['-e', ...argv]);
+}
+
+/** The user's Claude Code CLI: the native installer's `~/.local/bin`, then PATH (as `agent/src/claudeBin.ts`). */
+function findClaude(): string | undefined {
+  const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
+  const dirs = [join(homedir(), '.local', 'bin'), ...(process.env.PATH ?? '').split(delimiter)].filter(Boolean);
+  return dirs.map((d) => join(d, exe)).find((p) => existsSync(p));
 }
 
 /** Wires the chat window's IPC (only messages from the chat window itself are accepted). */

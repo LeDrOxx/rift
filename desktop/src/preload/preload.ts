@@ -45,6 +45,7 @@ const api: RiftApi = {
   chats: () => invoke('chats'),
   openChat: (id) => invoke('chats:open', id),
   continueInTerminal: (id, sdk) => invoke('chats:terminal', id, sdk),
+  continueInDesktopApp: (id, sdk) => invoke('chats:desktop', id, sdk),
   onChatsChanged: (cb) => on('chats:changed', cb),
 };
 

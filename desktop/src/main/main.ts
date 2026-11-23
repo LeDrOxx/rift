@@ -407,6 +407,7 @@ function registerIpc(): void {
   handle('chats', () => chat.list());
   handle('chats:open', (id: unknown) => chat.open(typeof id === 'string' && id ? id : undefined));
   handle('chats:terminal', (id: unknown, sdk: unknown) => chat.continueInTerminal(String(id), String(sdk)));
+  handle('chats:desktop', (id: unknown, sdk: unknown) => chat.continueInDesktopApp(String(id), String(sdk)));
   registerChatIpc(chat);
   handle('update', () => updater.state);
   handle('update:check', () => updater.check());

@@ -189,6 +189,8 @@ export interface RiftApi {
   chats(): Promise<FreeChat[]>;
   openChat(sessionId?: string): Promise<void>;
   continueInTerminal(sessionId: string, sdkSessionId: string): Promise<void>;
+  /** Hands a chat to Anthropic's Claude Desktop app (`claude --resume <id> --desktop`). */
+  continueInDesktopApp(sessionId: string, sdkSessionId: string): Promise<void>;
   /** The free chats changed (a reply arrived, a chat started or stopped). */
   onChatsChanged(cb: () => void): () => void;
 }

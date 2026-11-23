@@ -554,9 +554,9 @@ function PairPanel({ compact }: { compact?: boolean }) {
 
 /**
  * Free chats (Claude in the home folder, started from the phone): open one here and keep going,
- * or hand it to the Claude Code CLI in a terminal.
+ * or hand it to the Claude Code CLI in a terminal or to Anthropic's Claude Desktop app.
  */
-function ChatsView() {
+function ChatsView({ app }: { app: AppInfo }) {
   const [chats, setChats] = useState<FreeChat[]>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<string>();
@@ -632,6 +632,16 @@ function ChatsView() {
                 >
                   Continue in Terminal
                 </Btn>
+                {app.platform !== 'linux' ? (
+                  <Btn
+                    kind="link"
+                    title={c.sdkSessionId ? 'Continue in the Claude Desktop app (Rift lets go of this chat)' : 'Send a message first'}
+                    onClick={() => act(`d:${c.id}`, () => rift.continueInDesktopApp(c.id, c.sdkSessionId ?? ''))}
+                    disabled={!c.sdkSessionId || busy === `d:${c.id}`}
+                  >
+                    Continue in Claude Desktop
+                  </Btn>
+                ) : null}
               </div>
             ))}
           </div>
@@ -1222,7 +1232,7 @@ function App() {
       <main class="main">
         {view === 'setup' ? <SetupView app={app} agent={agent} st={st} go={go} /> : null}
         {view === 'dashboard' ? <Dashboard agent={agent} st={st} go={go} /> : null}
-        {view === 'chats' ? <ChatsView /> : null}
+        {view === 'chats' ? <ChatsView app={app} /> : null}
         {view === 'phone' ? <PhoneView /> : null}
         {view === 'preview' ? <PreviewView app={app} st={st} /> : null}
         {view === 'logs' ? <LogsView /> : null}
