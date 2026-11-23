@@ -9,6 +9,7 @@ import '../changes/code_view.dart';
 import 'chat_controller.dart';
 import 'edit_diff.dart';
 import 'rich_markdown.dart';
+import '../../core/app_icons.dart';
 
 /// Bottom sheets over the chat, so previews never leave the chat tab.
 Future<void> _sheet(BuildContext context, {required String title, String? subtitle, List<Widget> actions = const [], required Widget body}) => showModalBottomSheet<void>(
@@ -31,7 +32,7 @@ Future<void> _sheet(BuildContext context, {required String title, String? subtit
                 ]),
               ),
               ...actions,
-              IconButton(tooltip: 'Close', icon: const Icon(Icons.close, size: 20), onPressed: () => Navigator.of(context).pop()),
+              IconButton(tooltip: 'Close', icon: const AppIcon(AppIcons.close, size: 20), onPressed: () => Navigator.of(context).pop()),
             ]),
           ),
           const Divider(height: 1),
@@ -42,7 +43,7 @@ Future<void> _sheet(BuildContext context, {required String title, String? subtit
 
 Widget _copyPath(BuildContext context, String path) => IconButton(
       tooltip: 'Copy path',
-      icon: const Icon(Icons.copy_rounded, size: 18),
+      icon: const AppIcon(AppIcons.copy, size: 18),
       onPressed: () {
         Clipboard.setData(ClipboardData(text: path));
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Path copied'), duration: Duration(seconds: 1)));
@@ -125,7 +126,7 @@ class _FileList extends StatelessWidget {
           final dir = p.contains('/') ? p.substring(0, p.lastIndexOf('/')) : '';
           return ListTile(
             dense: true,
-            leading: const Icon(Icons.insert_drive_file_outlined, size: 18, color: RiftColors.textDim),
+            leading: const AppIcon(AppIcons.file, size: 18, color: RiftColors.textDim),
             title: Text(baseName(p), style: const TextStyle(fontSize: 14)),
             subtitle: dir.isEmpty ? null : Text(dir, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: RiftColors.textDim)),
             onTap: () => showFilePreview(context, chat, p),

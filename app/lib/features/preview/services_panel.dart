@@ -5,6 +5,7 @@ import '../../core/models.dart';
 import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../../core/app_icons.dart';
 
 typedef LogLine = ({String line, bool error});
 
@@ -100,7 +101,7 @@ class ServicesStrip extends StatelessWidget {
                     avatar: Badge(
                       isLabelVisible: (model.unseenErrors[s.name] ?? 0) > 0 && s.state == 'crashed',
                       smallSize: 6,
-                      child: Icon(Icons.circle, size: 10, color: serviceColor(s.state)),
+                      child: AppIcon(AppIcons.dot, size: 10, color: serviceColor(s.state)),
                     ),
                     label: Text(s.shortUrl != null ? '${s.name} · ${s.shortUrl!.split(':').last}' : s.name, style: const TextStyle(fontSize: 12)),
                     visualDensity: VisualDensity.compact,
@@ -148,7 +149,7 @@ Future<void> showServiceSheet(BuildContext context, ServicesModel model, String 
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
                 child: Row(children: [
-                  Icon(Icons.circle, size: 10, color: serviceColor(s.state)),
+                  AppIcon(AppIcons.dot, size: 10, color: serviceColor(s.state)),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -167,16 +168,16 @@ Future<void> showServiceSheet(BuildContext context, ServicesModel model, String 
                 padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
                 child: Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   if (!s.active)
-                    TextButton.icon(onPressed: busy ? null : () => act('start'), icon: const Icon(Icons.play_arrow, color: RiftColors.added), label: const Text('Start')),
-                  if (s.active) TextButton.icon(onPressed: busy ? null : () => act('stop'), icon: const Icon(Icons.stop, color: RiftColors.error), label: const Text('Stop')),
-                  TextButton.icon(onPressed: busy ? null : () => act('restart'), icon: const Icon(Icons.restart_alt), label: const Text('Restart')),
+                    TextButton.icon(onPressed: busy ? null : () => act('start'), icon: const AppIcon(AppIcons.play, color: RiftColors.added), label: const Text('Start')),
+                  if (s.active) TextButton.icon(onPressed: busy ? null : () => act('stop'), icon: const AppIcon(AppIcons.stop, color: RiftColors.error), label: const Text('Stop')),
+                  TextButton.icon(onPressed: busy ? null : () => act('restart'), icon: const AppIcon(AppIcons.rollback), label: const Text('Restart')),
                   if (s.url != null)
                     TextButton.icon(
                       onPressed: () {
                         Navigator.pop(sheet);
                         onOpenUrl(s.url!);
                       },
-                      icon: const Icon(Icons.open_in_browser),
+                      icon: const AppIcon(AppIcons.browser),
                       label: Text('Open ${s.shortUrl}'),
                     ),
                 ]),
@@ -188,7 +189,7 @@ Future<void> showServiceSheet(BuildContext context, ServicesModel model, String 
                   const Spacer(),
                   IconButton(
                     tooltip: 'Copy',
-                    icon: const Icon(Icons.copy_rounded, size: 20),
+                    icon: const AppIcon(AppIcons.copy, size: 20),
                     onPressed: lines.isEmpty
                         ? null
                         : () {

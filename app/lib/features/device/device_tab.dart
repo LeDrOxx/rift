@@ -14,6 +14,7 @@ import 'device_keyboard.dart';
 import 'mirror_view.dart';
 import 'video_client.dart';
 import '../../core/host.dart';
+import '../../core/app_icons.dart';
 
 /// Live simulator/emulator + run controls. Buttons here never use Claude quota.
 class DeviceTab extends ConsumerStatefulWidget {
@@ -223,7 +224,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
   /// Device extras that don't need to be one tap away: video quality and shutting the device down.
   Widget _deviceMenu(DeviceInfo? d) => PopupMenuButton<String>(
         tooltip: 'More',
-        icon: const Icon(Icons.more_vert),
+        icon: const AppIcon(AppIcons.moreVertical),
         onSelected: (v) {
           if (v == 'shutdown' && d != null) {
             _shutDown(d);
@@ -240,7 +241,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
             PopupMenuItem(
               value: 'shutdown',
               enabled: !_busy,
-              child: const ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.power_settings_new), title: Text('Shut down device')),
+              child: const ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: AppIcon(AppIcons.power), title: Text('Shut down device')),
             ),
           ],
         ],
@@ -253,9 +254,9 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
     final (Widget icon, String label, Color color) = switch (state) {
       'starting' => (_Spinner(RiftColors.warning), 'Building…', RiftColors.warning),
       'reloading' => (_Spinner(RiftColors.warning), 'Reloading…', RiftColors.warning),
-      'running' => (const Icon(Icons.stop, color: RiftColors.error), 'Stop', RiftColors.error),
-      'failed' => (const Icon(Icons.replay, color: RiftColors.error), 'Retry', RiftColors.error),
-      _ => (const Icon(Icons.play_arrow, color: RiftColors.added), 'Run', RiftColors.added),
+      'running' => (const AppIcon(AppIcons.stop, color: RiftColors.error), 'Stop', RiftColors.error),
+      'failed' => (const AppIcon(AppIcons.refresh, color: RiftColors.error), 'Retry', RiftColors.error),
+      _ => (const AppIcon(AppIcons.play, color: RiftColors.added), 'Run', RiftColors.added),
     };
     return Tooltip(
       message: active ? 'Stop the app' : (state == 'failed' ? 'Last run failed. Run again' : 'Run the app'),
@@ -271,12 +272,12 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
 
   /// What the two reload buttons do, by kind: (light action, heavy action) as (icon, tooltip).
   /// Light = app.reload, heavy = app.reload full.
-  ((IconData, Color?, String), (IconData, Color?, String)) get _reloadActions {
+  ((AppIconData, Color?, String), (AppIconData, Color?, String)) get _reloadActions {
     final kind = _app?.kind ?? (widget.projectKind == 'native' ? 'native' : widget.projectKind);
     return switch (kind) {
-      'flutter' => ((Icons.bolt, RiftColors.warning, 'Hot reload'), (Icons.restart_alt, null, 'Hot restart')),
-      'react-native' => ((Icons.refresh, RiftColors.warning, 'Reload JS'), (Icons.build_outlined, null, 'Rebuild and reinstall')),
-      _ => ((Icons.restart_alt, RiftColors.warning, 'Relaunch'), (Icons.build_outlined, null, 'Rebuild and reinstall')),
+      'flutter' => ((AppIcons.bolt, RiftColors.warning, 'Hot reload'), (AppIcons.rollback, null, 'Hot restart')),
+      'react-native' => ((AppIcons.refresh, RiftColors.warning, 'Reload JS'), (AppIcons.wrench, null, 'Rebuild and reinstall')),
+      _ => ((AppIcons.rollback, RiftColors.warning, 'Relaunch'), (AppIcons.wrench, null, 'Rebuild and reinstall')),
     };
   }
 
@@ -294,10 +295,10 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.tune, size: 16, color: RiftColors.textDim),
+            const AppIcon(AppIcons.sliders, size: 16, color: RiftColors.textDim),
             const SizedBox(width: 6),
             Flexible(child: Text(_config ?? 'Configuration', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: RiftColors.textDim))),
-            const Icon(Icons.arrow_drop_down, size: 18, color: RiftColors.textDim),
+            const AppIcon(AppIcons.caretDown, size: 18, color: RiftColors.textDim),
           ]),
         ),
       );
@@ -355,7 +356,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                       const Spacer(),
                       IconButton(
                         tooltip: 'Copy',
-                        icon: const Icon(Icons.copy_rounded, size: 20),
+                        icon: const AppIcon(AppIcons.copy, size: 20),
                         onPressed: lines.isEmpty
                             ? null
                             : () {
@@ -363,7 +364,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                                 ScaffoldMessenger.of(context).showSnackBar(const SnackBar(duration: Duration(seconds: 1), content: Text('Logs copied')));
                               },
                       ),
-                      IconButton(tooltip: 'Clear', icon: const Icon(Icons.delete_outline, size: 21), onPressed: () => set(_logs.clear)),
+                      IconButton(tooltip: 'Clear', icon: const AppIcon(AppIcons.trash, size: 21), onPressed: () => set(_logs.clear)),
                     ],
                   ),
                 ),
@@ -413,7 +414,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                 Expanded(
                   child: _DeviceButton(device: d, streaming: streamingThis, onTap: _devices.isEmpty ? null : _pickDevice),
                 ),
-                if (streamingThis) IconButton(tooltip: 'Refresh video', icon: const Icon(Icons.refresh), onPressed: _busy ? null : _refreshVideo),
+                if (streamingThis) IconButton(tooltip: 'Refresh video', icon: const AppIcon(AppIcons.refresh), onPressed: _busy ? null : _refreshVideo),
                 _deviceMenu(d),
               ],
             ),
@@ -429,7 +430,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                 for (final (full, (icon, color, tip)) in [(false, _reloadActions.$1), (true, _reloadActions.$2)])
                   IconButton(
                     tooltip: tip,
-                    icon: Icon(icon, color: color),
+                    icon: AppIcon(icon, color: color),
                     onPressed: _app?.state == 'running' ? () => _guard(() async => _c.call('app.reload', {'project': widget.project, if (full) 'full': true}, const Duration(minutes: 10))) : null,
                   ),
                 if (_configs.isNotEmpty) Flexible(child: _configPicker(appActive)),
@@ -440,7 +441,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
                     isLabelVisible: _unseenErrors > 0,
                     label: Text(_unseenErrors > 99 ? '99+' : '$_unseenErrors'),
                     backgroundColor: RiftColors.error,
-                    child: const Icon(Icons.article_outlined),
+                    child: const AppIcon(AppIcons.fileText),
                   ),
                   onPressed: _showLogs,
                 ),
@@ -471,19 +472,19 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  if (d.platform == 'android') IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back), onPressed: () => _button('back')),
-                  IconButton(tooltip: 'Home', icon: const Icon(Icons.circle_outlined), onPressed: () => _button('home')),
-                  IconButton(tooltip: 'App switcher', icon: const Icon(Icons.layers_outlined), onPressed: () => _button('appSwitch')),
-                  IconButton(tooltip: 'Rotate', icon: const Icon(Icons.screen_rotation), onPressed: () => _button('rotate')),
+                  if (d.platform == 'android') IconButton(tooltip: 'Back', icon: const AppIcon(AppIcons.arrowLeft), onPressed: () => _button('back')),
+                  IconButton(tooltip: 'Home', icon: const AppIcon(AppIcons.circle), onPressed: () => _button('home')),
+                  IconButton(tooltip: 'App switcher', icon: const AppIcon(AppIcons.layers), onPressed: () => _button('appSwitch')),
+                  IconButton(tooltip: 'Rotate', icon: const AppIcon(AppIcons.smartphoneRotate), onPressed: () => _button('rotate')),
                   IconButton(
                     tooltip: _keyboardOpen ? 'Hide keyboard' : 'Direct keyboard',
-                    icon: Icon(_keyboardOpen ? Icons.keyboard : Icons.keyboard_outlined, color: _keyboardOpen ? RiftColors.accentText : null),
+                    icon: AppIcon(_keyboardOpen ? AppIcons.keyboard : AppIcons.keyboard, color: _keyboardOpen ? RiftColors.accentText : null),
                     onPressed: _toggleKeyboard,
                   ),
-                  IconButton(tooltip: 'Lock', icon: const Icon(Icons.lock_outline), onPressed: () => _button('lock')),
+                  IconButton(tooltip: 'Lock', icon: const AppIcon(AppIcons.lock), onPressed: () => _button('lock')),
                   IconButton(
                     tooltip: 'Full screen',
-                    icon: const Icon(Icons.fullscreen),
+                    icon: const AppIcon(AppIcons.maximize),
                     onPressed: () => Navigator.of(context, rootNavigator: true).push(
                       MaterialPageRoute(
                         fullscreenDialog: true,
@@ -508,7 +509,7 @@ class _DeviceTabState extends ConsumerState<DeviceTab> with AutomaticKeepAliveCl
   _ => (label: 'Off', color: RiftColors.textDim),
 };
 
-IconData _platformIcon(String p) => p == 'android' ? Icons.android : Icons.phone_iphone;
+AppIconData _platformIcon(String p) => p == 'android' ? AppIcons.robot : AppIcons.smartphone;
 
 class _StatusDot extends StatelessWidget {
   const _StatusDot(this.color);
@@ -538,7 +539,7 @@ class _DeviceButton extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           children: [
-            Icon(d == null ? Icons.devices_outlined : _platformIcon(d.platform), size: 22, color: RiftColors.textDim),
+            AppIcon(d == null ? AppIcons.monitorSmartphone : _platformIcon(d.platform), size: 22, color: RiftColors.textDim),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -569,7 +570,7 @@ class _DeviceButton extends StatelessWidget {
                 ],
               ),
             ),
-            const Icon(Icons.unfold_more_rounded, size: 20, color: RiftColors.textDim),
+            const AppIcon(AppIcons.chevronsUpDown, size: 20, color: RiftColors.textDim),
           ],
         ),
       ),
@@ -643,7 +644,7 @@ class _DeviceSheetState extends State<_DeviceSheet> {
               children: [
                 for (final d in sorted)
                   ListTile(
-                    leading: Icon(_platformIcon(d.platform), color: d.booted ? RiftColors.text : RiftColors.textDim),
+                    leading: AppIcon(_platformIcon(d.platform), color: d.booted ? RiftColors.text : RiftColors.textDim),
                     title: Text(d.name, style: TextStyle(fontWeight: d.id == selected ? FontWeight.w600 : FontWeight.w500)),
                     subtitle: Row(
                       children: [
@@ -654,7 +655,7 @@ class _DeviceSheetState extends State<_DeviceSheet> {
                         ),
                       ],
                     ),
-                    trailing: d.id == selected ? const Icon(Icons.check_rounded, color: RiftColors.accentText) : null,
+                    trailing: d.id == selected ? const AppIcon(AppIcons.check, color: RiftColors.accentText) : null,
                     selected: d.id == selected,
                     selectedTileColor: RiftColors.accentSoft,
                     onTap: () => Navigator.pop(context, d),
@@ -669,7 +670,7 @@ class _DeviceSheetState extends State<_DeviceSheet> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.info_outline, size: 16, color: RiftColors.textDim),
+                  const AppIcon(AppIcons.info, size: 16, color: RiftColors.textDim),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -723,7 +724,7 @@ class _IdleDevice extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.devices_outlined, size: 48, color: RiftColors.textDim),
+              const AppIcon(AppIcons.monitorSmartphone, size: 48, color: RiftColors.textDim),
               const SizedBox(height: 12),
               Text(
                 'No ${Host.iosSim ? 'simulators or emulators' : 'emulators'} found on your ${Host.word}.',
@@ -751,7 +752,7 @@ class _IdleDevice extends StatelessWidget {
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(color: RiftColors.border),
               ),
-              child: Icon(_platformIcon(d.platform), size: 40, color: RiftColors.textDim),
+              child: AppIcon(_platformIcon(d.platform), size: 40, color: RiftColors.textDim),
             ),
             const SizedBox(height: 16),
             Text(d.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
@@ -763,7 +764,7 @@ class _IdleDevice extends StatelessWidget {
             const SizedBox(height: 20),
             FilledButton.icon(
               onPressed: booting ? null : onStart,
-              icon: booting ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(d.booted ? Icons.cast_rounded : Icons.power_settings_new_rounded),
+              icon: booting ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : AppIcon(d.booted ? AppIcons.cast : AppIcons.power),
               label: Text(d.booted ? 'Show screen' : 'Boot and show'),
             ),
             const SizedBox(height: 10),

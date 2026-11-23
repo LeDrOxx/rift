@@ -7,6 +7,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../../core/theme.dart';
 import 'device_keyboard.dart';
 import 'video_client.dart';
+import '../../core/app_icons.dart';
 
 /// Live video + touch layer. Touches are mapped from the letterboxed view to 0..1 video coords.
 class MirrorSurface extends StatefulWidget {
@@ -73,7 +74,7 @@ class _MirrorSurfaceState extends State<MirrorSurface> {
                     child: Text(v.state == 'failed' ? (v.error ?? 'Video failed') : 'Connecting video…', maxLines: 3),
                   ),
                   onDeleted: v.state == 'failed' ? () => v.connect(force: true).catchError((_) {}) : null,
-                  deleteIcon: const Icon(Icons.refresh, size: 16),
+                  deleteIcon: const AppIcon(AppIcons.refresh, size: 16),
                 ),
               ),
             ),
@@ -149,22 +150,22 @@ class _FullscreenMirrorState extends State<FullscreenMirror> {
             duration: const Duration(milliseconds: 200),
             child: _Pill(children: [
               if (_controls) ...[
-                if (widget.platform == 'android' || widget.platform == 'web') _Btn(Icons.arrow_back, 'Back', () => _button('back')),
+                if (widget.platform == 'android' || widget.platform == 'web') _Btn(AppIcons.arrowLeft, 'Back', () => _button('back')),
                 // Web preview: Home goes back to the dev server.
-                _Btn(widget.platform == 'web' ? Icons.home_outlined : Icons.circle_outlined, 'Home', () => _button('home')),
-                if (widget.platform != 'web') _Btn(Icons.layers_outlined, 'App switcher', () => _button('appSwitch')),
-                _Btn(Icons.screen_rotation, 'Rotate', () => _button('rotate')),
+                _Btn(widget.platform == 'web' ? AppIcons.home : AppIcons.circle, 'Home', () => _button('home')),
+                if (widget.platform != 'web') _Btn(AppIcons.layers, 'App switcher', () => _button('appSwitch')),
+                _Btn(AppIcons.smartphoneRotate, 'Rotate', () => _button('rotate')),
                 if (widget.onRefresh != null)
-                  _Btn(Icons.refresh, 'Refresh video', () {
+                  _Btn(AppIcons.refresh, 'Refresh video', () {
                     widget.onRefresh!();
                     _scheduleHide();
                   }),
-                _Btn(_keyboardOpen ? Icons.keyboard : Icons.keyboard_outlined, 'Keyboard', () {
+                _Btn(_keyboardOpen ? AppIcons.keyboard : AppIcons.keyboard, 'Keyboard', () {
                   setState(() => _keyboardOpen = !_keyboardOpen);
                   _scheduleHide();
                 }),
               ],
-              _Btn(_controls ? Icons.fullscreen_exit : Icons.more_horiz, _controls ? 'Exit full screen' : 'Controls', () {
+              _Btn(_controls ? AppIcons.minimize : AppIcons.moreHorizontal, _controls ? 'Exit full screen' : 'Controls', () {
                 if (_controls) {
                   Navigator.of(context).pop();
                 } else {
@@ -192,9 +193,9 @@ class _Pill extends StatelessWidget {
 
 class _Btn extends StatelessWidget {
   const _Btn(this.icon, this.tooltip, this.onTap);
-  final IconData icon;
+  final AppIconData icon;
   final String tooltip;
   final VoidCallback onTap;
   @override
-  Widget build(BuildContext context) => IconButton(tooltip: tooltip, icon: Icon(icon, size: 22), onPressed: onTap, color: Colors.white);
+  Widget build(BuildContext context) => IconButton(tooltip: tooltip, icon: AppIcon(icon, size: 22), onPressed: onTap, color: Colors.white);
 }

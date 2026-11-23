@@ -12,6 +12,7 @@ import '../changes/changes_tab.dart';
 import '../changes/code_view.dart';
 import 'chat_controller.dart';
 import 'composer.dart';
+import '../../core/app_icons.dart';
 
 /// Previews of what was sent with a prompt: image thumbnails that open full screen, phone files
 /// (PDFs open in the system viewer, text in the code viewer) and project files (the file viewer).
@@ -61,15 +62,15 @@ class SentAttachments extends StatelessWidget {
             image: r,
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => ImageViewerScreen(chat: chat, images: images, initial: i))),
           ),
-        if (refs.isEmpty && legacyImages > 0) AttachmentPill(icon: Icons.image_outlined, label: legacyImages == 1 ? '1 image' : '$legacyImages images'),
+        if (refs.isEmpty && legacyImages > 0) AttachmentPill(icon: AppIcons.image, label: legacyImages == 1 ? '1 image' : '$legacyImages images'),
         for (final r in others)
           InkWell(
             borderRadius: BorderRadius.circular(7),
             onTap: () => openPhoneFile(context, chat, r),
-            child: AttachmentPill(icon: r.kind == 'pdf' ? Icons.picture_as_pdf_outlined : Icons.insert_drive_file_outlined, label: r.name),
+            child: AttachmentPill(icon: r.kind == 'pdf' ? AppIcons.filePdf : AppIcons.file, label: r.name),
           ),
         if (refs.isEmpty)
-          for (final u in legacyUploads) AttachmentPill(icon: u.toLowerCase().endsWith('.pdf') ? Icons.picture_as_pdf_outlined : Icons.insert_drive_file_outlined, label: u),
+          for (final u in legacyUploads) AttachmentPill(icon: u.toLowerCase().endsWith('.pdf') ? AppIcons.filePdf : AppIcons.file, label: u),
         for (final f in files)
           InkWell(
             borderRadius: BorderRadius.circular(7),
@@ -98,7 +99,7 @@ class _Thumb extends StatelessWidget {
         child: FutureBuilder<Uint8List>(
           future: chat.attachmentBytes(image.ref),
           builder: (context, snap) {
-            if (snap.hasError) return const Icon(Icons.broken_image_outlined, size: 22, color: RiftColors.textDim);
+            if (snap.hasError) return const AppIcon(AppIcons.imageBroken, size: 22, color: RiftColors.textDim);
             if (!snap.hasData) return const Center(child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)));
             return Image.memory(snap.data!, fit: BoxFit.cover, cacheWidth: 216, gaplessPlayback: true, semanticLabel: image.name);
           },

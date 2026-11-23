@@ -17,6 +17,7 @@ import '../../core/widgets.dart';
 import '../chat/usage_gauge.dart';
 import '../onboarding/role_screen.dart';
 import '../../core/host.dart';
+import '../../core/app_icons.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -92,7 +93,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ListTile(
               title: const Text('Phone voice'),
               subtitle: Text(Platform.isIOS ? 'The voice set in Accessibility > Spoken Content' : "The system text-to-speech voice", style: const TextStyle(fontSize: 12)),
-              trailing: current == null ? const Icon(Icons.check) : null,
+              trailing: current == null ? const AppIcon(AppIcons.check) : null,
               onTap: () => _chooseVoice(ctx, sp, null),
             ),
             const Divider(height: 1),
@@ -100,7 +101,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ListTile(
                 title: Text(v['name']!),
                 subtitle: Text([v['locale'], if ((v['quality'] ?? '') != '' && v['quality'] != 'default') v['quality']].join(' · '), style: const TextStyle(fontSize: 12)),
-                trailing: v['name'] == current ? const Icon(Icons.check) : null,
+                trailing: v['name'] == current ? const AppIcon(AppIcons.check) : null,
                 onTap: () => _chooseVoice(ctx, sp, v),
               ),
           ],
@@ -132,12 +133,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         children: [
           SectionHeader('Claude account (on your ${Host.word})'),
           ListTile(
-            leading: Icon(account['ok'] == true ? Icons.verified_outlined : Icons.error_outline, color: account['ok'] == true ? RiftColors.added : RiftColors.error),
+            leading: AppIcon(account['ok'] == true ? AppIcons.badgeCheck : AppIcons.alertCircle, color: account['ok'] == true ? RiftColors.added : RiftColors.error),
             title: Text(account['subscriptionType'] != null ? 'Claude ${account['subscriptionType']}' : 'Unknown'),
             subtitle: Text(account['ok'] == true ? '${account['email'] ?? ''} · subscription login, no API key' : '${account['error'] ?? 'Checking…'}', style: const TextStyle(fontSize: 12)),
           ),
           ListTile(
-            leading: Icon(Icons.speed, color: w != null ? usageColor(quota.exhausted ? 100 : w.usedPercent) : null),
+            leading: AppIcon(AppIcons.gauge, color: w != null ? usageColor(quota.exhausted ? 100 : w.usedPercent) : null),
             title: Text(switch (quota.status) {
               'exhausted' => 'Quota reached',
               'warning' => 'Quota running low${w != null ? ' (${w.leftPercent}% left)' : ''}',
@@ -147,12 +148,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               w != null ? '${w.label} · ${w.usedPercent}% used${w.resetsAt != null ? ' · ${resetIn(w.resetsAt)}' : ''}' : resetText(quota).replaceFirst(' · ', ''),
               style: const TextStyle(fontSize: 12),
             ),
-            trailing: const Icon(Icons.chevron_right, size: 20, color: RiftColors.textDim),
+            trailing: const AppIcon(AppIcons.chevronRight, size: 20, color: RiftColors.textDim),
             onTap: () => showModalBottomSheet(context: context, backgroundColor: RiftColors.sidebar, isScrollControlled: true, builder: (_) => const UsageSheet()),
           ),
           const ListTile(
             dense: true,
-            leading: Icon(Icons.info_outline, size: 18),
+            leading: AppIcon(AppIcons.info, size: 18),
             title: Text(
               'To never pay beyond your plan, keep "extra usage" off in claude.ai settings. Rift also stops when it sees extra usage start.',
               style: TextStyle(fontSize: 12, color: RiftColors.textDim),
@@ -223,7 +224,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ListTile(
                       title: const Text('Voice'),
                       subtitle: Text(sp.voice?['name'] ?? 'Phone voice (Accessibility settings)', style: const TextStyle(fontSize: 12)),
-                      trailing: const Icon(Icons.chevron_right),
+                      trailing: const AppIcon(AppIcons.chevronRight),
                       onTap: () => _pickVoice(context, sp),
                     ),
                   if (sp.enabled)
@@ -261,7 +262,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.info_outline, size: 20, color: RiftColors.accentText),
+                  const AppIcon(AppIcons.info, size: 20, color: RiftColors.accentText),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -290,7 +291,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   style: TextStyle(fontSize: 12, color: RiftColors.accentText, fontWeight: FontWeight.w600),
                                 ),
                                 SizedBox(width: 4),
-                                Icon(Icons.open_in_new, size: 14, color: RiftColors.accentText),
+                                AppIcon(AppIcons.externalLink, size: 14, color: RiftColors.accentText),
                               ],
                             ),
                           ),
@@ -305,7 +306,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               title: const Text('ntfy topic'),
               subtitle: Text(topic, style: const TextStyle(fontFamily: monoFont, fontSize: 12)),
               trailing: IconButton(
-                icon: const Icon(Icons.copy, size: 18),
+                icon: const AppIcon(AppIcons.copy, size: 18),
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: topic));
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Topic copied')));
@@ -313,10 +314,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             ListTile(
-              leading: const Icon(Icons.notifications_active_outlined),
+              leading: const AppIcon(AppIcons.bellRing),
               title: const Text('Test notifications'),
               subtitle: const Text('Send a test push to your phone via ntfy', style: TextStyle(fontSize: 12)),
-              trailing: _testingNotif ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_outlined, size: 20, color: RiftColors.textDim),
+              trailing: _testingNotif ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const AppIcon(AppIcons.send, size: 20, color: RiftColors.textDim),
               onTap: _testingNotif ? null : () => _sendTestNotification(server, topic),
             ),
           ],
@@ -333,7 +334,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             },
           ),
           ListTile(
-            leading: const Icon(Icons.link_off, color: RiftColors.error),
+            leading: const AppIcon(AppIcons.linkOff, color: RiftColors.error),
             title: Text('Unpair this $phoneWord', style: const TextStyle(color: RiftColors.error)),
             subtitle: Text(ref.watch(pairingProvider).value?.host ?? '', style: const TextStyle(fontSize: 12)),
             onTap: () async {

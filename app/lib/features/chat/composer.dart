@@ -9,6 +9,7 @@ import '../../core/widgets.dart';
 import 'chat_controller.dart';
 import 'device_files.dart';
 import '../../core/host.dart';
+import '../../core/app_icons.dart';
 
 /// Claude Code–style composer: attachments, text, then a toolbar with attach, mode, model/effort
 /// and send. Typing `@name` searches project files and attaches the pick. The attach menu also
@@ -355,8 +356,8 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
                           padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
                           child: Row(
                             children: [
-                              _ToolbarIcon(icon: Icons.add_rounded, tooltip: 'Attach', onTap: enabled ? _openAttachMenu : null),
-                              _ToolbarIcon(icon: Icons.add_rounded, glyph: const _SlashGlyph(), tooltip: 'Slash commands', onTap: enabled ? _openCommands : null),
+                              _ToolbarIcon(icon: AppIcons.plus, tooltip: 'Attach', onTap: enabled ? _openAttachMenu : null),
+                              _ToolbarIcon(icon: AppIcons.plus, glyph: const _SlashGlyph(), tooltip: 'Slash commands', onTap: enabled ? _openCommands : null),
                               const SizedBox(width: 4),
                               Expanded(
                                 child: Align(
@@ -371,7 +372,7 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
                                 SquareButton(
                                   onTap: w.onStop,
                                   color: RiftColors.text,
-                                  child: const Icon(Icons.stop_rounded, size: 18, color: RiftColors.bg),
+                                  child: const AppIcon(AppIcons.stop, size: 18, color: RiftColors.bg),
                                 ),
                               if (w.busy && hasText) const SizedBox(width: 6),
                               if (!w.busy || hasText)
@@ -380,7 +381,7 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
                                   color: canSend ? RiftColors.accent : RiftColors.border,
                                   child: w.sending
                                       ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                      : Icon(Icons.send_rounded, size: 17, color: canSend ? Colors.white : RiftColors.textDim),
+                                      : AppIcon(AppIcons.send, size: 17, color: canSend ? Colors.white : RiftColors.textDim),
                                 ),
                             ],
                           ),
@@ -402,7 +403,7 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
 
 class _ToolbarIcon extends StatelessWidget {
   const _ToolbarIcon({required this.icon, required this.tooltip, required this.onTap, this.glyph});
-  final IconData icon;
+  final AppIconData icon;
   final Widget? glyph;
   final String tooltip;
   final VoidCallback? onTap;
@@ -410,7 +411,7 @@ class _ToolbarIcon extends StatelessWidget {
   Widget build(BuildContext context) => IconButton(
     tooltip: tooltip,
     visualDensity: VisualDensity.compact,
-    icon: glyph ?? Icon(icon, size: 21, color: RiftColors.textDim),
+    icon: glyph ?? AppIcon(icon, size: 21, color: RiftColors.textDim),
     onPressed: onTap,
   );
 }
@@ -434,11 +435,11 @@ class _SlashGlyph extends StatelessWidget {
   );
 }
 
-IconData modeIcon(String m) => switch (m) {
-  'acceptEdits' => Icons.shield_outlined,
-  'auto' => Icons.bolt_outlined,
-  'plan' => Icons.map_outlined,
-  _ => Icons.front_hand_outlined,
+AppIconData modeIcon(String m) => switch (m) {
+  'acceptEdits' => AppIcons.shield,
+  'auto' => AppIcons.bolt,
+  'plan' => AppIcons.map,
+  _ => AppIcons.handStop,
 };
 
 class _ModeChip extends StatelessWidget {
@@ -457,7 +458,7 @@ class _ModeChip extends StatelessWidget {
         onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.all(7),
-          child: Icon(modeIcon(mode), size: 20, color: on ? RiftColors.secondary : RiftColors.textDim, semanticLabel: modeLabel(mode)),
+          child: AppIcon(modeIcon(mode), size: 20, color: on ? RiftColors.secondary : RiftColors.textDim, semanticLabel: modeLabel(mode)),
         ),
       ),
     );
@@ -531,7 +532,7 @@ class FileChip extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        FileIconView(_base(file.path), size: 14, dir: file.dir, fallback: Icon(file.dir ? Icons.folder_outlined : Icons.description_outlined, size: 14, color: RiftColors.secondary)),
+        FileIconView(_base(file.path), size: 14, dir: file.dir, fallback: AppIcon(file.dir ? AppIcons.folder : AppIcons.fileText, size: 14, color: RiftColors.secondary)),
         const SizedBox(width: 5),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 200),
@@ -547,7 +548,7 @@ class FileChip extends StatelessWidget {
             customBorder: const CircleBorder(),
             child: const Padding(
               padding: EdgeInsets.all(2),
-              child: Icon(Icons.close_rounded, size: 14, color: RiftColors.textDim),
+              child: AppIcon(AppIcons.close, size: 14, color: RiftColors.textDim),
             ),
           ),
       ],
@@ -569,7 +570,7 @@ class UploadChip extends StatelessWidget {
             customBorder: const CircleBorder(),
             child: const Padding(
               padding: EdgeInsets.all(2),
-              child: Icon(Icons.close_rounded, size: 14, color: RiftColors.textDim),
+              child: AppIcon(AppIcons.close, size: 14, color: RiftColors.textDim),
             ),
           );
     if (upload.isImage) {
@@ -589,14 +590,14 @@ class UploadChip extends StatelessWidget {
         ],
       );
     }
-    return AttachmentPill(icon: upload.mediaType == 'application/pdf' ? Icons.picture_as_pdf_outlined : Icons.insert_drive_file_outlined, label: upload.name, trailing: remove);
+    return AttachmentPill(icon: upload.mediaType == 'application/pdf' ? AppIcons.filePdf : AppIcons.file, label: upload.name, trailing: remove);
   }
 }
 
 /// Read-only pill for things attached to a sent message (phone files, an image count).
 class AttachmentPill extends StatelessWidget {
   const AttachmentPill({super.key, required this.icon, required this.label, this.trailing});
-  final IconData icon;
+  final AppIconData icon;
   final String label;
   final Widget? trailing;
   @override
@@ -610,7 +611,7 @@ class AttachmentPill extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: RiftColors.textDim),
+        AppIcon(icon, size: 14, color: RiftColors.textDim),
         const SizedBox(width: 5),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 200),
@@ -631,8 +632,8 @@ class _AttachSheet extends StatelessWidget {
   final bool projectFiles;
   @override
   Widget build(BuildContext context) {
-    Widget tile(_AttachSource s, IconData icon, String title, String subtitle) => ListTile(
-      leading: Icon(icon, color: RiftColors.textDim),
+    Widget tile(_AttachSource s, AppIconData icon, String title, String subtitle) => ListTile(
+      leading: AppIcon(icon, color: RiftColors.textDim),
       title: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
       subtitle: Text(subtitle, style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim)),
       onTap: () => Navigator.pop(context, s),
@@ -642,11 +643,11 @@ class _AttachSheet extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const _SheetTitle('ATTACH'),
-        if (projectFiles) tile(_AttachSource.project, Icons.folder_outlined, 'Project files', 'Files and folders on your ${Host.word}'),
-        tile(_AttachSource.photos, Icons.photo_library_outlined, 'Photos', 'Screenshots and pictures from this phone'),
-        tile(_AttachSource.camera, Icons.photo_camera_outlined, 'Camera', 'Take a photo'),
-        tile(_AttachSource.files, Icons.upload_file_outlined, 'Files on this phone', 'Images, PDFs and text files'),
-        if (clipHasImage) tile(_AttachSource.paste, Icons.content_paste_rounded, 'Paste image', 'The image on your clipboard'),
+        if (projectFiles) tile(_AttachSource.project, AppIcons.folder, 'Project files', 'Files and folders on your ${Host.word}'),
+        tile(_AttachSource.photos, AppIcons.gallery, 'Photos', 'Screenshots and pictures from this phone'),
+        tile(_AttachSource.camera, AppIcons.camera, 'Camera', 'Take a photo'),
+        tile(_AttachSource.files, AppIcons.fileUp, 'Files on this phone', 'Images, PDFs and text files'),
+        if (clipHasImage) tile(_AttachSource.paste, AppIcons.paste, 'Paste image', 'The image on your clipboard'),
         const SizedBox(height: 12),
       ],
     );
@@ -692,7 +693,7 @@ class FileRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         child: Row(
           children: [
-            FileIconView(_base(file.path), size: 17, dir: file.dir, fallback: Icon(file.dir ? Icons.folder_outlined : Icons.description_outlined, size: 17, color: selected ? RiftColors.secondary : RiftColors.textDim)),
+            FileIconView(_base(file.path), size: 17, dir: file.dir, fallback: AppIcon(file.dir ? AppIcons.folder : AppIcons.fileText, size: 17, color: selected ? RiftColors.secondary : RiftColors.textDim)),
             const SizedBox(width: 10),
             Text(
               file.name,
@@ -707,7 +708,7 @@ class FileRow extends StatelessWidget {
                 style: const TextStyle(fontSize: 12, color: RiftColors.textDim),
               ),
             ),
-            if (selected) const Icon(Icons.check_rounded, size: 18, color: RiftColors.secondary),
+            if (selected) const AppIcon(AppIcons.check, size: 18, color: RiftColors.secondary),
           ],
         ),
       ),
@@ -824,7 +825,7 @@ class _CommandSheetState extends State<_CommandSheet> {
             child: TextField(
               controller: _q,
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(hintText: 'Search commands and skills', prefixIcon: Icon(Icons.search, size: 20)),
+              decoration: const InputDecoration(hintText: 'Search commands and skills', prefixIcon: AppIcon(AppIcons.search, size: 20)),
             ),
           ),
           const Divider(),
@@ -883,7 +884,7 @@ class _ModeSheet extends StatelessWidget {
 
 class _OptionTile extends StatelessWidget {
   const _OptionTile({required this.title, required this.subtitle, required this.selected, required this.onTap, this.icon});
-  final IconData? icon;
+  final AppIconData? icon;
   final String title;
   final String subtitle;
   final bool selected;
@@ -901,7 +902,7 @@ class _OptionTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
-              if (icon != null) ...[Icon(icon, size: 20, color: selected ? RiftColors.secondary : RiftColors.textDim), const SizedBox(width: 12)],
+              if (icon != null) ...[AppIcon(icon, size: 20, color: selected ? RiftColors.secondary : RiftColors.textDim), const SizedBox(width: 12)],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -914,7 +915,7 @@ class _OptionTile extends StatelessWidget {
                   ],
                 ),
               ),
-              if (selected) const Icon(Icons.check_rounded, size: 20, color: RiftColors.secondary),
+              if (selected) const AppIcon(AppIcons.check, size: 20, color: RiftColors.secondary),
             ],
           ),
         ),
@@ -944,13 +945,9 @@ class _ModelSheetState extends State<_ModelSheet> {
 
   Future<void> _apply({String? model, String? effort, bool clearEffort = false}) async {
     setState(() => _busy = true);
-    final messenger = ScaffoldMessenger.of(context);
     try {
+      // No confirmation toast: it covered the composer. The effort chip updates from the agent's reply.
       await widget.chat.configure(model: model, effort: effort, clearEffort: clearEffort);
-      if (effort != null || clearEffort) {
-        // Confirms the running session switched (the pickers only update from the agent's reply).
-        messenger.showSnackBar(SnackBar(content: Text('Effort set to ${effortLabel(widget.chat.effort)} — applies from the next reply')));
-      }
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) showError(context, e);
@@ -1105,7 +1102,7 @@ class _FilePickerSheetState extends State<_FilePickerSheet> {
               controller: _q,
               autofocus: true,
               onChanged: _search,
-              decoration: const InputDecoration(hintText: 'Search files and folders', prefixIcon: Icon(Icons.search, size: 20)),
+              decoration: const InputDecoration(hintText: 'Search files and folders', prefixIcon: AppIcon(AppIcons.search, size: 20)),
             ),
           ),
           const Divider(),

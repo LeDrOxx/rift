@@ -19,6 +19,7 @@ import 'features/settings/settings_screen.dart';
 import 'features/terminal/terminal_screen.dart';
 import 'features/workspace/workspace_screen.dart';
 import 'core/host.dart';
+import 'core/app_icons.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -182,9 +183,9 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
                 color: RiftColors.bg,
                 child: Center(
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(Icons.lock_outline, size: 48, color: RiftColors.textDim),
+                    const AppIcon(AppIcons.lock, size: 48, color: RiftColors.textDim),
                     const SizedBox(height: 16),
-                    FilledButton.icon(onPressed: _unlock, icon: const Icon(Icons.face), label: const Text('Unlock Rift')),
+                    FilledButton.icon(onPressed: _unlock, icon: const AppIcon(AppIcons.scanFace), label: const Text('Unlock Rift')),
                   ]),
                 ),
               ),

@@ -11,6 +11,7 @@ import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'changes_tab.dart';
+import '../../core/app_icons.dart';
 
 const _rowHeight = 60.0;
 const _laneGap = 14.0;
@@ -187,24 +188,24 @@ class _GraphViewState extends ConsumerState<GraphView> {
     final curLabel = cur ?? 'HEAD';
 
     final items = <_Action>[
-      _Action(Icons.difference_outlined, 'View changes', () async => _open(c)),
-      for (final b in locals.where((b) => b.name != cur)) _Action(Icons.call_split, 'Check out ${b.name}', () => _try('git.checkout', {'ref': b.name, 'kind': 'branch'}, done: 'On ${b.name}')),
-      for (final r in remotes) _Action(Icons.cloud_download_outlined, 'Check out ${r.name}', () => _try('git.checkout', {'ref': r.name, 'kind': 'remote'}, done: 'Checked out ${r.name}')),
-      if (locals.isEmpty && !isHead) _Action(Icons.my_location, 'Check out this commit (detached)', () => _try('git.checkout', {'ref': c.sha, 'kind': 'commit'}, done: 'Detached at ${c.shortSha}')),
-      _Action(Icons.add, 'New branch here…', () => _newBranch(c)),
-      _Action(Icons.sell_outlined, 'New tag here…', () => _newTag(c)),
-      if (onHead) _Action(Icons.edit_outlined, 'Edit commit message…', () => _reword(c)),
-      if (!isHead) _Action(Icons.merge, 'Merge $label into $curLabel', () => _merge(name ?? c.sha, label, curLabel)),
-      if (!onHead && cur != null) _Action(Icons.low_priority, 'Rebase $cur onto $label', () => _rebase(c, label, cur)),
-      if (!onHead) _Action(Icons.content_copy, 'Cherry-pick into $curLabel', () => _try('git.cherryPick', {'sha': c.sha}, done: 'Cherry-picked ${c.shortSha}')),
-      if (onHead) _Action(Icons.undo, 'Revert (new commit that undoes it)', () => _revert(c)),
-      if (!isHead) _Action(Icons.restart_alt, 'Reset $curLabel to here…', () => _reset(c, curLabel), destructive: true),
+      _Action(AppIcons.gitDiff, 'View changes', () async => _open(c)),
+      for (final b in locals.where((b) => b.name != cur)) _Action(AppIcons.gitBranch, 'Check out ${b.name}', () => _try('git.checkout', {'ref': b.name, 'kind': 'branch'}, done: 'On ${b.name}')),
+      for (final r in remotes) _Action(AppIcons.cloudDownload, 'Check out ${r.name}', () => _try('git.checkout', {'ref': r.name, 'kind': 'remote'}, done: 'Checked out ${r.name}')),
+      if (locals.isEmpty && !isHead) _Action(AppIcons.gitCheckout, 'Check out this commit (detached)', () => _try('git.checkout', {'ref': c.sha, 'kind': 'commit'}, done: 'Detached at ${c.shortSha}')),
+      _Action(AppIcons.plus, 'New branch here…', () => _newBranch(c)),
+      _Action(AppIcons.tag, 'New tag here…', () => _newTag(c)),
+      if (onHead) _Action(AppIcons.edit, 'Edit commit message…', () => _reword(c)),
+      if (!isHead) _Action(AppIcons.gitMerge, 'Merge $label into $curLabel', () => _merge(name ?? c.sha, label, curLabel)),
+      if (!onHead && cur != null) _Action(AppIcons.gitRebase, 'Rebase $cur onto $label', () => _rebase(c, label, cur)),
+      if (!onHead) _Action(AppIcons.copy, 'Cherry-pick into $curLabel', () => _try('git.cherryPick', {'sha': c.sha}, done: 'Cherry-picked ${c.shortSha}')),
+      if (onHead) _Action(AppIcons.undo, 'Revert (new commit that undoes it)', () => _revert(c)),
+      if (!isHead) _Action(AppIcons.rollback, 'Reset $curLabel to here…', () => _reset(c, curLabel), destructive: true),
       for (final b in locals) ...[
-        _Action(Icons.drive_file_rename_outline, 'Rename branch ${b.name}…', () => _renameBranch(b.name)),
-        if (b.name != cur) _Action(Icons.delete_outline, 'Delete branch ${b.name}', () => _deleteBranch(b.name), destructive: true),
+        _Action(AppIcons.fileRename, 'Rename branch ${b.name}…', () => _renameBranch(b.name)),
+        if (b.name != cur) _Action(AppIcons.trash, 'Delete branch ${b.name}', () => _deleteBranch(b.name), destructive: true),
       ],
-      for (final t in tags) _Action(Icons.delete_outline, 'Delete tag ${t.name}', () => _deleteTag(t.name), destructive: true),
-      _Action(Icons.tag, 'Copy commit hash', () async {
+      for (final t in tags) _Action(AppIcons.trash, 'Delete tag ${t.name}', () => _deleteTag(t.name), destructive: true),
+      _Action(AppIcons.hash, 'Copy commit hash', () async {
         await Clipboard.setData(ClipboardData(text: c.sha));
         _toast('Copied ${c.shortSha}');
       }),
@@ -233,7 +234,7 @@ class _GraphViewState extends ConsumerState<GraphView> {
               for (final a in items)
                 ListTile(
                   dense: true,
-                  leading: Icon(a.icon, size: 20, color: a.destructive ? RiftColors.error : RiftColors.textDim),
+                  leading: AppIcon(a.icon, size: 20, color: a.destructive ? RiftColors.error : RiftColors.textDim),
                   title: Text(a.label, style: TextStyle(color: a.destructive ? RiftColors.error : null)),
                   onTap: () => Navigator.pop(ctx, a),
                 ),
@@ -451,7 +452,7 @@ class _GraphViewState extends ConsumerState<GraphView> {
       if (_repo.stashes.isNotEmpty)
         ExpansionTile(
           dense: true,
-          leading: const Icon(Icons.inventory_2_outlined, size: 20),
+          leading: const AppIcon(AppIcons.archive, size: 20),
           title: Text('Stashes (${_repo.stashes.length})', style: const TextStyle(fontSize: 14)),
           children: [
             for (final s in _repo.stashes)
@@ -482,7 +483,7 @@ class _GraphViewState extends ConsumerState<GraphView> {
                 padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
                 child: Row(
                   children: [
-                    const Icon(Icons.edit_note, size: 20, color: RiftColors.modified),
+                    const AppIcon(AppIcons.noteEdit, size: 20, color: RiftColors.modified),
                     const SizedBox(width: 10),
                     Expanded(child: Text('${widget.uncommitted} uncommitted file${widget.uncommitted == 1 ? '' : 's'}', style: const TextStyle(fontSize: 13))),
                     TextButton(onPressed: _busy ? null : _stash, child: const Text('Stash')),
@@ -545,7 +546,7 @@ class _GraphViewState extends ConsumerState<GraphView> {
 
 class _Action {
   _Action(this.icon, this.label, this.run, {this.destructive = false});
-  final IconData icon;
+  final AppIconData icon;
   final String label;
   final Future<void> Function() run;
   final bool destructive;
@@ -568,7 +569,7 @@ class _BranchBar extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
       child: Row(
         children: [
-          const Icon(Icons.call_split, size: 18, color: RiftColors.accentText),
+          const AppIcon(AppIcons.gitBranch, size: 18, color: RiftColors.accentText),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -590,9 +591,9 @@ class _BranchBar extends StatelessWidget {
               ],
             ),
           ),
-          IconButton(visualDensity: VisualDensity.compact, tooltip: 'Fetch', icon: const Icon(Icons.sync), onPressed: busy ? null : onFetch),
-          IconButton(visualDensity: VisualDensity.compact, tooltip: 'Pull', icon: const Icon(Icons.cloud_download_outlined), onPressed: busy || repo.upstream == null ? null : onPull),
-          IconButton(visualDensity: VisualDensity.compact, tooltip: 'Push', icon: const Icon(Icons.cloud_upload_outlined), onPressed: busy || repo.branch == null ? null : onPush),
+          IconButton(visualDensity: VisualDensity.compact, tooltip: 'Fetch', icon: const AppIcon(AppIcons.sync), onPressed: busy ? null : onFetch),
+          IconButton(visualDensity: VisualDensity.compact, tooltip: 'Pull', icon: const AppIcon(AppIcons.cloudDownload), onPressed: busy || repo.upstream == null ? null : onPull),
+          IconButton(visualDensity: VisualDensity.compact, tooltip: 'Push', icon: const AppIcon(AppIcons.cloudUpload), onPressed: busy || repo.branch == null ? null : onPush),
         ],
       ),
     );
@@ -639,7 +640,7 @@ class _OpBanner extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(
                   children: [
-                    const Icon(Icons.warning_amber_rounded, size: 16, color: RiftColors.warning),
+                    const AppIcon(AppIcons.alert, size: 16, color: RiftColors.warning),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -876,7 +877,7 @@ class _CommitScreenState extends ConsumerState<CommitScreen> {
           if (widget.onActions != null)
             IconButton(
               tooltip: 'Actions',
-              icon: const Icon(Icons.more_vert),
+              icon: const AppIcon(AppIcons.moreVertical),
               onPressed: () {
                 Navigator.pop(context);
                 widget.onActions!();

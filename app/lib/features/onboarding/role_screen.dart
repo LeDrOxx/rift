@@ -5,12 +5,13 @@ import 'package:go_router/go_router.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../../core/app_icons.dart';
 
 /// The preview modes, shared by onboarding and Settings.
-const previewModes = <({String value, IconData icon, String title, String subtitle})>[
-  (value: 'mobile', icon: Icons.phone_iphone, title: 'Mobile apps', subtitle: 'Flutter on an Android emulator or the iOS Simulator'),
-  (value: 'web', icon: Icons.language, title: 'Web apps', subtitle: 'Frontend and backend, previewed in Chrome on your computer'),
-  (value: 'both', icon: Icons.devices, title: 'Both', subtitle: 'Switch between devices and the browser in the preview tab'),
+const previewModes = <({String value, AppIconData icon, String title, String subtitle})>[
+  (value: 'mobile', icon: AppIcons.smartphone, title: 'Mobile apps', subtitle: 'Flutter on an Android emulator or the iOS Simulator'),
+  (value: 'web', icon: AppIcons.globe, title: 'Web apps', subtitle: 'Frontend and backend, previewed in Chrome on your computer'),
+  (value: 'both', icon: AppIcons.monitorSmartphone, title: 'Both', subtitle: 'Switch between devices and the browser in the preview tab'),
 ];
 
 /// Shown once after pairing: decides what the preview tab looks like. Changeable in Settings.
@@ -76,7 +77,7 @@ class _RoleScreenState extends ConsumerState<RoleScreen> {
 
 class _ModeCard extends StatelessWidget {
   const _ModeCard({required this.icon, required this.title, required this.subtitle, required this.selected, required this.onTap});
-  final IconData icon;
+  final AppIconData icon;
   final String title;
   final String subtitle;
   final bool selected;
@@ -96,7 +97,7 @@ class _ModeCard extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(children: [
-            Icon(icon, size: 30, color: selected ? RiftColors.accentText : RiftColors.textDim),
+            AppIcon(icon, size: 30, color: selected ? RiftColors.accentText : RiftColors.textDim),
             const SizedBox(width: 16),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -105,7 +106,7 @@ class _ModeCard extends StatelessWidget {
                 Text(subtitle, style: const TextStyle(fontSize: 13, color: RiftColors.textDim)),
               ]),
             ),
-            Icon(selected ? Icons.radio_button_checked : Icons.radio_button_off, color: selected ? RiftColors.accentText : RiftColors.textDim),
+            AppIcon(selected ? AppIcons.radioButtonChecked : AppIcons.radioButton, color: selected ? RiftColors.accentText : RiftColors.textDim),
           ]),
         ),
       ),

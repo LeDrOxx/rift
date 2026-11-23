@@ -11,6 +11,7 @@ import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../../core/app_icons.dart';
 
 /// One shell on the computer, mirrored into an xterm view.
 class _Shell {
@@ -200,8 +201,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> with WidgetsBin
       appBar: AppBar(
         title: Text('Terminal · ${Host.word}'),
         actions: [
-          if (sh != null) IconButton(tooltip: 'Close terminal', icon: const Icon(Icons.close_rounded), onPressed: () => _close(sh)),
-          IconButton(tooltip: 'New terminal', icon: const Icon(Icons.add_rounded), onPressed: _open),
+          if (sh != null) IconButton(tooltip: 'Close terminal', icon: const AppIcon(AppIcons.close), onPressed: () => _close(sh)),
+          IconButton(tooltip: 'New terminal', icon: const AppIcon(AppIcons.plus), onPressed: _open),
         ],
         bottom: _shells.length > 1
             ? PreferredSize(
@@ -231,7 +232,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> with WidgetsBin
               : _error != null
               ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: RiftColors.error))))
               : sh == null
-              ? Center(child: FilledButton.icon(onPressed: _open, icon: const Icon(Icons.terminal_rounded), label: const Text('Open a terminal')))
+              ? Center(child: FilledButton.icon(onPressed: _open, icon: const AppIcon(AppIcons.terminal), label: const Text('Open a terminal')))
               : Container(
                   color: const Color(0xFF101014),
                   child: TerminalView(
@@ -264,7 +265,7 @@ class _KeyBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget key(String label, VoidCallback onTap, {bool on = false, IconData? icon}) => Padding(
+    Widget key(String label, VoidCallback onTap, {bool on = false, AppIconData? icon}) => Padding(
           padding: const EdgeInsets.symmetric(horizontal: 3),
           child: Material(
             color: on ? RiftColors.accent : RiftColors.panel,
@@ -278,7 +279,7 @@ class _KeyBar extends StatelessWidget {
                 alignment: Alignment.center,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: icon != null
-                    ? Icon(icon, size: 18, color: on ? Colors.white : RiftColors.text)
+                    ? AppIcon(icon, size: 18, color: on ? Colors.white : RiftColors.text)
                     : Text(label, style: TextStyle(fontFamily: monoFont, fontSize: 13.5, color: on ? Colors.white : RiftColors.text)),
               ),
             ),
@@ -294,13 +295,13 @@ class _KeyBar extends StatelessWidget {
             key('esc', () => onKey(TerminalKey.escape)),
             key('tab', () => onKey(TerminalKey.tab)),
             key('ctrl', onCtrl, on: ctrl),
-            key('', () => onKey(TerminalKey.arrowUp), icon: Icons.keyboard_arrow_up_rounded),
-            key('', () => onKey(TerminalKey.arrowDown), icon: Icons.keyboard_arrow_down_rounded),
-            key('', () => onKey(TerminalKey.arrowLeft), icon: Icons.keyboard_arrow_left_rounded),
-            key('', () => onKey(TerminalKey.arrowRight), icon: Icons.keyboard_arrow_right_rounded),
+            key('', () => onKey(TerminalKey.arrowUp), icon: AppIcons.chevronUp),
+            key('', () => onKey(TerminalKey.arrowDown), icon: AppIcons.chevronDown),
+            key('', () => onKey(TerminalKey.arrowLeft), icon: AppIcons.chevronLeft),
+            key('', () => onKey(TerminalKey.arrowRight), icon: AppIcons.chevronRight),
             for (final t in ['|', '~', '/', '-', '_', '\$', '>', '&', '*']) key(t, () => onText(t)),
             key('^C', () => onText('\x03')),
-            key('', onHideKeyboard, icon: Icons.keyboard_hide_outlined),
+            key('', onHideKeyboard, icon: AppIcons.keyboardHide),
           ]),
         ),
       ),

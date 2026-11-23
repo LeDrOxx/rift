@@ -4,6 +4,7 @@ import '../../core/biometrics.dart';
 import '../../core/host.dart';
 import '../../core/storage.dart';
 import '../../core/theme.dart';
+import '../../core/app_icons.dart';
 
 /// Asks once whether to lock Rift with Face ID (or fingerprint / screen lock on Android). Hidden
 /// once answered, and never shown on a phone without a passcode or biometrics.
@@ -58,7 +59,7 @@ class _BiometricLockCardState extends State<BiometricLockCard> {
       decoration: BoxDecoration(color: RiftColors.sidebar, borderRadius: BorderRadius.circular(16), border: Border.all(color: RiftColors.border)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(Icons.lock_outline_rounded, color: RiftColors.accentText, size: 20),
+          const AppIcon(AppIcons.lock, color: RiftColors.accentText, size: 20),
           const SizedBox(width: 10),
           Expanded(child: Text('Lock Rift with ${Biometrics.lockName}?', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15))),
         ]),

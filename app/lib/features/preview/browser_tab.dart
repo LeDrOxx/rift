@@ -15,8 +15,9 @@ import '../device/mirror_view.dart';
 import '../device/video_client.dart';
 import 'services_panel.dart';
 import '../../core/host.dart';
+import '../../core/app_icons.dart';
 
-const _presetLabels = {'phone': ('Phone', Icons.smartphone), 'tablet': ('Tablet', Icons.tablet_mac), 'laptop': ('Laptop', Icons.laptop_mac), 'desktop': ('Desktop', Icons.desktop_mac)};
+const _presetLabels = {'phone': ('Phone', AppIcons.smartphone), 'tablet': ('Tablet', AppIcons.tablet), 'laptop': ('Laptop', AppIcons.laptop), 'desktop': ('Desktop', AppIcons.monitor)};
 
 /// Web preview: a page in Rift's headless Chrome on the Mac, streamed live, with a URL bar, a
 /// size picker for responsive checks and the project's dev servers. No simulator or emulator UI.
@@ -212,7 +213,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
 
   Widget _menu() => PopupMenuButton<String>(
         tooltip: 'More',
-        icon: const Icon(Icons.more_vert),
+        icon: const AppIcon(AppIcons.moreVertical),
         onSelected: (v) {
           if (v == 'refresh') {
             _open(restart: true);
@@ -228,8 +229,8 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
             CheckedPopupMenuItem(value: 'q:$q', checked: _quality == q, child: Text(label)),
           if (_streaming) ...[
             const PopupMenuDivider(),
-            const PopupMenuItem(value: 'refresh', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.videocam_outlined), title: Text('Refresh video'))),
-            const PopupMenuItem(value: 'close', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.close), title: Text('Close page'))),
+            const PopupMenuItem(value: 'refresh', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: AppIcon(AppIcons.video), title: Text('Refresh video'))),
+            const PopupMenuItem(value: 'close', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: AppIcon(AppIcons.close), title: Text('Close page'))),
           ],
         ],
       );
@@ -243,7 +244,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
         child: Row(children: [
           IconButton(
             tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back),
+            icon: const AppIcon(AppIcons.arrowLeft),
             onPressed: _busy || !_streaming || p?.canGoBack != true ? null : () => _pageCall('browser.back'),
           ),
           Expanded(
@@ -265,7 +266,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(19), borderSide: BorderSide.none),
                   prefixIcon: p?.loading == true
                       ? const Padding(padding: EdgeInsets.all(11), child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)))
-                      : const Icon(Icons.language, size: 18, color: RiftColors.textDim),
+                      : const AppIcon(AppIcons.globe, size: 18, color: RiftColors.textDim),
                   prefixIconConstraints: const BoxConstraints(minWidth: 38),
                 ),
                 onSubmitted: _navigate,
@@ -274,7 +275,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
           ),
           IconButton(
             tooltip: 'Reload',
-            icon: const Icon(Icons.refresh),
+            icon: const AppIcon(AppIcons.refresh),
             onPressed: _busy || !_streaming ? null : () => _pageCall('browser.reload'),
           ),
           _menu(),
@@ -298,7 +299,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
               Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: ChoiceChip(
-                  avatar: Icon(e.value.$2, size: 16),
+                  avatar: AppIcon(e.value.$2, size: 16),
                   label: Text(e.value.$1, style: const TextStyle(fontSize: 12)),
                   selected: preset == e.key,
                   showCheckmark: false,
@@ -309,7 +310,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
             Padding(
               padding: const EdgeInsets.only(right: 6),
               child: ChoiceChip(
-                avatar: const Icon(Icons.aspect_ratio, size: 16),
+                avatar: const AppIcon(AppIcons.cropRatio, size: 16),
                 label: Text(v != null && preset == null ? v.label : 'Custom', style: const TextStyle(fontSize: 12)),
                 selected: v != null && preset == null,
                 showCheckmark: false,
@@ -320,7 +321,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
             IconButton(
               tooltip: 'Rotate',
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.screen_rotation, size: 20),
+              icon: const AppIcon(AppIcons.smartphoneRotate, size: 20),
               onPressed: _busy || v == null ? null : _rotate,
             ),
             if (v != null)
@@ -340,7 +341,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.web, size: 44, color: RiftColors.textDim),
+              const AppIcon(AppIcons.browser, size: 44, color: RiftColors.textDim),
               const SizedBox(height: 12),
               Text(
                 running.isEmpty ? 'Start a dev server below, then open the preview.' : 'Preview ${running.first.shortUrl} in Chrome on your ${Host.word}.',
@@ -350,7 +351,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
               const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: _busy ? null : () => _open(url: running.firstOrNull?.url),
-                icon: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow),
+                icon: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const AppIcon(AppIcons.play),
                 label: const Text('Open preview'),
               ),
             ]),
@@ -391,12 +392,12 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
             if (_streaming) ...[
               IconButton(
                 tooltip: _keyboardOpen ? 'Hide keyboard' : 'Type into the page',
-                icon: Icon(_keyboardOpen ? Icons.keyboard : Icons.keyboard_outlined, color: _keyboardOpen ? RiftColors.accentText : null),
+                icon: AppIcon(_keyboardOpen ? AppIcons.keyboard : AppIcons.keyboard, color: _keyboardOpen ? RiftColors.accentText : null),
                 onPressed: () => setState(() => _keyboardOpen = !_keyboardOpen),
               ),
               IconButton(
                 tooltip: 'Full screen',
-                icon: const Icon(Icons.fullscreen),
+                icon: const AppIcon(AppIcons.maximize),
                 onPressed: () => Navigator.of(context, rootNavigator: true).push(
                   MaterialPageRoute(fullscreenDialog: true, builder: (_) => FullscreenMirror(video: _video, platform: 'web', onRefresh: () => _open(restart: true))),
                 ),

@@ -9,6 +9,7 @@ import 'providers.dart';
 import 'rpc_client.dart';
 import 'theme.dart';
 import 'host.dart';
+import 'app_icons.dart';
 
 /// Offline / reconnecting strip shown at the top of every screen.
 class ConnectionBanner extends ConsumerWidget {
@@ -68,7 +69,7 @@ class _QuotaBannerState extends ConsumerState<QuotaBanner> {
       action: IconButton(
         visualDensity: VisualDensity.compact,
         tooltip: 'Dismiss',
-        icon: const Icon(Icons.close, size: 18),
+        icon: const AppIcon(AppIcons.close, size: 18),
         onPressed: () => setState(() => _dismissed = key),
       ),
     );

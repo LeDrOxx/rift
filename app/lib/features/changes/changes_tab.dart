@@ -13,6 +13,7 @@ import '../chat/rich_markdown.dart';
 import 'code_view.dart';
 import 'graph_view.dart';
 import '../../core/host.dart';
+import '../../core/app_icons.dart';
 
 /// Turn selected from the chat ("N files changed in this prompt").
 class TurnRange {
@@ -209,7 +210,7 @@ class _ChangesTabState extends ConsumerState<ChangesTab> with AutomaticKeepAlive
                 ),
                 if (turn == null && !_graph && _isRepo) ...[
                   const SizedBox(width: 4),
-                  IconButton(visualDensity: VisualDensity.compact, tooltip: 'Push', icon: const Icon(Icons.cloud_upload_outlined), onPressed: _push),
+                  IconButton(visualDensity: VisualDensity.compact, tooltip: 'Push', icon: const AppIcon(AppIcons.cloudUpload), onPressed: _push),
                 ] else
                   const SizedBox(width: 8),
               ],
@@ -378,7 +379,7 @@ class FileChangeRow extends StatelessWidget {
             if (onDiscard != null)
               IconButton(
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.undo, size: 18, color: RiftColors.textDim),
+                icon: const AppIcon(AppIcons.undo, size: 18, color: RiftColors.textDim),
                 tooltip: 'Discard',
                 onPressed: onDiscard,
               ),
@@ -507,9 +508,9 @@ class _FileBrowserState extends ConsumerState<FileBrowser> {
                 for (final e in _entries!)
                   ListTile(
                     dense: true,
-                    leading: Icon(e['dir'] == true ? Icons.folder_outlined : Icons.insert_drive_file_outlined, size: 20, color: e['dir'] == true ? RiftColors.modified : RiftColors.textDim),
+                    leading: AppIcon(e['dir'] == true ? AppIcons.folder : AppIcons.file, size: 20, color: e['dir'] == true ? RiftColors.modified : RiftColors.textDim),
                     title: Text('${e['name']}'),
-                    trailing: e['dir'] == true ? const Icon(Icons.chevron_right, color: RiftColors.textDim) : Text(_size(e['size']), style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
+                    trailing: e['dir'] == true ? const AppIcon(AppIcons.chevronRight, color: RiftColors.textDim) : Text(_size(e['size']), style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => e['dir'] == true ? FileBrowser(project: widget.project, path: '${e['path']}') : FileScreen(project: widget.project, path: '${e['path']}'),

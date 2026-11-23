@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../core/theme.dart';
 import 'chat_controller.dart';
 import 'rich_markdown.dart';
+import '../../core/app_icons.dart';
 
 enum ActionKind { primary, tonal, outlined, danger, dangerFilled, text }
 
@@ -12,7 +13,7 @@ class ActionButton extends StatelessWidget {
   const ActionButton({super.key, required this.label, required this.onTap, this.kind = ActionKind.outlined, this.subtitle, this.icon, this.busy = false});
   final String label;
   final String? subtitle;
-  final IconData? icon;
+  final AppIconData? icon;
   final ActionKind kind;
   final bool busy;
   final VoidCallback? onTap;
@@ -48,7 +49,7 @@ class ActionButton extends StatelessWidget {
             if (busy)
               Padding(padding: const EdgeInsets.only(right: 10), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: fg)))
             else if (icon != null)
-              Padding(padding: const EdgeInsets.only(right: 8), child: Icon(icon, size: 18, color: color)),
+              Padding(padding: const EdgeInsets.only(right: 8), child: AppIcon(icon, size: 18, color: color)),
             Flexible(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: color)),
@@ -137,7 +138,7 @@ class _PlanActionsState extends State<PlanActions> {
               flex: 2,
               child: ActionButton(
                 label: 'Send feedback',
-                icon: Icons.send_rounded,
+                icon: AppIcons.send,
                 kind: ActionKind.primary,
                 busy: _busy == 'revise',
                 onTap: text.isEmpty ? null : () => _go('revise', 'deny', message: text),
@@ -172,7 +173,7 @@ class _PlanActionsState extends State<PlanActions> {
           ActionButton(
             label: 'Approve',
             subtitle: 'then: ${modeLabel(def)}',
-            icon: Icons.check_rounded,
+            icon: AppIcons.check,
             kind: ActionKind.primary,
             busy: _busy == 'approve',
             onTap: () => _go('approve', 'allow', mode: def),
@@ -186,9 +187,9 @@ class _PlanActionsState extends State<PlanActions> {
           ),
           gap,
           Row(children: [
-            Expanded(child: ActionButton(label: 'Revise…', icon: Icons.edit_outlined, kind: ActionKind.outlined, onTap: _busy != null ? null : () => setState(() => _step = _PlanStep.revise))),
+            Expanded(child: ActionButton(label: 'Revise…', icon: AppIcons.edit, kind: ActionKind.outlined, onTap: _busy != null ? null : () => setState(() => _step = _PlanStep.revise))),
             const SizedBox(width: 8),
-            Expanded(child: ActionButton(label: 'Reject', icon: Icons.close_rounded, kind: ActionKind.danger, onTap: _busy != null ? null : () => setState(() => _step = _PlanStep.reject))),
+            Expanded(child: ActionButton(label: 'Reject', icon: AppIcons.close, kind: ActionKind.danger, onTap: _busy != null ? null : () => setState(() => _step = _PlanStep.reject))),
           ]),
         ]);
     }

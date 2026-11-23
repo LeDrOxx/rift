@@ -18,6 +18,7 @@ import '../chat/usage_gauge.dart';
 import '../device/device_tab.dart';
 import '../preview/browser_tab.dart';
 import '../../core/host.dart';
+import '../../core/app_icons.dart';
 
 const _tabs = ['chat', 'changes', 'device'];
 
@@ -106,8 +107,8 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           showSelectedIcon: false,
           style: const ButtonStyle(visualDensity: VisualDensity.compact),
           segments: const [
-            ButtonSegment(value: 'device', icon: Icon(Icons.phone_iphone, size: 16), label: Text('Device')),
-            ButtonSegment(value: 'browser', icon: Icon(Icons.language, size: 16), label: Text('Browser')),
+            ButtonSegment(value: 'device', icon: AppIcon(AppIcons.smartphone, size: 16), label: Text('Device')),
+            ButtonSegment(value: 'browser', icon: AppIcon(AppIcons.globe, size: 16), label: Text('Browser')),
           ],
           selected: {kind},
           onSelectionChanged: (s) => _setPreviewKind(s.first),
@@ -136,7 +137,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       builder: (c) => FractionallySizedBox(
         heightFactor: 0.7,
         child: ListView(children: [
-          ListTile(leading: const Icon(Icons.add, color: RiftColors.accentText), title: const Text('New session', style: TextStyle(color: RiftColors.accentText)), onTap: () => Navigator.pop(c, 'new')),
+          ListTile(leading: const AppIcon(AppIcons.plus, color: RiftColors.accentText), title: const Text('New session', style: TextStyle(color: RiftColors.accentText)), onTap: () => Navigator.pop(c, 'new')),
           const Divider(),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -144,13 +145,13 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           ),
           for (final s in list)
             ListTile(
-              leading: Icon(s.origin == 'desk' ? Icons.desktop_mac_outlined : Icons.phone_iphone, size: 20, color: s.id == _chat?.sessionId ? RiftColors.accentText : RiftColors.textDim),
+              leading: AppIcon(s.origin == 'desk' ? AppIcons.monitor : AppIcons.smartphone, size: 20, color: s.id == _chat?.sessionId ? RiftColors.accentText : RiftColors.textDim),
               title: Text(s.title ?? 'Untitled', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: s.id == _chat?.sessionId ? FontWeight.w600 : null)),
               subtitle: Text(
                 '${_ago(s.updatedAt)} · ${s.origin == 'desk' ? '${Host.word} (VS Code / terminal)' : 'Rift'}${s.state == 'running' || s.state == 'waiting' ? ' · running' : ''}',
                 style: const TextStyle(fontSize: 12, color: RiftColors.textDim),
               ),
-              trailing: s.state == 'running' || s.state == 'waiting' ? const Icon(Icons.circle, size: 8, color: RiftColors.accentText) : null,
+              trailing: s.state == 'running' || s.state == 'waiting' ? const AppIcon(AppIcons.dot, size: 8, color: RiftColors.accentText) : null,
               onTap: () => Navigator.pop(c, s),
             ),
         ]),
@@ -197,13 +198,13 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         ]),
         actions: [
           if (_tab == 1 && info != null)
-            IconButton(tooltip: 'Browse files', icon: const Icon(Icons.folder_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileBrowser(project: info.path)))),
+            IconButton(tooltip: 'Browse files', icon: const AppIcon(AppIcons.folder), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileBrowser(project: info.path)))),
           if (_tab == 0 && Host.claudeReady) ...[
             const UsageGauge(),
             const _SpeakButton(),
             const _MuteButton(),
-            IconButton(tooltip: 'Sessions', icon: const Icon(Icons.history), onPressed: info == null ? null : _sessions),
-            IconButton(tooltip: 'New session', icon: const Icon(Icons.add_comment_outlined), onPressed: info == null ? null : _newSession),
+            IconButton(tooltip: 'Sessions', icon: const AppIcon(AppIcons.history), onPressed: info == null ? null : _sessions),
+            IconButton(tooltip: 'New session', icon: const AppIcon(AppIcons.messagePlus), onPressed: info == null ? null : _newSession),
           ],
         ],
       ),
@@ -242,15 +243,15 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: [
-          const NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'Chat'),
+          const NavigationDestination(icon: AppIcon(AppIcons.message), selectedIcon: AppIcon(AppIcons.message), label: 'Chat'),
           NavigationDestination(
-            icon: Badge(label: Text(_changedCount > 99 ? '99+' : '$_changedCount'), isLabelVisible: _changedCount > 0, child: const Icon(Icons.difference_outlined)),
-            selectedIcon: Badge(label: Text(_changedCount > 99 ? '99+' : '$_changedCount'), isLabelVisible: _changedCount > 0, child: const Icon(Icons.difference)),
+            icon: Badge(label: Text(_changedCount > 99 ? '99+' : '$_changedCount'), isLabelVisible: _changedCount > 0, child: const AppIcon(AppIcons.gitDiff)),
+            selectedIcon: Badge(label: Text(_changedCount > 99 ? '99+' : '$_changedCount'), isLabelVisible: _changedCount > 0, child: const AppIcon(AppIcons.gitDiff)),
             label: 'Changes',
           ),
           NavigationDestination(
-            icon: Icon(web ? Icons.web_outlined : Icons.phone_iphone_outlined),
-            selectedIcon: Icon(web ? Icons.web : Icons.phone_iphone),
+            icon: AppIcon(web ? AppIcons.browser : AppIcons.smartphone),
+            selectedIcon: AppIcon(web ? AppIcons.browser : AppIcons.smartphone),
             label: mode == 'mobile' ? 'Device' : 'Preview',
           ),
         ],
@@ -271,8 +272,8 @@ class _SpeakButton extends StatelessWidget {
       listenable: s,
       builder: (context, _) => IconButton(
         tooltip: s.speaking ? 'Stop reading' : (s.enabled ? 'Stop reading replies aloud' : 'Read replies aloud'),
-        icon: Icon(
-          s.speaking ? Icons.stop_circle_outlined : (s.enabled ? Icons.volume_up_outlined : Icons.volume_off_outlined),
+        icon: AppIcon(
+          s.speaking ? AppIcons.stopCircle : (s.enabled ? AppIcons.volume : AppIcons.volumeOff),
           color: s.enabled ? null : RiftColors.secondary,
         ),
         onPressed: () => s.speaking ? s.stop() : s.setEnabled(!s.enabled),
@@ -292,7 +293,7 @@ class _MuteButton extends ConsumerWidget {
     final muted = s['notifications'] == false;
     return IconButton(
       tooltip: muted ? 'Notifications muted · tap to unmute' : 'Mute notifications',
-      icon: Icon(muted ? Icons.notifications_off_outlined : Icons.notifications_none_rounded, color: muted ? RiftColors.secondary : null),
+      icon: AppIcon(muted ? AppIcons.bellOff : AppIcons.bell, color: muted ? RiftColors.secondary : null),
       onPressed: () => ref.read(settingsProvider.notifier).toggleMute().catchError((Object e) {
         if (context.mounted) showError(context, e);
       }),
@@ -313,7 +314,7 @@ class _NoClaude extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.chat_bubble_outline, size: 40, color: RiftColors.textDim),
+            const AppIcon(AppIcons.message, size: 40, color: RiftColors.textDim),
             const SizedBox(height: 16),
             Text(
               missing ? 'Claude Code isn\'t set up on your ${Host.word}' : 'Claude Code isn\'t signed in on your ${Host.word}',

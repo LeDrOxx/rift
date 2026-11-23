@@ -7,6 +7,7 @@ import '../../core/host.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
+import '../../core/app_icons.dart';
 
 /// A `system.stats` reply.
 class HostStats {
@@ -84,7 +85,7 @@ class _HostCardState extends ConsumerState<HostCard> with WidgetsBindingObserver
       _ => (RiftColors.error, 'Offline'),
     };
     final name = Host.name.isNotEmpty ? Host.name : (ref.watch(pairingProvider).value?.host.split('.').first ?? 'Your ${Host.word}');
-    final osIcon = switch (Host.os) { 'darwin' => Icons.laptop_mac_rounded, 'win32' => Icons.laptop_windows_rounded, _ => Icons.computer_rounded };
+    final osIcon = switch (Host.os) { 'darwin' => AppIcons.laptop, 'win32' => AppIcons.laptop, _ => AppIcons.desktopComputer };
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       padding: const EdgeInsets.all(16),
@@ -99,7 +100,7 @@ class _HostCardState extends ConsumerState<HostCard> with WidgetsBindingObserver
             width: 40,
             height: 40,
             decoration: BoxDecoration(color: RiftColors.accentSoft, borderRadius: BorderRadius.circular(12)),
-            child: Icon(osIcon, color: RiftColors.accentText, size: 22),
+            child: AppIcon(osIcon, color: RiftColors.accentText, size: 28),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -149,28 +150,28 @@ class _StatsRow extends StatelessWidget {
       final pct = (b['percent'] as num?)?.round() ?? 0;
       final charging = b['charging'] == true;
       final icon = charging
-          ? Icons.battery_charging_full_rounded
+          ? AppIcons.batteryCharging
           : pct > 80
-          ? Icons.battery_full_rounded
+          ? AppIcons.batteryFull
           : pct > 50
-          ? Icons.battery_5_bar_rounded
+          ? AppIcons.batteryFull
           : pct > 20
-          ? Icons.battery_3_bar_rounded
-          : Icons.battery_alert_rounded;
+          ? AppIcons.batteryMedium
+          : AppIcons.batteryLow;
       final mins = (b['minutesLeft'] as num?)?.toInt();
       tiles.add(_Stat(icon: icon, color: pct <= 20 && !charging ? RiftColors.error : RiftColors.added, value: '$pct%', label: charging ? 'Charging' : (b['plugged'] == true ? 'Plugged in' : (mins != null ? '${mins ~/ 60}h ${mins % 60}m left' : 'Battery'))));
     } else if (s != null) {
-      tiles.add(const _Stat(icon: Icons.power_rounded, color: RiftColors.added, value: 'AC', label: 'Power'));
+      tiles.add(const _Stat(icon: AppIcons.plug, color: RiftColors.added, value: 'AC', label: 'Power'));
     }
     if (s?.rxBps != null) {
-      tiles.add(_Stat(icon: Icons.south_rounded, color: RiftColors.accentText, value: _rate(s!.rxBps!), label: 'Down'));
-      tiles.add(_Stat(icon: Icons.north_rounded, color: RiftColors.accentText, value: _rate(s.txBps ?? 0), label: 'Up'));
+      tiles.add(_Stat(icon: AppIcons.arrowDown, color: RiftColors.accentText, value: _rate(s!.rxBps!), label: 'Down'));
+      tiles.add(_Stat(icon: AppIcons.arrowUp, color: RiftColors.accentText, value: _rate(s.txBps ?? 0), label: 'Up'));
     }
-    if (s?.cpu != null) tiles.add(_Stat(icon: Icons.memory_rounded, color: RiftColors.secondary, value: '${s!.cpu!.round()}%', label: 'CPU'));
+    if (s?.cpu != null) tiles.add(_Stat(icon: AppIcons.cpu, color: RiftColors.secondary, value: '${s!.cpu!.round()}%', label: 'CPU'));
     if (s?.tempC != null || s?.thermal != null) {
       final color = switch (s!.thermal) { 'serious' || 'critical' => RiftColors.error, 'fair' => RiftColors.warning, _ => RiftColors.added };
       final word = switch (s.thermal) { 'fair' => 'Warm', 'serious' => 'Hot', 'critical' => 'Critical', _ => 'Normal' };
-      tiles.add(_Stat(icon: Icons.thermostat_rounded, color: color, value: s.tempC != null ? '${s.tempC!.round()}°C' : word, label: s.tempC != null ? 'Temp · $word' : 'Thermal'));
+      tiles.add(_Stat(icon: AppIcons.thermometer, color: color, value: s.tempC != null ? '${s.tempC!.round()}°C' : word, label: s.tempC != null ? 'Temp · $word' : 'Thermal'));
     }
     if (tiles.isEmpty) {
       return const SizedBox(height: 44, child: Align(alignment: Alignment.centerLeft, child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))));
@@ -181,7 +182,7 @@ class _StatsRow extends StatelessWidget {
 
 class _Stat extends StatelessWidget {
   const _Stat({required this.icon, required this.color, required this.value, required this.label});
-  final IconData icon;
+  final AppIconData icon;
   final Color color;
   final String value;
   final String label;
@@ -190,7 +191,7 @@ class _Stat extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(12)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 16, color: color),
+          AppIcon(icon, size: 16, color: color),
           const SizedBox(width: 6),
           Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),

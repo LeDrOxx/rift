@@ -5,6 +5,7 @@ import '../../core/errors.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../../core/app_icons.dart';
 
 /// Folder browser limited to the agent's allowed roots. Returns the chosen folder path.
 Future<String?> pickFolder(BuildContext context, WidgetRef ref, {bool forParent = false}) {
@@ -53,7 +54,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
     final entries = ((l?['entries'] as List?) ?? []).cast<Map>();
     return Column(children: [
       ListTile(
-        leading: path.isEmpty ? null : IconButton(icon: const Icon(Icons.arrow_upward), onPressed: () => _go((l?['parent'] as String?)?.isEmpty ?? true ? null : l!['parent'] as String)),
+        leading: path.isEmpty ? null : IconButton(icon: const AppIcon(AppIcons.arrowUp), onPressed: () => _go((l?['parent'] as String?)?.isEmpty ?? true ? null : l!['parent'] as String)),
         title: Text(path.isEmpty ? 'Allowed folders' : path.replaceFirst(RegExp(r'^/Users/[^/]+'), '~'), style: const TextStyle(fontSize: 14)),
         trailing: path.isEmpty ? null : FilledButton(onPressed: () => Navigator.pop(context, path), child: Text(widget.forParent ? 'Use here' : 'Open')),
       ),
@@ -63,11 +64,11 @@ class _FolderBrowserState extends State<_FolderBrowser> {
         child: ListView(children: [
           for (final e in entries)
             ListTile(
-              leading: Icon(e['kind'] == 'flutter' ? Icons.flutter_dash : e['kind'] == 'react-native' || e['kind'] == 'native' ? Icons.smartphone : e['kind'] != null ? Icons.source_outlined : Icons.folder_outlined, color: RiftColors.textDim),
+              leading: AppIcon(e['kind'] == 'flutter' ? AppIcons.mobileDev : e['kind'] == 'react-native' || e['kind'] == 'native' ? AppIcons.smartphone : e['kind'] != null ? AppIcons.folderCode : AppIcons.folder, color: RiftColors.textDim),
               title: Text(e['name'] as String),
               trailing: e['kind'] != null && !widget.forParent
                   ? TextButton(onPressed: () => Navigator.pop(context, e['path'] as String), child: const Text('Open'))
-                  : const Icon(Icons.chevron_right, color: RiftColors.textDim),
+                  : const AppIcon(AppIcons.chevronRight, color: RiftColors.textDim),
               onTap: () => _go(e['path'] as String),
             ),
         ]),

@@ -13,6 +13,7 @@ import '../../core/widgets.dart';
 import 'chat_controller.dart';
 import 'chat_tab.dart';
 import 'usage_gauge.dart';
+import '../../core/app_icons.dart';
 
 /// "2m ago" style age for session lists.
 String agoLabel(int ms) {
@@ -107,15 +108,15 @@ class _GeneralChatScreenState extends ConsumerState<GeneralChatScreen> {
       builder: (c) => FractionallySizedBox(
         heightFactor: 0.7,
         child: ListView(children: [
-          ListTile(leading: const Icon(Icons.add, color: RiftColors.accentText), title: const Text('New chat', style: TextStyle(color: RiftColors.accentText)), onTap: () => Navigator.pop(c, 'new')),
+          ListTile(leading: const AppIcon(AppIcons.plus, color: RiftColors.accentText), title: const Text('New chat', style: TextStyle(color: RiftColors.accentText)), onTap: () => Navigator.pop(c, 'new')),
           const Divider(),
           if (list.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No chats yet.', style: TextStyle(color: RiftColors.textDim))),
           for (final s in list)
             ListTile(
-              leading: Icon(s.origin == 'desk' ? Icons.desktop_mac_outlined : Icons.chat_bubble_outline, size: 20, color: s.id == _chat?.sessionId ? RiftColors.accentText : RiftColors.textDim),
+              leading: AppIcon(s.origin == 'desk' ? AppIcons.monitor : AppIcons.message, size: 20, color: s.id == _chat?.sessionId ? RiftColors.accentText : RiftColors.textDim),
               title: Text(s.title ?? 'Untitled', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: s.id == _chat?.sessionId ? FontWeight.w600 : null)),
               subtitle: Text('${agoLabel(s.updatedAt)}${s.state == 'running' || s.state == 'waiting' ? ' · running' : ''}', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
-              trailing: s.state == 'running' || s.state == 'waiting' ? const Icon(Icons.circle, size: 8, color: RiftColors.accentText) : null,
+              trailing: s.state == 'running' || s.state == 'waiting' ? const AppIcon(AppIcons.dot, size: 8, color: RiftColors.accentText) : null,
               onTap: () => Navigator.pop(c, s),
             ),
         ]),
@@ -141,10 +142,10 @@ class _GeneralChatScreenState extends ConsumerState<GeneralChatScreen> {
         ]),
         actions: [
           const UsageGauge(),
-          IconButton(tooltip: 'Chats', icon: const Icon(Icons.history), onPressed: chat == null ? null : _history),
+          IconButton(tooltip: 'Chats', icon: const AppIcon(AppIcons.history), onPressed: chat == null ? null : _history),
           IconButton(
             tooltip: 'New chat',
-            icon: const Icon(Icons.add_comment_outlined),
+            icon: const AppIcon(AppIcons.messagePlus),
             onPressed: chat == null
                 ? null
                 : () async {

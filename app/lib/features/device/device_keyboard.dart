@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme.dart';
 import 'video_client.dart';
+import '../../core/app_icons.dart';
 
 /// Hardware keys forwarded to the device as named `key` events.
 final _namedKeys = <LogicalKeyboardKey, String>{
@@ -278,13 +279,13 @@ class _DeviceKeyboardBarState extends State<DeviceKeyboardBar> {
                 const SizedBox(width: 6),
                 _KeyBtn(label: 'Tab', onTap: _tab),
                 const SizedBox(width: 6),
-                _KeyBtn(icon: Icons.arrow_back, tooltip: 'Left arrow', onTap: () => _arrow('left')),
+                _KeyBtn(icon: AppIcons.arrowLeft, tooltip: 'Left arrow', onTap: () => _arrow('left')),
                 const SizedBox(width: 6),
-                _KeyBtn(icon: Icons.arrow_forward, tooltip: 'Right arrow', onTap: () => _arrow('right')),
+                _KeyBtn(icon: AppIcons.arrowRight, tooltip: 'Right arrow', onTap: () => _arrow('right')),
                 const SizedBox(width: 6),
-                _KeyBtn(icon: Icons.arrow_upward, tooltip: 'Up arrow', onTap: () => _arrow('up')),
+                _KeyBtn(icon: AppIcons.arrowUp, tooltip: 'Up arrow', onTap: () => _arrow('up')),
                 const SizedBox(width: 6),
-                _KeyBtn(icon: Icons.arrow_downward, tooltip: 'Down arrow', onTap: () => _arrow('down')),
+                _KeyBtn(icon: AppIcons.arrowDown, tooltip: 'Down arrow', onTap: () => _arrow('down')),
                 const SizedBox(width: 6),
                 _BackspaceBtn(
                   onTap: _backspace,
@@ -294,9 +295,9 @@ class _DeviceKeyboardBarState extends State<DeviceKeyboardBar> {
                 const SizedBox(width: 6),
                 _KeyBtn(label: '↵ Enter', onTap: _submit),
                 const SizedBox(width: 6),
-                _KeyBtn(icon: Icons.content_paste_rounded, label: 'Paste', onTap: _paste),
+                _KeyBtn(icon: AppIcons.paste, label: 'Paste', onTap: _paste),
                 const SizedBox(width: 6),
-                _KeyBtn(icon: Icons.keyboard_hide_rounded, label: 'Hide', onTap: widget.onClose),
+                _KeyBtn(icon: AppIcons.keyboardHide, label: 'Hide', onTap: widget.onClose),
               ],
             ),
           ),
@@ -312,7 +313,7 @@ class _DeviceKeyboardBarState extends State<DeviceKeyboardBar> {
             child: Row(
               children: [
                 const SizedBox(width: 8),
-                const Icon(Icons.keyboard_arrow_right_rounded, size: 18, color: RiftColors.accentText),
+                const AppIcon(AppIcons.chevronRight, size: 18, color: RiftColors.accentText),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Focus(
@@ -339,12 +340,12 @@ class _DeviceKeyboardBarState extends State<DeviceKeyboardBar> {
                 ),
                 if (_controller.text.isNotEmpty)
                   IconButton(
-                    icon: const Icon(Icons.clear_rounded, size: 16, color: RiftColors.textDim),
+                    icon: const AppIcon(AppIcons.close, size: 16, color: RiftColors.textDim),
                     tooltip: 'Clear input',
                     onPressed: _clear,
                   ),
                 IconButton(
-                  icon: const Icon(Icons.send_rounded, size: 18, color: RiftColors.accentText),
+                  icon: const AppIcon(AppIcons.send, size: 18, color: RiftColors.accentText),
                   tooltip: 'Send Enter',
                   onPressed: _submit,
                 ),
@@ -361,7 +362,7 @@ class _KeyBtn extends StatelessWidget {
   const _KeyBtn({this.label, this.icon, this.tooltip, required this.onTap});
 
   final String? label;
-  final IconData? icon;
+  final AppIconData? icon;
   final String? tooltip;
   final VoidCallback onTap;
 
@@ -379,7 +380,7 @@ class _KeyBtn extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 15, color: RiftColors.text),
+                AppIcon(icon, size: 15, color: RiftColors.text),
                 if (label != null) const SizedBox(width: 4),
               ],
               if (label != null)
@@ -421,7 +422,7 @@ class _BackspaceBtn extends StatelessWidget {
             child: const Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.backspace_outlined, size: 14, color: RiftColors.text),
+                AppIcon(AppIcons.deleteKey, size: 14, color: RiftColors.text),
                 SizedBox(width: 4),
                 Text(
                   '⌫',

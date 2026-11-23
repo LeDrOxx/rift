@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../changes/code_view.dart';
 import 'chat_controller.dart';
 import 'links.dart';
+import '../../core/app_icons.dart';
 
 /// Source-file extensions that make a word in Claude's text a tappable file name. A fixed list,
 /// so domains (`example.com`) and versions (`v1.2`) don't turn into links.
@@ -159,7 +160,7 @@ class _CodeBlockState extends State<CodeBlock> {
                   visualDensity: VisualDensity.compact,
                   iconSize: 15,
                   color: _copied ? RiftColors.added : RiftColors.textDim,
-                  icon: Icon(_copied ? Icons.check_rounded : Icons.copy_rounded),
+                  icon: AppIcon(_copied ? AppIcons.check : AppIcons.copy),
                   onPressed: _copy,
                 ),
               ),
@@ -210,8 +211,8 @@ class _MarkdownFileViewState extends State<MarkdownFileView> {
         showSelectedIcon: false,
         style: const ButtonStyle(visualDensity: VisualDensity.compact),
         segments: const [
-          ButtonSegment(value: false, label: Text('Preview'), icon: Icon(Icons.visibility_outlined, size: 16)),
-          ButtonSegment(value: true, label: Text('Source'), icon: Icon(Icons.code_rounded, size: 16)),
+          ButtonSegment(value: false, label: Text('Preview'), icon: AppIcon(AppIcons.eye, size: 16)),
+          ButtonSegment(value: true, label: Text('Source'), icon: AppIcon(AppIcons.code, size: 16)),
         ],
         selected: {_source},
         onSelectionChanged: (v) => setState(() => _source = v.first),

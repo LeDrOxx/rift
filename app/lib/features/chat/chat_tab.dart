@@ -20,6 +20,7 @@ import 'preview_sheet.dart';
 import 'prompt_actions.dart';
 import 'rich_markdown.dart';
 import '../../core/host.dart';
+import '../../core/app_icons.dart';
 
 class ChatTab extends ConsumerStatefulWidget {
   const ChatTab({super.key, required this.controller, required this.onShowTurnChanges});
@@ -177,7 +178,7 @@ class _EmptyChat extends StatelessWidget {
               width: 52,
               height: 52,
               decoration: BoxDecoration(color: RiftColors.accentSoft, borderRadius: BorderRadius.circular(16)),
-              child: const Icon(Icons.auto_awesome, color: RiftColors.secondary, size: 26),
+              child: const AppIcon(AppIcons.aiSparkle, color: RiftColors.secondary, size: 26),
             ),
             const SizedBox(height: 16),
             const Text('What should we build?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
@@ -380,17 +381,17 @@ String _mcpSummary(String name, Map<String, dynamic> input) {
   return tool;
 }
 
-IconData toolIcon(String name) => switch (name) {
-      'Bash' => Icons.terminal,
-      'Edit' || 'MultiEdit' || 'Write' || 'NotebookEdit' => Icons.edit_outlined,
-      'Read' => Icons.description_outlined,
-      'Grep' || 'Glob' => Icons.search,
-      'WebFetch' || 'WebSearch' => Icons.public,
-      'TodoWrite' => Icons.checklist,
-      'AskUserQuestion' => Icons.help_outline,
-      'ExitPlanMode' => Icons.assignment_outlined,
-      'Task' || 'Agent' => Icons.account_tree_outlined,
-      _ => name.startsWith('mcp__rift') ? Icons.phone_iphone : Icons.extension_outlined,
+AppIconData toolIcon(String name) => switch (name) {
+      'Bash' => AppIcons.terminal,
+      'Edit' || 'MultiEdit' || 'Write' || 'NotebookEdit' => AppIcons.edit,
+      'Read' => AppIcons.fileText,
+      'Grep' || 'Glob' => AppIcons.search,
+      'WebFetch' || 'WebSearch' => AppIcons.globe,
+      'TodoWrite' => AppIcons.listChecks,
+      'AskUserQuestion' => AppIcons.help,
+      'ExitPlanMode' => AppIcons.clipboardList,
+      'Task' || 'Agent' => AppIcons.multiAgent,
+      _ => name.startsWith('mcp__rift') ? AppIcons.smartphone : AppIcons.puzzlePiece,
     };
 
 /// Project-relative form of a path from a tool call.
@@ -478,7 +479,7 @@ class _ChangedFiles extends StatelessWidget {
                   Expanded(child: _FileName(path: f.path, deleted: f.deleted, onTap: () => f.deleted ? showDiffPreview(context, chat, f) : showFilePreview(context, chat, f.path))),
                   const SizedBox(width: 6),
                   DiffCounts(f),
-                  const Icon(Icons.chevron_right, size: 16, color: RiftColors.textDim),
+                  const AppIcon(AppIcons.chevronRight, size: 16, color: RiftColors.textDim),
                 ]),
               ),
             ),
@@ -594,7 +595,7 @@ class _ToolRowState extends State<_ToolRow> {
                 DiffCounts(FilePatch.fromJson({'path': '', 'hunks': const [], 'added': changed.fold<int>(0, (a, f) => a + f.added), 'removed': changed.fold<int>(0, (a, f) => a + f.removed)})),
               ] else if (files.isNotEmpty && !isBash)
                 Text('  ${files.length} file${files.length == 1 ? '' : 's'}', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
-              Icon(opensSheet ? Icons.chevron_right : _open ? Icons.expand_less : Icons.expand_more, size: 18, color: RiftColors.textDim),
+              AppIcon(opensSheet ? AppIcons.chevronRight : _open ? AppIcons.chevronUp : AppIcons.chevronDown, size: 18, color: RiftColors.textDim),
             ]),
           ),
         ),
@@ -699,8 +700,8 @@ class _Todos extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 2),
               child: Row(children: [
-                Icon(
-                  t['status'] == 'completed' ? Icons.check_circle : t['status'] == 'in_progress' ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                AppIcon(
+                  t['status'] == 'completed' ? AppIcons.circleCheck : t['status'] == 'in_progress' ? AppIcons.radioButtonChecked : AppIcons.radioButton,
                   size: 15,
                   color: t['status'] == 'completed' ? RiftColors.added : t['status'] == 'in_progress' ? RiftColors.accentText : RiftColors.textDim,
                 ),
@@ -828,7 +829,7 @@ class _SubagentSteps extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 1.5),
               child: Row(children: [
-                Icon(toolIcon(c.text), size: 13, color: c.done ? (c.isError ? RiftColors.error : RiftColors.textDim) : RiftColors.accentText),
+                AppIcon(toolIcon(c.text), size: 13, color: c.done ? (c.isError ? RiftColors.error : RiftColors.textDim) : RiftColors.accentText),
                 const SizedBox(width: 6),
                 Expanded(child: Text(_label(c), maxLines: 1, overflow: TextOverflow.ellipsis, style: style.copyWith(color: c.done ? RiftColors.textDim : RiftColors.text))),
               ]),
@@ -927,7 +928,7 @@ class _BashBody extends StatelessWidget {
             visualDensity: VisualDensity.compact,
             iconSize: 15,
             color: RiftColors.textDim,
-            icon: const Icon(Icons.copy_rounded),
+            icon: const AppIcon(AppIcons.copy),
             onPressed: () {
               Clipboard.setData(ClipboardData(text: cmd));
               ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Command copied'), duration: Duration(seconds: 1)));
@@ -988,7 +989,7 @@ class _StatusChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(color: c.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(good ? Icons.check_rounded : Icons.close_rounded, size: 13, color: c),
+        AppIcon(good ? AppIcons.check : AppIcons.close, size: 13, color: c),
         const SizedBox(width: 4),
         Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c)),
       ]),
@@ -1063,7 +1064,7 @@ class _PermissionCardState extends ConsumerState<_PermissionCard> {
       active: !resolved,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Icon(isPlan ? Icons.map_outlined : Icons.shield_outlined, size: 18, color: resolved ? RiftColors.textDim : RiftColors.secondary),
+          AppIcon(isPlan ? AppIcons.map : AppIcons.shield, size: 18, color: resolved ? RiftColors.textDim : RiftColors.secondary),
           const SizedBox(width: 8),
           Expanded(
             child: Text(isPlan ? (resolved ? 'Plan' : 'Plan ready for review') : 'Allow ${it.text.startsWith('mcp__') ? '${toolLabel(it.text)} ${_mcpSummary(it.text, const {})}' : it.text}?',
@@ -1074,7 +1075,7 @@ class _PermissionCardState extends ConsumerState<_PermissionCard> {
             IconButton(
               tooltip: 'Open full screen',
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.open_in_full_rounded, size: 18, color: RiftColors.textDim),
+              icon: const AppIcon(AppIcons.maximize, size: 18, color: RiftColors.textDim),
               onPressed: () => _openPlan(plan),
             ),
         ]),
@@ -1142,14 +1143,14 @@ class _PermissionCardState extends ConsumerState<_PermissionCard> {
               ),
             ]),
           ] else ...[
-            ActionButton(label: 'Yes', icon: Icons.check_rounded, kind: ActionKind.primary, busy: _busy == 'allow', onTap: () => _tap('allow', 'allow')),
+            ActionButton(label: 'Yes', icon: AppIcons.check, kind: ActionKind.primary, busy: _busy == 'allow', onTap: () => _tap('allow', 'allow')),
             if (d['canAlways'] == true) ...[
               const SizedBox(height: 8),
               ActionButton(label: "Yes, and don't ask again", kind: ActionKind.tonal, busy: _busy == 'always', onTap: () => _tap('always', 'always')),
             ],
             const SizedBox(height: 8),
             Row(children: [
-              Expanded(child: ActionButton(label: 'No', icon: Icons.close_rounded, kind: ActionKind.danger, busy: _busy == 'deny', onTap: () => _tap('deny', 'deny'))),
+              Expanded(child: ActionButton(label: 'No', icon: AppIcons.close, kind: ActionKind.danger, busy: _busy == 'deny', onTap: () => _tap('deny', 'deny'))),
               const SizedBox(width: 8),
               Expanded(child: ActionButton(label: 'No, explain…', kind: ActionKind.outlined, onTap: _busy != null ? null : () => setState(() => _explaining = true))),
             ]),
@@ -1277,7 +1278,7 @@ class _QuestionCardState extends State<_QuestionCard> {
       active: true,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          const Icon(Icons.help_outline_rounded, size: 18, color: RiftColors.secondary),
+          const AppIcon(AppIcons.help, size: 18, color: RiftColors.secondary),
           const SizedBox(width: 8),
           Expanded(child: Text(single ? 'Claude has a question' : 'Claude has ${qs.length} questions', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15))),
           TextButton(
@@ -1341,7 +1342,7 @@ class _QuestionCardState extends State<_QuestionCard> {
       Row(children: [
         Expanded(child: ActionButton(label: 'Back', kind: ActionKind.outlined, onTap: () => setState(() => _tab = qs.length - 1))),
         const SizedBox(width: 8),
-        Expanded(flex: 2, child: ActionButton(label: 'Submit answers', icon: Icons.send_rounded, kind: ActionKind.primary, busy: _sending, onTap: _allAnswered ? _submit : null)),
+        Expanded(flex: 2, child: ActionButton(label: 'Submit answers', icon: AppIcons.send, kind: ActionKind.primary, busy: _sending, onTap: _allAnswered ? _submit : null)),
       ]),
     ];
   }
@@ -1393,7 +1394,7 @@ class _QuestionCardState extends State<_QuestionCard> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: RiftColors.border)),
               child: const Row(children: [
-                Icon(Icons.edit_outlined, size: 16, color: RiftColors.textDim),
+                AppIcon(AppIcons.edit, size: 16, color: RiftColors.textDim),
                 SizedBox(width: 10),
                 Text('Type your own answer', style: TextStyle(color: RiftColors.textDim)),
               ]),
@@ -1412,7 +1413,7 @@ class _QuestionCardState extends State<_QuestionCard> {
             flex: 2,
             child: ActionButton(
               label: single ? 'Submit' : (last ? 'Review' : 'Next'),
-              icon: single ? Icons.send_rounded : Icons.arrow_forward_rounded,
+              icon: single ? AppIcons.send : AppIcons.arrowRight,
               kind: ActionKind.primary,
               busy: _sending,
               onTap: _answered(i) ? _next : null,
@@ -1421,7 +1422,7 @@ class _QuestionCardState extends State<_QuestionCard> {
         ]),
       ] else if (!single && i > 0) ...[
         const SizedBox(height: 12),
-        Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => setState(() => _tab = i - 1), icon: const Icon(Icons.arrow_back_rounded, size: 16), label: const Text('Back'))),
+        Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => setState(() => _tab = i - 1), icon: const AppIcon(AppIcons.arrowLeft, size: 16), label: const Text('Back'))),
       ],
     ];
   }
@@ -1506,8 +1507,8 @@ class _QOption extends StatelessWidget {
             SizedBox(
               width: 26,
               child: multi
-                  ? Icon(selected ? Icons.check_box : Icons.check_box_outline_blank, size: 18, color: selected ? RiftColors.accentText : RiftColors.textDim)
-                  : Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 18, color: selected ? RiftColors.accentText : RiftColors.textDim),
+                  ? AppIcon(selected ? AppIcons.checkboxChecked : AppIcons.checkbox, size: 18, color: selected ? RiftColors.accentText : RiftColors.textDim)
+                  : AppIcon(selected ? AppIcons.radioButtonChecked : AppIcons.radioButton, size: 18, color: selected ? RiftColors.accentText : RiftColors.textDim),
             ),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1571,13 +1572,13 @@ class _TurnChanges extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           decoration: BoxDecoration(border: Border.all(color: RiftColors.border), borderRadius: BorderRadius.circular(10)),
           child: Row(children: [
-            const Icon(Icons.difference_outlined, size: 18, color: RiftColors.accentText),
+            const AppIcon(AppIcons.gitDiff, size: 18, color: RiftColors.accentText),
             const SizedBox(width: 10),
             Expanded(child: Text('${files.length} file${files.length == 1 ? '' : 's'} changed', style: const TextStyle(fontWeight: FontWeight.w500))),
             Text('+$added ', style: const TextStyle(color: RiftColors.added, fontFamily: monoFont, fontSize: 12)),
             Text('−$removed', style: const TextStyle(color: RiftColors.removed, fontFamily: monoFont, fontSize: 12)),
             const SizedBox(width: 4),
-            const Icon(Icons.chevron_right, color: RiftColors.textDim),
+            const AppIcon(AppIcons.chevronRight, color: RiftColors.textDim),
           ]),
         ),
       ),
@@ -1589,7 +1590,7 @@ class _TurnChanges extends StatelessWidget {
 /// Leading icon of a tool row (replaces the status dot); its colour shows running, error or done.
 class _ToolLead extends StatefulWidget {
   const _ToolLead({required this.icon, required this.color, required this.child, this.pulse = false});
-  final IconData? icon; // null when the row already shows a file icon
+  final AppIconData? icon; // null when the row already shows a file icon
   final Color color;
   final Widget child;
   final bool pulse;
@@ -1631,7 +1632,7 @@ class _ToolLeadState extends State<_ToolLead> with SingleTickerProviderStateMixi
         width: 24,
         child: Padding(
           padding: const EdgeInsets.only(top: 4),
-          child: FadeTransition(opacity: Tween<double>(begin: 1, end: 0.3).animate(_c), child: Icon(icon, size: 17, color: widget.color)),
+          child: FadeTransition(opacity: Tween<double>(begin: 1, end: 0.3).animate(_c), child: AppIcon(icon, size: 17, color: widget.color)),
         ),
       ),
       Expanded(child: widget.child),
@@ -1639,13 +1640,13 @@ class _ToolLeadState extends State<_ToolLead> with SingleTickerProviderStateMixi
   }
 }
 
-IconData _toolIcon(String tool) => switch (tool) {
-      'Read' => Icons.visibility_outlined,
-      'Grep' || 'Glob' || 'WebSearch' => Icons.search,
-      'Edit' || 'Write' || 'MultiEdit' || 'NotebookEdit' => Icons.edit_outlined,
-      'Bash' => Icons.terminal,
-      'WebFetch' => Icons.public,
-      _ => Icons.settings_outlined,
+AppIconData _toolIcon(String tool) => switch (tool) {
+      'Read' => AppIcons.eye,
+      'Grep' || 'Glob' || 'WebSearch' => AppIcons.search,
+      'Edit' || 'Write' || 'MultiEdit' || 'NotebookEdit' => AppIcons.edit,
+      'Bash' => AppIcons.terminal,
+      'WebFetch' => AppIcons.globe,
+      _ => AppIcons.settings,
     };
 
 /// "Scroll to bottom" pill, shown when the conversation is scrolled up.
@@ -1665,7 +1666,7 @@ class _JumpPill extends StatelessWidget {
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Text('Scroll to bottom', style: TextStyle(fontSize: 13, color: RiftColors.text)),
               SizedBox(width: 2),
-              Icon(Icons.keyboard_arrow_down, size: 18, color: RiftColors.text),
+              AppIcon(AppIcons.chevronDown, size: 18, color: RiftColors.text),
             ]),
           ),
         ),
@@ -1700,7 +1701,7 @@ Widget _typeBadge(String name, {double size = 16}) {
   final n = name.toLowerCase();
   final ext = n.contains('.') ? n.substring(n.lastIndexOf('.') + 1) : '';
   final b = _badges[ext] ?? (n == 'pubspec.lock' ? _badges['yaml'] : null);
-  if (b == null) return Icon(Icons.insert_drive_file_outlined, size: size, color: RiftColors.textDim);
+  if (b == null) return AppIcon(AppIcons.file, size: size, color: RiftColors.textDim);
   final (label, bg, fg) = b;
   return Container(
     constraints: BoxConstraints(minWidth: size, minHeight: size),

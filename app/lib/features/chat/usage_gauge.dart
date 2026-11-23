@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
+import '../../core/app_icons.dart';
 
 Color usageColor(int usedPercent) => usedPercent >= 90
     ? RiftColors.error
@@ -72,7 +73,7 @@ class _UsageGaugeState extends ConsumerState<UsageGauge> {
     // No five_hour entry means no active session window, i.e. nothing used yet.
     final w = u?.windows.where((w) => w.key == 'five_hour').firstOrNull ?? UsageWindow(key: 'five_hour', label: 'Session (5-hour)', usedPercent: 0);
     if (u == null || !u.available) {
-      return IconButton(tooltip: 'Plan usage', icon: const Icon(Icons.data_usage, color: RiftColors.textDim), onPressed: () => _open(context));
+      return IconButton(tooltip: 'Plan usage', icon: const AppIcon(AppIcons.gauge, color: RiftColors.textDim), onPressed: () => _open(context));
     }
     final used = quota.exhausted ? 100 : w.usedPercent;
     final color = usageColor(used);
@@ -145,7 +146,7 @@ class _UsageSheetState extends ConsumerState<UsageSheet> {
             const Spacer(),
             _refreshing
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : IconButton(icon: const Icon(Icons.refresh, size: 20), onPressed: _refresh, tooltip: 'Refresh'),
+                : IconButton(icon: const AppIcon(AppIcons.refresh, size: 20), onPressed: _refresh, tooltip: 'Refresh'),
           ]),
           if (quota.exhausted)
             Container(
@@ -165,7 +166,7 @@ class _UsageSheetState extends ConsumerState<UsageSheet> {
             for (final w in u.windows) _WindowRow(w: w),
             const SizedBox(height: 8),
             Row(children: [
-              Icon(u.extraUsageEnabled == true ? Icons.warning_amber : Icons.check_circle_outline, size: 16, color: u.extraUsageEnabled == true ? RiftColors.warning : RiftColors.added),
+              AppIcon(u.extraUsageEnabled == true ? AppIcons.alert : AppIcons.circleCheck, size: 16, color: u.extraUsageEnabled == true ? RiftColors.warning : RiftColors.added),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

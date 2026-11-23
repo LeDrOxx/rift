@@ -11,6 +11,7 @@ import '../../core/rpc_client.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/host.dart';
+import '../../core/app_icons.dart';
 
 /// Scan the QR printed by `rift pair` on the Mac (or paste the rift://pair link).
 class PairScreen extends ConsumerStatefulWidget {
@@ -116,7 +117,7 @@ class _PairScreenState extends ConsumerState<PairScreen> {
             const Spacer(),
             TextButton.icon(
               onPressed: () => launchUrl(Uri.parse('https://apps.apple.com/app/tailscale/id1470499037'), mode: LaunchMode.externalApplication),
-              icon: const Icon(Icons.open_in_new, size: 16),
+              icon: const AppIcon(AppIcons.externalLink, size: 16),
               label: const Text('Get Tailscale'),
             ),
           ]),
