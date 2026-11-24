@@ -99,28 +99,6 @@ Future<String?> cloneRepo(BuildContext context, WidgetRef ref) async {
   });
 }
 
-Future<String?> newFlutterProject(BuildContext context, WidgetRef ref) async {
-  final name = TextEditingController();
-  final root = await pickFolder(context, ref, forParent: true);
-  if (root == null || !context.mounted) return null;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      title: const Text('New Flutter project'),
-      content: TextField(controller: name, autofocus: true, decoration: const InputDecoration(hintText: 'my_app'), autocorrect: false),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Create')),
-      ],
-    ),
-  );
-  if (ok != true || !context.mounted) return null;
-  return _busy(context, () async {
-    final r = await ref.read(clientProvider)!.call('projects.createFlutter', {'root': root, 'name': name.text.trim()}, const Duration(minutes: 5));
-    return (r as Map)['path'] as String;
-  });
-}
-
 Future<String?> _busy(BuildContext context, Future<String> Function() fn) async {
   showDialog(context: context, barrierDismissible: false, builder: (_) => const Center(child: CircularProgressIndicator()));
   try {

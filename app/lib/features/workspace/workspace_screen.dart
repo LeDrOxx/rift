@@ -18,6 +18,7 @@ import '../chat/usage_gauge.dart';
 import '../device/device_tab.dart';
 import '../preview/browser_tab.dart';
 import '../../core/host.dart';
+import '../../core/swipe_back.dart';
 import '../../core/app_icons.dart';
 
 const _tabs = ['chat', 'changes', 'device'];
@@ -99,23 +100,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     final tab = kind == 'browser'
         ? BrowserTab(key: ValueKey('browser:${info.path}'), project: info.path)
         : DeviceTab(key: ValueKey('device:${info.path}'), project: info.path, projectKind: info.kind, preferDeviceId: _navDevice);
-    if (mode != 'both') return tab;
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-        child: SegmentedButton<String>(
-          showSelectedIcon: false,
-          style: const ButtonStyle(visualDensity: VisualDensity.compact),
-          segments: const [
-            ButtonSegment(value: 'device', icon: AppIcon(AppIcons.smartphone, size: 16), label: Text('Device')),
-            ButtonSegment(value: 'browser', icon: AppIcon(AppIcons.globe, size: 16), label: Text('Browser')),
-          ],
-          selected: {kind},
-          onSelectionChanged: (s) => _setPreviewKind(s.first),
-        ),
-      ),
-      Expanded(child: tab),
-    ]);
+    return tab;
   }
 
   @override
@@ -190,13 +175,19 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     final web = mode == 'web';
     // Replies are read aloud only while the chat tab is the one on screen.
     _chat?.speechActive = _tab == 0 && Host.claudeReady;
-    return Scaffold(
+    // No iOS swipe-back on the preview tab: edge swipes there go to the device/page.
+    return NoSwipeBack(disabled: _tab == 2, child: Scaffold(
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(info?.name ?? baseName(widget.project), style: const TextStyle(fontSize: 16)),
           if (info?.branch != null) Text('⎇ ${info!.branch}', style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
         ]),
         actions: [
+          if (_tab == 2 && mode == 'both' && info != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: _PreviewSwitch(value: _previewKind, onChanged: _setPreviewKind),
+            ),
           if (_tab == 1 && info != null)
             IconButton(tooltip: 'Browse files', icon: const AppIcon(AppIcons.folder), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileBrowser(project: info.path)))),
           if (_tab == 0 && Host.claudeReady) ...[
@@ -256,6 +247,48 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           ),
         ],
       ),
+    ));
+  }
+}
+
+/// Compact Device / Web pill in the app bar (preview mode "both").
+class _PreviewSwitch extends StatelessWidget {
+  const _PreviewSwitch({required this.value, required this.onChanged});
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget seg(String v, AppIconData icon, String label) {
+      final on = v == value;
+      return Semantics(
+        button: true,
+        selected: on,
+        label: label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onChanged(v),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(color: on ? RiftColors.accentSoft : null, borderRadius: BorderRadius.circular(8)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              AppIcon(icon, size: 15, color: on ? RiftColors.accentText : RiftColors.textDim),
+              const SizedBox(width: 5),
+              Text(label, style: TextStyle(fontSize: 13, fontWeight: on ? FontWeight.w600 : FontWeight.w500, color: on ? RiftColors.accentText : RiftColors.textDim)),
+            ]),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: RiftColors.panel, borderRadius: BorderRadius.circular(11), border: Border.all(color: RiftColors.border)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        seg('device', AppIcons.smartphone, 'Device'),
+        seg('browser', AppIcons.globe, 'Web'),
+      ]),
     );
   }
 }

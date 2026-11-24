@@ -28,6 +28,11 @@ void main() {
   runApp(const ProviderScope(child: RiftApp()));
 }
 
+/// go_router 18 only recognises `material_ui`'s MaterialApp, not Flutter's, so its
+/// default pages have no transition at all (no slide, no iOS swipe-back). Build
+/// Flutter MaterialPages ourselves so the theme's page transitions apply.
+Page<void> routePage(GoRouterState s, Widget child) => MaterialPage<void>(key: s.pageKey, name: s.name, restorationId: s.pageKey.value, child: child);
+
 final routerProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
     initialLocation: '/home',
@@ -45,28 +50,28 @@ final routerProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
-      GoRoute(path: '/pair', builder: (_, s) => PairScreen(initialLink: s.uri.queryParameters['link'])),
-      GoRoute(path: '/home', builder: (_, _) => const HomeScreen()),
-      GoRoute(path: '/onboarding', builder: (_, _) => const RoleScreen()),
-      GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
-      GoRoute(path: '/terminal', builder: (_, _) => const TerminalScreen()),
+      GoRoute(path: '/pair', pageBuilder: (_, s) => routePage(s, PairScreen(initialLink: s.uri.queryParameters['link']))),
+      GoRoute(path: '/home', pageBuilder: (_, s) => routePage(s, const HomeScreen())),
+      GoRoute(path: '/onboarding', pageBuilder: (_, s) => routePage(s, const RoleScreen())),
+      GoRoute(path: '/settings', pageBuilder: (_, s) => routePage(s, const SettingsScreen())),
+      GoRoute(path: '/terminal', pageBuilder: (_, s) => routePage(s, const TerminalScreen())),
       // Free chat in the computer's home folder; `extra` is a first message to send.
       GoRoute(
         path: '/chat',
-        builder: (_, s) => GeneralChatScreen(
+        pageBuilder: (_, s) => routePage(s, GeneralChatScreen(
           key: ValueKey(s.uri.toString()),
           sessionId: s.uri.queryParameters['session'],
           fresh: s.uri.queryParameters['new'] == '1',
           firstMessage: s.extra is String ? s.extra as String : null,
-        ),
+        )),
       ),
       GoRoute(
         path: '/w',
-        builder: (_, s) => WorkspaceScreen(
+        pageBuilder: (_, s) => routePage(s, WorkspaceScreen(
           project: s.uri.queryParameters['p'] ?? '',
           initialTab: s.uri.queryParameters['tab'] ?? 'chat',
           sessionId: s.uri.queryParameters['session'],
-        ),
+        )),
       ),
     ],
   );

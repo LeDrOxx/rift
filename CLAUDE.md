@@ -10,6 +10,7 @@ Monorepo: `agent/` (TypeScript, Node 22+, ESM) and `app/` (Flutter, iOS first). 
 - **Subprocesses:** always `execFile`/`spawn` with argument arrays, never shell strings. Validate paths with `Projects.assertAllowed` / `git.safeRel`. Developer tools go through `spawnTool`/`run` (`agent/src/proc.ts`): on Windows, `.cmd`/`.bat` launchers (flutter, gradlew) are the one case that runs via `cmd.exe`, only inside `resolveCmd`, which refuses arguments cmd.exe could interpret. Stop process trees with `killTree`.
 - **Notifications** (ntfy) carry generic text only: no code, commands or file paths.
 - **Protocol changes:** update `protocol/PROTOCOL.md` and bump `PROTOCOL_VERSION` (agent `config.ts`, app `rpc_client.dart`) when a change is breaking.
+- **Version bumps:** every feature-level change bumps the patch version of each package it touches, in the same change: `agent/package.json` (always, if the agent changed), `desktop/package.json`, `app/pubspec.yaml`, `vscode/package.json`, `jetbrains` plugin version. Rift Desktop only reinstalls the bundled agent when its version is newer than the installed one (`desktop/src/main/installer.ts`), so an unbumped agent keeps running the old code.
 
 ## Checks
 - Agent: `cd agent && npx tsc -p . --noEmit && RIFT_SKIP_ACCOUNT=1 npm test`

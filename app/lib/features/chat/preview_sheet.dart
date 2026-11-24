@@ -3,12 +3,11 @@ import 'package:flutter/services.dart';
 
 import '../../core/errors.dart';
 import '../../core/host.dart';
-import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
 import '../changes/code_view.dart';
+import '../files/file_viewer.dart';
 import 'chat_controller.dart';
 import 'edit_diff.dart';
-import 'rich_markdown.dart';
 import '../../core/app_icons.dart';
 
 /// Bottom sheets over the chat, so previews never leave the chat tab.
@@ -135,19 +134,6 @@ class _FileList extends StatelessWidget {
       );
 }
 
-class _Message extends StatelessWidget {
-  const _Message(this.text, {this.error = false});
-  final String text;
-  final bool error;
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: error ? RiftColors.error : RiftColors.textDim)),
-        ),
-      );
-}
-
 /// A file's uncommitted changes as in the Changes tab (git diff), with a toggle to the full file.
 /// Files without changes, and jumps to a line, open on the full file.
 class _FilePreview extends StatefulWidget {
@@ -162,7 +148,6 @@ class _FilePreview extends StatefulWidget {
 
 class _FilePreviewState extends State<_FilePreview> {
   List<DiffLine>? _diff;
-  Future<Object?>? _file;
   bool _full = false;
 
   @override
@@ -176,27 +161,9 @@ class _FilePreviewState extends State<_FilePreview> {
     });
   }
 
-  Future<Object?> get _read => _file ??= widget.chat.client.call('fs.read', {'project': widget.chat.project, 'path': widget.path});
+  late final FileSource _src = FileSource.project(widget.chat.client, widget.chat.project, widget.path);
 
-  Widget _fullFile() => FutureBuilder(
-        future: _read,
-        builder: (context, snap) {
-          if (snap.hasError) {
-            final e = snap.error!;
-            // FORBIDDEN here means the path is outside the project (a temp image, another repo…).
-            final outside = e is RpcException && e.code == 'FORBIDDEN';
-            return _Message(outside ? "This file is outside the project, so it can't be previewed here." : friendlyError(e), error: !outside);
-          }
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-          final r = snap.data as Map;
-          if (r['binary'] == true) return const _Message('Binary file');
-          final content = '${r['content']}${r['truncated'] == true ? '\n… (truncated at 1 MB)' : ''}';
-          Widget code() => CodeView(content: content, path: widget.path, line: widget.line, changed: widget.changed);
-          // Markdown opens rendered, unless the preview was asked to show a particular line.
-          if (isMarkdownPath(widget.path) && widget.line == null) return MarkdownFileView(content: content, chat: widget.chat, source: code);
-          return code();
-        },
-      );
+  Widget _fullFile() => FileViewer(source: _src, line: widget.line, changed: widget.changed, chat: widget.chat);
 
   @override
   Widget build(BuildContext context) {

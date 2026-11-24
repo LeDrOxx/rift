@@ -40,7 +40,8 @@ String friendlyError(Object e) {
     'RATE_LIMITED' => 'Too many attempts. Wait a minute and try again.',
     'NO_CHROME' => 'Web previews need Google Chrome on your ${Host.word}. Install it and try again.',
     'FORBIDDEN' => "Rift isn't allowed to open that folder. Add it to the allowed folders in the Rift desktop app.",
-    'INTERNAL' => 'Something went wrong on your ${Host.word}. Try again; if it keeps happening, restart Rift from the desktop app.',
+    'NO_METHOD' => 'Rift on your ${Host.word} is out of date for this. Update the Rift desktop app and try again.',
+    'INTERNAL' =>'Something went wrong on your ${Host.word}. Try again; if it keeps happening, restart Rift from the desktop app.',
     _ => e.message,
   };
 }

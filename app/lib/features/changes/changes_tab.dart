@@ -9,7 +9,7 @@ import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
-import '../chat/rich_markdown.dart';
+import '../files/file_viewer.dart';
 import 'code_view.dart';
 import 'graph_view.dart';
 import '../../core/host.dart';
@@ -405,7 +405,7 @@ class DiffScreen extends ConsumerStatefulWidget {
 
 class _DiffScreenState extends ConsumerState<DiffScreen> {
   List<DiffLine>? _lines;
-  String? _content;
+  late final FileSource _src = FileSource.project(ref.read(clientProvider)!, widget.project, widget.file.path);
   bool _full = false;
   String? _error;
 
@@ -419,16 +419,6 @@ class _DiffScreenState extends ConsumerState<DiffScreen> {
     try {
       final r = await ref.read(clientProvider)!.call('changes.diff', {'project': widget.project, 'file': widget.file.path, 'from': ?widget.from, 'to': ?widget.to}) as Map;
       setState(() => _lines = parseUnifiedDiff(r['diff'] as String? ?? ''));
-    } catch (e) {
-      setState(() => _error = friendlyError(e));
-    }
-  }
-
-  Future<void> _loadFull() async {
-    if (_content != null) return;
-    try {
-      final r = await ref.read(clientProvider)!.call('fs.read', {'project': widget.project, 'path': widget.file.path}) as Map;
-      setState(() => _content = r['binary'] == true ? '(binary file)' : r['content'] as String);
     } catch (e) {
       setState(() => _error = friendlyError(e));
     }
@@ -449,10 +439,7 @@ class _DiffScreenState extends ConsumerState<DiffScreen> {
         actions: [
           if (widget.file.status != 'D' && !widget.committed)
             TextButton(
-              onPressed: () {
-                setState(() => _full = !_full);
-                if (_full) _loadFull();
-              },
+              onPressed: () => setState(() => _full = !_full),
               child: Text(_full ? 'Diff' : 'Full file'),
             ),
         ],
@@ -462,9 +449,12 @@ class _DiffScreenState extends ConsumerState<DiffScreen> {
               child: Text(_error!, style: const TextStyle(color: RiftColors.error)),
             )
           : _full
-          ? (_content == null ? const Center(child: CircularProgressIndicator()) : _fileBody(_content!, widget.file.path))
+          ? FileViewer(source: _src)
           : (_lines == null
                 ? const Center(child: CircularProgressIndicator())
+                // A binary change (an image, a PDF…): show the file itself rather than an empty diff.
+                : _lines!.isEmpty && previewKindOf(widget.file.path) != PreviewKind.text && widget.file.status != 'D' && !widget.committed
+                ? FileViewer(source: _src)
                 : _lines!.isEmpty
                 ? const Center(
                     child: Text('No textual changes', style: TextStyle(color: RiftColors.textDim)),
@@ -532,34 +522,22 @@ class _FileBrowserState extends ConsumerState<FileBrowser> {
   }
 }
 
-class FileScreen extends ConsumerWidget {
+class FileScreen extends ConsumerStatefulWidget {
   const FileScreen({super.key, required this.project, required this.path});
-  final String project;
+  /// null = any file on the computer (`host.read`, absolute [path]) instead of a project file.
+  final String? project;
   final String path;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Scaffold(
-      appBar: AppBar(title: Text(path.split('/').last, style: const TextStyle(fontSize: 15))),
-      body: FutureBuilder(
-        future: ref.read(clientProvider)!.call('fs.read', {'project': project, 'path': path}),
-        builder: (context, snap) {
-          if (snap.hasError)
-            return Center(
-              child: Text('${snap.error}', style: const TextStyle(color: RiftColors.error)),
-            );
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final r = snap.data as Map;
-          if (r['binary'] == true)
-            return const Center(
-              child: Text('Binary file', style: TextStyle(color: RiftColors.textDim)),
-            );
-          return _fileBody('${r['content']}${r['truncated'] == true ? '\n… (truncated at 1 MB)' : ''}', path);
-        },
-      ),
-    );
-  }
+  ConsumerState<FileScreen> createState() => _FileScreenState();
 }
 
-/// A whole file: Markdown rendered (with a Source toggle), anything else as highlighted code.
-Widget _fileBody(String content, String path) =>
-    isMarkdownPath(path) ? MarkdownFileView(content: content, source: () => CodeView(content: content, path: path)) : CodeView(content: content, path: path);
+class _FileScreenState extends ConsumerState<FileScreen> {
+  late final FileSource _src = widget.project == null
+      ? FileSource.host(ref.read(clientProvider)!, widget.path)
+      : FileSource.project(ref.read(clientProvider)!, widget.project!, widget.path);
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(_src.name, style: const TextStyle(fontSize: 15))),
+    body: FileViewer(source: _src),
+  );
+}

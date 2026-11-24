@@ -15,6 +15,7 @@ import '../chat/general_chat_screen.dart' show agoLabel;
 import '../chat/usage_gauge.dart';
 import 'biometric_card.dart';
 import 'host_card.dart';
+import 'host_files_screen.dart';
 import 'start_actions.dart';
 import '../../core/app_icons.dart';
 
@@ -29,6 +30,8 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   List<ProjectInfo>? _projects;
   List<SessionSummary> _chats = const [];
+  /// Sessions loaded on the computer across every project and chat (`session.active`).
+  List<SessionSummary> _active = const [];
   /// Live session states by id (`session.state` events), for the running dots.
   final _states = <String, String>{};
   String? _error;
@@ -56,8 +59,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void _listen(RiftClient c) {
     _events?.cancel();
     _events = c.events.where((e) => e.type == 'session.state' && e.sessionId != null).listen((e) {
-      if (mounted) setState(() => _states[e.sessionId!] = e.map['state'] as String? ?? '');
+      if (!mounted) return;
+      final st = e.map['state'] as String? ?? '';
+      setState(() => _states[e.sessionId!] = st);
+      // A session we don't know about started working (another project, VS Code…): refetch.
+      if (_working(st) && !_active.any((s) => s.id == e.sessionId)) _loadActive();
     });
+  }
+
+  static bool _working(String? st) => const {'running', 'waiting', 'starting'}.contains(st);
+
+  Future<void> _loadActive() async {
+    final c = ref.read(clientProvider);
+    if (c == null || !c.connected) return;
+    try {
+      final r = await c.call('session.active');
+      if (mounted) setState(() => _active = (r as List).map((e) => SessionSummary.fromJson(Map<String, dynamic>.from(e as Map))).toList());
+    } catch (_) {
+      /* older agent without session.active */
+    }
   }
 
   Future<void> _load() async {
@@ -71,6 +91,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         c.call('projects.list'),
         if (home != null && Host.claudeReady) c.call('session.list', {'project': home}).catchError((_) => const []),
       ]);
+      unawaited(_loadActive());
       setState(() {
         _projects = (results[0] as List).map((e) => ProjectInfo.fromJson(Map<String, dynamic>.from(e as Map))).toList();
         _chats = results.length > 1 ? (results[1] as List).map((e) => SessionSummary.fromJson(Map<String, dynamic>.from(e as Map))).take(6).toList() : const [];
@@ -118,6 +139,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final recentShown = q.isEmpty ? recent : recent.where((p) => p.name.toLowerCase().contains(q) || p.path.toLowerCase().contains(q)).toList();
     final canChat = connected && Host.claudeReady && Host.home != null;
     final canTerminal = connected && Host.supports('terminal');
+    final activeNow = connected ? _active.where((s) => _working(_states[s.id] ?? s.state)).toList() : const <SessionSummary>[];
 
     return Scaffold(
       appBar: AppBar(
@@ -135,16 +157,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ]),
         actions: [
           if (connected) const UsageGauge(),
-          PopupMenuButton<String>(
-            tooltip: 'New',
-            icon: const AppIcon(AppIcons.plus),
-            onSelected: (v) async {
-              if (v == 'flutter') {
-                final p = await newFlutterProject(context, ref);
-                if (p != null) _open(p);
-              }
-            },
-            itemBuilder: (_) => const [PopupMenuItem(value: 'flutter', child: ListTile(leading: AppIcon(AppIcons.mobileDev), title: Text('New Flutter project'), dense: true))],
+          IconButton(
+            tooltip: 'Files on your ${Host.word}',
+            icon: const AppIcon(AppIcons.folderOpen),
+            onPressed: connected
+                ? () async {
+                    final p = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const HostFilesScreen()));
+                    if (p != null) _open(p);
+                  }
+                : null,
           ),
           IconButton(onPressed: () => context.push('/settings'), icon: const AppIcon(AppIcons.settings)),
         ],
@@ -203,6 +224,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
                 if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: RiftColors.error))),
+                // Sessions Claude is working on right now, anywhere on the computer.
+                if (activeNow.isNotEmpty) ...[
+                  _Header('Active (${activeNow.length})'),
+                  for (final s in activeNow)
+                    _ActiveTile(
+                      s: s,
+                      state: _states[s.id] ?? s.state,
+                      chat: s.project == Host.home,
+                      onTap: () => s.project == Host.home ? _openChat(session: s.id) : _open(s.project, session: s.id),
+                    ),
+                ],
                 // Continue where you left off.
                 if (_chats.isNotEmpty || recent.any((p) => p.lastSessionId != null)) ...[
                   const _Header('Continue'),
@@ -334,6 +366,36 @@ class _ActionTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ActiveTile extends StatelessWidget {
+  const _ActiveTile({required this.s, required this.state, required this.chat, required this.onTap});
+  final SessionSummary s;
+  final String state;
+  final bool chat;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final waiting = state == 'waiting';
+    final color = waiting ? RiftColors.warning : RiftColors.accentText;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      leading: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(color: RiftColors.sidebar, borderRadius: BorderRadius.circular(10), border: Border.all(color: color.withValues(alpha: 0.6))),
+        child: AppIcon(chat ? AppIcons.message : AppIcons.folderCode, size: 20, color: RiftColors.textDim),
+      ),
+      title: Text(s.title ?? 'Untitled chat', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500)),
+      subtitle: Text(chat ? 'Chat' : baseName(s.project), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        _Pulse(color: color),
+        const SizedBox(width: 6),
+        Text(waiting ? 'Needs you' : 'Working…', style: TextStyle(fontSize: 12, color: color)),
+      ]),
+      onTap: onTap,
     );
   }
 }

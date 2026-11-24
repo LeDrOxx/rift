@@ -37,6 +37,8 @@ import { claudeAvailable } from './claudeBin.js';
 import { ProjectWatcher } from './watcher.js';
 import { FileIconService } from './fileIcons.js';
 import { homeDir } from './paths.js';
+import { assertHostPath, browseHost, readHostFile } from './hostFiles.js';
+import { readRaw } from './fileRaw.js';
 import { SystemStats } from './stats.js';
 import { loadPty, Terminals, type TerminalSink } from './terminal.js';
 
@@ -503,14 +505,34 @@ export class RiftServer {
       'projects.createFlutter': (p) => this.projects.createFlutter(String(p.root), String(p.name)),
       'projects.clone': (p) => this.projects.clone(String(p.root), String(p.url), p.name ? String(p.name) : undefined),
 
+      // the computer's files (read-only browser: home folder on macOS/Linux, every drive on Windows)
+      'host.browse': (p) => browseHost(p.path ? String(p.path) : undefined, !!p.hidden),
+      'host.read': (p) => readHostFile(String(p.path ?? '')),
+      'host.raw': (p) => readRaw(assertHostPath(p.path)),
+      /** Opens a browsed folder as a project, adding it to the allowed folders if needed. */
+      'host.openFolder': (p) => {
+        const real = assertHostPath(p.path);
+        if (!this.projects.isAllowed(real)) {
+          if (!addAllowedRoot(this.cfg, real)) throw new RpcError('FORBIDDEN', 'Pick a folder inside your home folder or a drive, not the top level');
+          saveConfig(this.cfg);
+        }
+        return { path: this.projects.assertAllowed(real) };
+      },
+
       // files
       'fs.list': (p) => git.listDir(this.project(p), p.path ? String(p.path) : ''),
       'fs.read': (p) => git.readText(this.project(p), String(p.path)),
+      'fs.raw': (p) => {
+        const rel = git.safeRel(this.project(p), String(p.path));
+        return readRaw(join(this.project(p), rel), rel);
+      },
       /** @-mention search: files and folders ranked by name match. */
       'fs.search': async (p) => git.searchFiles(this.project(p), String(p.query ?? ''), Math.min(Number(p.limit ?? 30), 100)),
 
       // sessions
       'session.list': (p) => this.sessions.list(this.sessionDir(p)),
+      /** Every session loaded on the computer, across projects and free chats (for the Active list). */
+      'session.active': () => this.sessions.liveSessions().filter((s) => s.state !== 'closed').map((s) => s.summary()),
       'session.start': (p, conn) => {
         const project = this.sessionDir(p);
         const s = this.sessions.start(project, p.resumeSdkId ? String(p.resumeSdkId) : undefined);
