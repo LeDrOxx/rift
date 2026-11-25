@@ -117,6 +117,10 @@ class Item(
     var patch: Patch? by mutableStateOf(initialPatch)
     var files: List<Patch>? by mutableStateOf(initialFiles)
     var moreFiles: Int by mutableStateOf(initialMoreFiles)
+    /** Task/Agent: the subagent's own tool calls (live only), and when the call started/ended. */
+    val children = mutableStateListOf<Item>()
+    val startedAt: Long = System.currentTimeMillis()
+    var endedAt: Long? by mutableStateOf(null)
 }
 
 class ChatState {
@@ -129,6 +133,8 @@ class ChatState {
     var sessionState: String by mutableStateOf("idle")
     val items = mutableStateListOf<Item>()
     val byId = mutableMapOf<String, Item>()
+    /** Subagent steps by id (their parent Task/Agent item holds them in `children`). */
+    val childById = mutableMapOf<String, Item>()
     var streaming: Item? by mutableStateOf(null)
     var quota: QuotaState by mutableStateOf(QuotaState())
     var claude: String? by mutableStateOf(null)

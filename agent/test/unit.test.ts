@@ -20,7 +20,7 @@ import { pickerDevices, type Device } from '../src/devices.js';
 import { NAMED_KEYS } from '../src/stream/idbSource.js';
 import { launchArgs, readLaunchConfigs, stripJsonc } from '../src/launchConfigs.js';
 import { isKeyframeRequest } from '../src/stream/webrtc.js';
-import { DEFAULT_MODEL, DEFAULT_TOOLS, pinModel, type RiftConfig } from '../src/config.js';
+import { DEFAULT_MODEL, DEFAULT_TOOLS, defaults, pinModel, type RiftConfig } from '../src/config.js';
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'rift-test-')));
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
@@ -413,6 +413,16 @@ describe('session guardrails', () => {
     expect(sessionGuardrails({ ...base, connectors: true }).strictMcpConfig).toBe(true);
     expect(sessionGuardrails({ ...base, connectors: false }).tools).not.toContain('ToolSearch');
     expect(DEFAULT_TOOLS).not.toContain('ToolSearch');
+  });
+
+  it('adds Agent only when subagents are allowed, once; allowed by default', () => {
+    const base = { model: 'opus', maxTurns: 40, tools: DEFAULT_TOOLS, extraMcp: false, connectors: false } as RiftConfig;
+    expect(sessionGuardrails(base).tools).not.toContain('Agent');
+    expect(sessionGuardrails({ ...base, subagents: true }).tools).toContain('Agent');
+    const twice = sessionGuardrails({ ...base, subagents: true, tools: [...DEFAULT_TOOLS, 'Agent'] }).tools!;
+    expect(twice.filter((t) => t === 'Agent')).toHaveLength(1);
+    expect(DEFAULT_TOOLS).not.toContain('Agent');
+    expect(defaults().subagents).toBe(true);
   });
 
   it('caches connectors and shares one discovery between callers', async () => {

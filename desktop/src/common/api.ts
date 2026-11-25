@@ -143,6 +143,8 @@ export type UpdateState =
 export interface Settings {
   launchAtLogin: boolean;
   previewMode?: 'mobile' | 'web' | 'both';
+  /** Let Claude start subagents in new chats (agent setting). */
+  subagents?: boolean;
 }
 
 export interface AppInfo {

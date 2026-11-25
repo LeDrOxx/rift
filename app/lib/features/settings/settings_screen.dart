@@ -207,6 +207,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             value: s['autoHotReload'] == true,
             onChanged: (v) => _set({'autoHotReload': v}),
           ),
+          SwitchListTile(
+            title: const Text('Allow subagents'),
+            subtitle: const Text('Claude can split work across helper agents. Uses more quota. Applies to new chats.', style: TextStyle(fontSize: 12)),
+            value: s['subagents'] == true,
+            onChanged: (v) => _set({'subagents': v}),
+          ),
           const SectionHeader('Voice'),
           ListenableBuilder(
             listenable: SpeechService.instance,

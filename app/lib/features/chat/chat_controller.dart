@@ -11,6 +11,9 @@ import 'edit_diff.dart';
 
 enum ItemKind { user, assistant, tool, permission, question, result, changes, error }
 
+/// Tools that start a subagent.
+bool isSubagentTool(String name) => name == 'Agent' || name == 'Task';
+
 class ChatItem {
   ChatItem(this.kind, {this.id, this.text = '', this.data = const {}});
   final ItemKind kind;
@@ -28,6 +31,9 @@ class ChatItem {
   int moreFiles = 0;
   /// Task/Agent: the subagent's own tool calls, live only.
   final children = <ChatItem>[];
+  /// When this item arrived live (for a subagent's elapsed time); `endedAt` when its result came.
+  final DateTime startedAt = DateTime.now();
+  DateTime? endedAt;
   // permission/question
   String? resolution;
   bool streaming = false;
@@ -345,6 +351,7 @@ class ChatController extends ChangeNotifier {
           if (parent == null || it.id == null || _childById.containsKey(it.id)) return;
           _childById[it.id!] = it;
           parent.children.add(it);
+          if (d['model'] is String) parent.data['_runModel'] = d['model'];
           _noteTool(it);
           return;
         }
@@ -357,6 +364,7 @@ class ChatController extends ChangeNotifier {
           it.output = d['output'] as String?;
           it.isError = d['isError'] == true;
           it.done = true;
+          it.endedAt = DateTime.now();
           final p = FilePatch.tryParse(d['patch']);
           if (p != null) {
             it.patch = p;
@@ -388,6 +396,19 @@ class ChatController extends ChangeNotifier {
         items.add(ChatItem(ItemKind.error, text: d['message'] as String? ?? 'Error'));
     }
   }
+
+  /// Task/Agent calls since the user's last message: the current turn's subagents.
+  List<ChatItem> get subagents {
+    final out = <ChatItem>[];
+    for (var i = items.length - 1; i >= 0; i--) {
+      final it = items[i];
+      if (it.kind == ItemKind.user) break;
+      if (it.kind == ItemKind.tool && isSubagentTool(it.text)) out.add(it);
+    }
+    return out.reversed.toList();
+  }
+
+  int get runningSubagents => subagents.where((s) => !s.done).length;
 
   void _add(ChatItem it) {
     if (it.id != null) {

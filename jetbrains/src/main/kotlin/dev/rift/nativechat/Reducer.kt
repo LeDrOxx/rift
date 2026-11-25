@@ -180,7 +180,23 @@ class Reducer(
                 }
             }
             "tool.start" -> {
-                if (d.get("subagent")?.asBoolean == true) return
+                if (d.get("subagent")?.asBoolean == true) {
+                    // A subagent's step: kept under its Task/Agent row (dropped if that row isn't here).
+                    val parent = d.get("parentId")?.asString?.let { state.byId[it] } ?: return
+                    val cid = d.get("id")?.asString ?: return
+                    if (state.childById.containsKey(cid)) return
+                    val child = Item(
+                        kind = "tool",
+                        id = cid,
+                        text = d.get("name")?.asString ?: "tool",
+                        data = d.getAsJsonObject("input") ?: JsonObject(),
+                        initialPatch = d.getAsJsonObject("patch")?.let { parsePatch(it) }
+                    )
+                    state.childById[cid] = child
+                    d.get("model")?.takeIf { it.isJsonPrimitive }?.asString?.let { parent.data.addProperty("_runModel", it) }
+                    parent.children.add(child)
+                    return
+                }
                 state.streaming = null
                 add(
                     Item(
@@ -194,8 +210,9 @@ class Reducer(
             }
             "tool.result" -> {
                 val id = d.get("id")?.asString
-                val it = if (id != null) state.byId[id] else null
+                val it = if (id != null) state.byId[id] ?: state.childById[id] else null
                 if (it != null) {
+                    it.endedAt = System.currentTimeMillis()
                     it.output = d.get("output")?.asString
                     it.isError = d.get("isError")?.asBoolean ?: false
                     it.done = true
@@ -204,7 +221,7 @@ class Reducer(
             }
             "tool.files" -> {
                 val id = d.get("id")?.asString
-                val it = if (id != null) state.byId[id] else null
+                val it = if (id != null) state.byId[id] ?: state.childById[id] else null
                 if (it != null) {
                     it.files = parsePatches(d.getAsJsonArray("files"))
                     it.moreFiles = d.get("more")?.asInt ?: 0
@@ -265,6 +282,7 @@ class Reducer(
     fun resetChat() {
         state.items.clear()
         state.byId.clear()
+        state.childById.clear()
         state.streaming = null
     }
 

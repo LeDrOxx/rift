@@ -324,8 +324,8 @@ async function diagnostics(): Promise<string> {
 }
 
 async function settings(): Promise<Settings> {
-  const s = await adminRequest<{ previewMode?: Settings['previewMode'] | null }>('/settings', {}, 5000).catch(() => undefined);
-  return { launchAtLogin: app.getLoginItemSettings().openAtLogin, previewMode: s?.previewMode ?? undefined };
+  const s = await adminRequest<{ previewMode?: Settings['previewMode'] | null; subagents?: boolean }>('/settings', {}, 5000).catch(() => undefined);
+  return { launchAtLogin: app.getLoginItemSettings().openAtLogin, previewMode: s?.previewMode ?? undefined, subagents: s?.subagents === true };
 }
 
 function setLaunchAtLogin(on: boolean): void {
@@ -402,6 +402,7 @@ function registerIpc(): void {
       await adminRequest('/settings', { previewMode: s.previewMode }, 5000);
       void runSetup(false);
     }
+    if (typeof s.subagents === 'boolean') await adminRequest('/settings', { subagents: s.subagents }, 5000);
     return settings();
   });
   handle('chats', () => chat.list());

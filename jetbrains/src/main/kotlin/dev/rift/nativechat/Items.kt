@@ -1036,7 +1036,14 @@ fun buildItem(
             }
         }
         "tool" -> {
-            toolCard(item, reducer.rpc)
+            if (isSubagentTool(item.text) && item.children.isNotEmpty()) {
+                Column {
+                    toolCard(item, reducer.rpc)
+                    SubagentSteps(item)
+                }
+            } else {
+                toolCard(item, reducer.rpc)
+            }
         }
         "permission" -> {
             permissionCard(item, reducer)

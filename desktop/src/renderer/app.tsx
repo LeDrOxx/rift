@@ -1171,6 +1171,10 @@ function SettingsView({ app }: { app: AppInfo }) {
           <input type="checkbox" checked={!!s?.launchAtLogin} onChange={async (e) => setS(await rift.setSettings({ launchAtLogin: (e.target as HTMLInputElement).checked }))} /> Open Rift in the {app.platform === 'darwin' ? 'menu bar' : 'system tray'} when I log in
         </label>
         <p class="muted small">The agent itself always starts at login, whether or not this app is open.</p>
+        <label class="check-label">
+          <input type="checkbox" checked={!!s?.subagents} onChange={async (e) => setS(await rift.setSettings({ subagents: (e.target as HTMLInputElement).checked }))} /> Allow subagents
+        </label>
+        <p class="muted small">Claude can split work across helper agents. Uses more quota. Applies to new chats.</p>
       </section>
       <section class="card">
         <h2>Updates</h2>

@@ -19,6 +19,7 @@ import 'links.dart';
 import 'preview_sheet.dart';
 import 'prompt_actions.dart';
 import 'rich_markdown.dart';
+import 'subagents_sheet.dart';
 import '../../core/host.dart';
 import '../../core/app_icons.dart';
 
@@ -128,6 +129,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
                 ),
             ]),
           ),
+          if (c.subagents.isNotEmpty) SubagentsStrip(chat: c),
           if (c.busy) _Working(state: c.state),
           Composer(
             chat: c,
@@ -608,7 +610,7 @@ class _ToolRowState extends State<_ToolRow> {
           ),
         if (changed.isNotEmpty) _ChangedFiles(item: it, chat: chat),
         if (files.isNotEmpty && !bashEdit) _FileChips(chat: chat, files: files, title: summary),
-        if (it.children.isNotEmpty) _SubagentSteps(item: it, chat: chat),
+        if (it.children.isNotEmpty) SubagentSteps(item: it, chat: chat),
         if (_open && isBash)
           _BashBody(item: it, chat: chat)
         else if (it.text == 'ExitPlanMode' && it.data['plan'] is String && _open)
@@ -758,10 +760,13 @@ class _FileChips extends StatelessWidget {
 }
 
 /// What a Task/Agent's subagent is doing: its last steps while it runs, a summary once done.
-class _SubagentSteps extends StatelessWidget {
-  const _SubagentSteps({required this.item, required this.chat});
+class SubagentSteps extends StatelessWidget {
+  const SubagentSteps({super.key, required this.item, required this.chat});
   final ChatItem item;
   final ChatController chat;
+
+  /// One-line description of a subagent step (used by the subagents sheet too).
+  static String stepLabel(ChatItem c, ChatController chat) => SubagentSteps(item: c, chat: chat)._label(c);
 
   String? _path(ChatItem c) {
     if (c.patch != null) return c.patch!.path;

@@ -77,6 +77,8 @@ export interface RiftConfig {
    * deferred behind ToolSearch, so only their names cost tokens until Claude loads one.
    */
   connectors: boolean;
+  /** Let Claude start subagents (adds the Agent tool to new sessions). On by default; turning it off saves quota. */
+  subagents: boolean;
   /** Optional estimated-USD ceiling per session (cumulative); Claude stops when it is reached. */
   maxBudgetUsd?: number;
   autoHotReload: boolean;
@@ -129,7 +131,7 @@ export function expandHome(p: string): string {
   return p.startsWith('~') ? join(homedir(), p.slice(1)) : p;
 }
 
-function defaults(): RiftConfig {
+export function defaults(): RiftConfig {
   return {
     port: 7878,
     allowedRoots:
@@ -145,6 +147,7 @@ function defaults(): RiftConfig {
     tools: DEFAULT_TOOLS,
     extraMcp: false,
     connectors: true,
+    subagents: true,
     autoHotReload: true,
   };
 }

@@ -416,6 +416,7 @@ export class RiftServer {
       allowedRoots: this.cfg.allowedRoots,
       previewMode: this.cfg.previewMode ?? null,
       maxTurns: this.cfg.maxTurns,
+      subagents: !!this.cfg.subagents,
       browserAvailable: ChromeBrowser.available(),
     };
   }
@@ -799,6 +800,7 @@ export class RiftServer {
         if (PERMISSION_MODES.includes(p.permissionMode)) this.cfg.permissionMode = p.permissionMode;
         if (typeof p.autoHotReload === 'boolean') this.cfg.autoHotReload = p.autoHotReload;
         if (typeof p.notifications === 'boolean') this.cfg.notifications = p.notifications;
+        if (typeof p.subagents === 'boolean') this.cfg.subagents = p.subagents;
         if (PREVIEW_MODES.includes(p.previewMode)) this.cfg.previewMode = p.previewMode;
         if (Number.isInteger(p.maxTurns) && p.maxTurns >= 10 && p.maxTurns <= MAX_TURNS_LIMIT) {
           this.cfg.maxTurns = p.maxTurns;

@@ -133,6 +133,10 @@ interface Item {
   /** Bash: files the command changed (`tool.files`), and how many more weren't sent. */
   files?: Patch[];
   moreFiles?: number;
+  /** Task/Agent: the subagent's own tool calls (live only), and when the call started/ended. */
+  children?: Item[];
+  startedAt?: number;
+  endedAt?: number;
   el?: HTMLElement;
 }
 
@@ -158,6 +162,8 @@ const S = {
   sessionState: 'idle',
   items: [] as Item[],
   byId: new Map<string, Item>(),
+  /** Subagent steps by id → their parent Task/Agent item. */
+  childById: new Map<string, { it: Item; parent: Item }>(),
   streaming: undefined as Item | undefined,
   quota: { status: 'ok' } as any,
   /** Claude Code on this computer (`hello.claude`): `missing` / `signed-out` replace the chat with setup steps. */
@@ -176,7 +182,7 @@ const S = {
   /** Path of the editor file whose chip was removed; it stays hidden while that file is focused. */
   editorDismissed: undefined as string | undefined,
   includeEditor: true,
-  menu: undefined as undefined | 'mode' | 'model' | 'mention' | 'slash' | 'usage',
+  menu: undefined as undefined | 'mode' | 'model' | 'mention' | 'slash' | 'usage' | 'subagents',
   mention: { items: [] as Attachment[], index: 0, gen: 0 },
   commands: { forSession: undefined as string | undefined, all: [] as Command[], items: [] as Command[], index: 0 },
 };
@@ -366,6 +372,7 @@ app.innerHTML = `
     <div class="welcome" id="welcome"></div>
     <button class="jump" id="jump" title="Jump to latest"><span>Scroll to bottom</span>${ICON_JUMP}</button>
   </div>
+  <div class="subagents" id="subagents"></div>
   <div class="working" id="working"><span class="spark">✻</span><span id="state"></span></div>
   <div class="composer" id="composer">
     <div class="menu" id="menu"></div>
@@ -650,6 +657,7 @@ setInterval(() => S.quota.status !== 'ok' && renderQuota(), 30_000);
 function renderChrome(): void {
   renderConn();
   renderQuota();
+  renderSubagents();
 
   const f = $('follow');
   if (S.followHint) {
@@ -1120,7 +1128,7 @@ function closeMenu(): void {
   m.innerHTML = '';
 }
 
-function openMenu(kind: 'mode' | 'model' | 'mention' | 'slash' | 'usage'): HTMLElement {
+function openMenu(kind: 'mode' | 'model' | 'mention' | 'slash' | 'usage' | 'subagents'): HTMLElement {
   S.menu = kind;
   const m = $('menu');
   m.innerHTML = '';
@@ -1383,7 +1391,7 @@ function buildItem(it: Item): HTMLElement {
       return row;
     }
     case 'tool':
-      return toolCard(it);
+      return isSubagentTool(it.text) && it.children?.length ? subagentRow(it) : toolCard(it);
     case 'permission':
       return permissionCard(it);
     case 'question':
@@ -2216,27 +2224,40 @@ function apply(ev: any): void {
       } else add({ kind: 'assistant', text: d.text ?? '', data: {} });
       break;
     case 'tool.start':
-      if (d.subagent) break;
+      if (d.subagent) {
+        // A subagent's step: kept under its Task/Agent row (dropped if that row isn't here).
+        const parent = S.byId.get(d.parentId);
+        if (!parent || !d.id || S.childById.has(d.id)) break;
+        const child: Item = { kind: 'tool', id: d.id, text: d.name ?? 'tool', data: d.input ?? {}, patch: d.patch, startedAt: Date.now() };
+        (parent.children ??= []).push(child);
+        if (typeof d.model === 'string') parent.data._runModel = d.model;
+        S.childById.set(d.id, { it: child, parent });
+        renderItem(parent);
+        break;
+      }
       S.streaming = undefined;
-      add({ kind: 'tool', id: d.id, text: d.name ?? 'tool', data: d.input ?? {}, patch: d.patch });
+      add({ kind: 'tool', id: d.id, text: d.name ?? 'tool', data: d.input ?? {}, patch: d.patch, startedAt: Date.now() });
       break;
     case 'tool.result': {
-      const it = S.byId.get(d.id);
+      const sub = S.childById.get(d.id);
+      const it = S.byId.get(d.id) ?? sub?.it;
       if (it) {
         it.output = d.output;
         it.isError = !!d.isError;
         it.done = true;
+        it.endedAt = Date.now();
         if (d.patch) it.patch = d.patch;
-        renderItem(it);
+        renderItem(sub ? sub.parent : it);
       }
       break;
     }
     case 'tool.files': {
-      const it = S.byId.get(d.id);
+      const sub = S.childById.get(d.id);
+      const it = S.byId.get(d.id) ?? sub?.it;
       if (it) {
         it.files = d.files ?? [];
         it.moreFiles = d.more ?? 0;
-        renderItem(it);
+        if (!sub) renderItem(it);
       }
       break;
     }
@@ -2272,6 +2293,7 @@ function apply(ev: any): void {
 function resetChat(): void {
   S.items = [];
   S.byId.clear();
+  S.childById.clear();
   S.streaming = undefined;
   messages.innerHTML = '';
   renderWelcome();
@@ -2560,3 +2582,132 @@ window.addEventListener('message', (e) => {
 
 renderChrome();
 host.postMessage({ t: 'ready' });
+
+// ---------------------------------------------------------------------------
+// subagents: steps under the Task/Agent row, a strip above the composer and a popover
+
+const isSubagentTool = (name: string): boolean => name === 'Agent' || name === 'Task';
+
+/** Task/Agent calls since the user's last message: the current turn's subagents. */
+function currentSubagents(): Item[] {
+  const out: Item[] = [];
+  for (let i = S.items.length - 1; i >= 0; i--) {
+    const it = S.items[i];
+    if (it.kind === 'user') break;
+    if (it.kind === 'tool' && isSubagentTool(it.text)) out.unshift(it);
+  }
+  return out;
+}
+
+function stepLabel(c: Item): string {
+  const p = c.patch?.path ?? c.data?.file_path ?? c.data?.notebook_path;
+  switch (c.text) {
+    case 'Read':
+      return `Read ${baseName(p ?? '')}`;
+    case 'Edit': case 'MultiEdit': case 'Write': case 'NotebookEdit':
+      return `${c.text} ${baseName(p ?? '')}${c.patch ? `  +${c.patch.added} −${c.patch.removed}` : ''}`;
+    case 'Grep': case 'Glob':
+      return `${c.text} ${c.data?.pattern ?? ''}`;
+    case 'Bash':
+      return `$ ${String(c.data?.description ?? c.data?.command ?? '').split('\n')[0]}`;
+    default:
+      return `${c.text.startsWith('mcp__') ? 'Rift' : c.text} ${toolSummary(c.text, c.data)}`;
+  }
+}
+
+/** Last steps while running, a count summary once done. */
+function subagentSteps(it: Item): HTMLElement {
+  const steps = it.children ?? [];
+  const box = el('div', 'sub-steps');
+  if (it.done) {
+    const n = (f: (c: Item) => boolean) => steps.filter(f).length;
+    const reads = n((c) => c.text === 'Read');
+    const searches = n((c) => c.text === 'Grep' || c.text === 'Glob');
+    const edits = n((c) => ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'].includes(c.text));
+    const other = steps.length - reads - searches - edits;
+    const parts = [
+      reads ? `Read ${reads} file${reads === 1 ? '' : 's'}` : '',
+      searches ? `${searches} search${searches === 1 ? '' : 'es'}` : '',
+      edits ? `${edits} edit${edits === 1 ? '' : 's'}` : '',
+      other ? `${other} other step${other === 1 ? '' : 's'}` : '',
+    ].filter(Boolean);
+    box.append(el('div', 'sub-step dim', `└ ${parts.join(' · ')}`));
+    return box;
+  }
+  const recent = steps.slice(-6);
+  if (steps.length > recent.length) box.append(el('div', 'sub-step dim', `… ${steps.length - recent.length} earlier steps`));
+  for (const c of recent) {
+    const r = el('div', `sub-step${c.done ? ' dim' : ''}`);
+    r.append(toolIcon(c.text, !c.done ? 'run' : c.isError ? 'err' : 'ok'), el('span', '', stepLabel(c)));
+    box.append(r);
+  }
+  return box;
+}
+
+function subagentRow(it: Item): HTMLElement {
+  const w = el('div', 'subagent');
+  w.append(toolCard(it), subagentSteps(it));
+  return w;
+}
+
+function elapsed(it: Item): string {
+  if (!it.startedAt) return '';
+  const s = Math.floor(((it.endedAt ?? (it.done ? it.startedAt : Date.now())) - it.startedAt) / 1000);
+  if (it.done && !it.endedAt) return '';
+  return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+}
+
+let subTimer: ReturnType<typeof setInterval> | undefined;
+
+function renderSubagents(): void {
+  const bar = $('subagents');
+  const all = currentSubagents();
+  const running = all.filter((x) => !x.done).length;
+  if (!all.length) {
+    bar.style.display = 'none';
+    if (S.menu === 'subagents') closeMenu();
+  } else {
+    bar.style.display = 'flex';
+    bar.innerHTML = `<span class="sub-ic${running ? ' run' : ''}">${svg(I.multiAgent, 15)}</span>`;
+    bar.append(el('b', '', `${all.length} subagent${all.length === 1 ? '' : 's'}`), el('span', 'dim', running ? ` · ${running} running` : ' · all done'), el('span', 'spacer'), el('span', 'link small', 'View'));
+    bar.onclick = (e) => {
+      e.stopPropagation();
+      if (S.menu === 'subagents') closeMenu();
+      else renderSubagentsMenu();
+    };
+  }
+  if (S.menu === 'subagents') renderSubagentsMenu();
+  // Elapsed times tick while the popover is open and something runs.
+  const tick = S.menu === 'subagents' && running > 0;
+  if (tick && !subTimer) subTimer = setInterval(() => (S.menu === 'subagents' ? renderSubagentsMenu() : undefined), 1000);
+  if (!tick && subTimer) {
+    clearInterval(subTimer);
+    subTimer = undefined;
+  }
+}
+
+function renderSubagentsMenu(): void {
+  const all = currentSubagents();
+  const list = [...all.filter((x) => !x.done), ...all.filter((x) => x.done)];
+  const m = openMenu('subagents');
+  m.onclick = (e) => e.stopPropagation();
+  m.append(el('div', 'mhead', `Subagents · ${all.length - all.filter((x) => x.done).length} running`));
+  for (const s of list) {
+    const card = el('div', 'sub-card');
+    const top = el('div', 'sub-top');
+    top.append(el('span', `sub-dot ${!s.done ? 'run' : s.isError ? 'err' : 'ok'}`), el('span', 'sub-type', String(s.data?.subagent_type ?? 'general-purpose')));
+    const subModel = s.data?._runModel ?? s.data?.model;
+    if (typeof subModel === 'string' && subModel) top.append(el('span', 'dim', prettyModel(subModel)));
+    top.append(el('span', 'spacer'));
+    const steps = s.children?.length ?? 0;
+    top.append(el('span', 'dim', [elapsed(s), `${steps} step${steps === 1 ? '' : 's'}`].filter(Boolean).join(' · ')));
+    card.append(top, el('div', 'sub-desc', String(s.data?.description ?? s.data?.prompt ?? 'Subagent').split('\n')[0]));
+    const last = s.children?.[s.children.length - 1];
+    if (!s.done && last) card.append(el('div', 'sub-now', `▸ ${stepLabel(last)}`));
+    if (s.done && s.output) {
+      const summary = s.output.trim().split('\n').filter((l) => l.trim()).slice(0, 3).join('\n');
+      if (summary) card.append(el('div', 'sub-sum', summary));
+    }
+    m.append(card);
+  }
+}

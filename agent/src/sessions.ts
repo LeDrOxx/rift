@@ -98,7 +98,9 @@ export function pinnedModelList(models: ModelInfo[]): ModelInfo[] {
 export function sessionGuardrails(cfg: RiftConfig): Pick<Options, 'model' | 'effort' | 'maxTurns' | 'tools' | 'strictMcpConfig' | 'maxBudgetUsd'> {
   // Outside MCP servers stay deferred only while ToolSearch is available. Without it Claude Code
   // sends every tool schema on every request (~70k tokens with ClickUp + Gmail connected).
-  const tools = (cfg.connectors || cfg.extraMcp) && !cfg.tools.includes('ToolSearch') ? [...cfg.tools, 'ToolSearch'] : cfg.tools;
+  let tools = (cfg.connectors || cfg.extraMcp) && !cfg.tools.includes('ToolSearch') ? [...cfg.tools, 'ToolSearch'] : cfg.tools;
+  // Subagents are on by default (setting can turn them off to save tokens); the setting adds the Agent tool.
+  if (cfg.subagents && !tools.includes('Agent')) tools = [...tools, 'Agent'];
   return {
     model: pinModel(cfg.model),
     effort: cfg.effort,
@@ -610,6 +612,8 @@ export class Session {
               patch: patchFromInput(b.name, b.input, this.project),
               subagent: !!msg.parent_tool_use_id,
               parentId: msg.parent_tool_use_id ?? undefined,
+              // A subagent's step carries the model that subagent runs on.
+              model: msg.parent_tool_use_id ? (msg.message as any).model : undefined,
             });
           }
         }

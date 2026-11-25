@@ -82,6 +82,7 @@ fun ChatRoot(
                 }
             )
         }
+        SubagentsStrip(state)
         renderWorking(state)
         Composer(
             state = state,
