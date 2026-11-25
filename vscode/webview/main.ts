@@ -1733,6 +1733,8 @@ function questionAnswers(input: any, output?: string): string[] {
 
 function toolCard(it: Item): HTMLElement {
   if (it.text === 'Bash') return bashCard(it);
+  const email = emailInfo(it);
+  if (email) return emailCard(it, email);
   const d = el('details', `tool${it.isError ? ' error' : ''}`);
   const sum = el('summary');
   const name = it.text.startsWith('mcp__') ? 'Rift' : it.text;
@@ -1805,6 +1807,103 @@ function toolCard(it: Item): HTMLElement {
   return d;
 }
 
+/** An email Claude sent, replied to, forwarded or drafted through a mail connector (Gmail). Same card as the app's `EmailInfo`. */
+type EmailInfo = { kind: string; to: string[]; cc: string[]; bcc: string[]; subject: string; body: string; attachments: { name: string; size?: number }[] };
+const EMAIL_TOOL = /^mcp__.*gmail[^_]*__(send_message|reply|forward|create_draft|update_draft)$/i;
+
+function emailInfo(it: Item): EmailInfo | null {
+  const m = EMAIL_TOOL.exec(it.text);
+  const d = it.data ?? {};
+  if (!m || d._truncated) return null;
+  const list = (k: string): string[] => (Array.isArray(d[k]) ? d[k].map(String).filter(Boolean) : []);
+  const op = m[1].toLowerCase();
+  const kind = op === 'reply' ? (d.replyAll ? 'Reply all' : 'Reply') : op === 'forward' ? 'Forward' : op.endsWith('draft') ? 'Draft'
+    : d.draftId ? 'Sent draft' : d.replyThreadId || d.replyToMessageId ? 'Reply' : 'Sent';
+  const text = String(d.body ?? d.forwardText ?? '').trim();
+  return {
+    kind,
+    to: list('to'), cc: list('cc'), bcc: list('bcc'),
+    subject: String(d.subject ?? '').trim(),
+    body: text || htmlToText(String(d.htmlBody ?? '')),
+    attachments: (Array.isArray(d.attachments) ? d.attachments : []).filter((a: any) => a && typeof a === 'object')
+      .map((a: any) => ({ name: String(a.filename ?? 'attachment'), size: typeof a.size === 'number' ? a.size : undefined })),
+  };
+}
+
+/** Plain text of an HTML email body, via an inert document (nothing runs or loads). */
+function htmlToText(html: string): string {
+  if (!html) return '';
+  const doc = new DOMParser().parseFromString(html.replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr)>/gi, '$&\n'), 'text/html');
+  doc.querySelectorAll('script,style').forEach((n) => n.remove());
+  doc.querySelectorAll('li').forEach((n) => n.prepend('• '));
+  return (doc.body.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+const fileSize = (b: number) => (b < 1024 ? `${b} B` : b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
+
+/** The email as Markdown, for the full-screen view (the same editor tab as a plan). */
+function emailMarkdown(it: Item, e: EmailInfo): string {
+  const esc = (t: string) => t.replace(/([\\`*_[\]<>#|])/g, '\\$1');
+  const lines = [`# ${esc(e.subject || '(no subject)')}`, '', `*${!it.done ? 'Sending…' : it.isError ? 'Failed' : e.kind}*`, ''];
+  for (const [label, who] of [['To', e.to], ['Cc', e.cc], ['Bcc', e.bcc]] as const) if (who.length) lines.push(`**${label}:** ${esc(who.join(', '))}  `);
+  if (e.attachments.length) lines.push(`**Attachments:** ${e.attachments.map((a) => esc(a.name) + (a.size !== undefined ? ` (${fileSize(a.size)})` : '')).join(', ')}  `);
+  // Plain-text body: escaped, every line break kept.
+  lines.push('', '---', '', e.body ? e.body.split('\n').map((l) => esc(l) + '  ').join('\n') : '*(no body)*');
+  if (it.isError && it.output) lines.push('', '---', '', `**Error:** ${esc(it.output)}`);
+  return lines.join('\n') + '\n';
+}
+
+/** Mail-style card: status, To/Cc/Bcc, subject, body preview, attachments. */
+function emailCard(it: Item, e: EmailInfo): HTMLElement {
+  const state = !it.done ? 'run' : it.isError ? 'err' : e.kind === 'Draft' ? 'draft' : 'ok';
+  const card = el('div', `email ${state}`);
+  const top = el('div', 'email-top');
+  const ico = el('span', 'email-ico');
+  ico.innerHTML = svg(e.kind === 'Draft' ? I.noteEdit : I.send, 15);
+  top.append(ico, el('span', 'email-status', !it.done ? (e.kind === 'Draft' ? 'Saving…' : 'Sending…') : it.isError ? 'Failed' : e.kind));
+  const full = el('button', 'email-full');
+  full.title = 'Open the email in an editor tab';
+  full.innerHTML = svg(I.maximize, 13);
+  full.onclick = () => openPlan(emailMarkdown(it, e), 'Email');
+  top.append(full);
+  card.append(top);
+  const head = el('div', 'email-head');
+  if (e.subject) head.append(el('div', 'email-subject', e.subject));
+  for (const [label, who] of [['To', e.to], ['Cc', e.cc], ['Bcc', e.bcc]] as const) {
+    if (!who.length) continue;
+    const row = el('div', 'email-row');
+    row.append(el('span', 'email-label', label), el('span', 'email-who', who.join(', ')));
+    head.append(row);
+  }
+  card.append(head);
+  if (e.body) {
+    const long = e.body.split('\n').length > 4 || e.body.length > 280;
+    const body = el('div', `email-body${long ? ' clamped' : ''}`, e.body);
+    card.append(body);
+    if (long) {
+      const more = el('button', 'email-more', 'Show more');
+      more.onclick = () => {
+        const open = body.classList.toggle('clamped');
+        more.textContent = open ? 'Show more' : 'Show less';
+      };
+      card.append(more);
+    }
+  }
+  if (e.attachments.length) {
+    const box = el('div', 'email-atts');
+    for (const a of e.attachments) {
+      const chip = el('span', 'email-att');
+      chip.innerHTML = svg(I.file, 13);
+      chip.append(el('span', '', a.name));
+      if (a.size !== undefined) chip.append(el('span', 'dim', fileSize(a.size)));
+      box.append(chip);
+    }
+    card.append(box);
+  }
+  if (it.isError && it.output) card.append(el('div', 'email-error', it.output));
+  return card;
+}
+
 /** Label shown on a decided permission/plan card. */
 function outcomeLabel(decision: string, plan: boolean, mode?: string, feedback = false): string {
   if (decision === 'deny') return plan ? (feedback ? 'Feedback sent' : 'Rejected') : 'Denied';
@@ -1826,8 +1925,8 @@ function action(label: string, kind: string, onClick: () => void, opts: { sub?: 
 }
 
 /** Opens the plan in an editor tab (VS Code: Markdown preview; JetBrains: a scratch file). */
-function openPlan(markdown: string): void {
-  host.postMessage({ t: 'openPlan', markdown });
+function openPlan(markdown: string, title?: string): void {
+  host.postMessage({ t: 'openPlan', markdown, title });
 }
 
 function permissionCard(it: Item): HTMLElement {

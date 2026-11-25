@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -353,7 +354,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 24),
           Center(
-            child: Text('Rift app 0.1.0 · agent ${client?.hello['agentVersion'] ?? '?'}', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
+            // The installed build's version (pubspec `version`), not a hardcoded string.
+            child: FutureBuilder<PackageInfo>(
+              future: PackageInfo.fromPlatform(),
+              builder: (context, snap) => Text('Rift app ${snap.data?.version ?? '…'} · agent ${client?.hello['agentVersion'] ?? '?'}', style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
+            ),
           ),
           const SizedBox(height: 24),
         ],

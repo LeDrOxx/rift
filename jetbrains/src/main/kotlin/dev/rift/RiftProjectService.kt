@@ -596,7 +596,8 @@ class RiftProjectService(val project: Project) : Disposable {
                 val markdown = m.get("markdown")?.asString ?: return
                 ApplicationManager.getApplication().invokeLater {
                     if (project.isDisposed) return@invokeLater
-                    val file = LightVirtualFile("Plan.md", markdown)
+                    val name = if (m.get("title")?.asString == "Email") "Email.md" else "Plan.md"
+                val file = LightVirtualFile(name, markdown)
                     FileEditorManager.getInstance(project).openFile(file, true)
                 }
             }

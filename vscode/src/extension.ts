@@ -14,7 +14,7 @@ type FromView =
   | { t: 'ready' }
   | { t: 'rpc'; id: number; method: string; params?: Record<string, unknown> }
   | { t: 'openFile'; path: string }
-  | { t: 'openPlan'; markdown: string }
+  | { t: 'openPlan'; markdown: string; title?: string }
   | { t: 'openFileRef'; ref: string }
   | { t: 'openChange'; path: string }
   | { t: 'notify'; level: 'info' | 'error'; text: string }

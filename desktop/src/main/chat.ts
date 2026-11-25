@@ -244,11 +244,12 @@ export class DesktopChat {
         if (/^(?:https?|mailto):/i.test(String(m.url))) await shell.openExternal(String(m.url));
         return;
       case 'openPlan': {
-        // No editor here: show the plan as a Markdown file in the default app.
+        // No editor here: show the plan (or an email) as a Markdown file in the default app.
         if (typeof m.markdown !== 'string') return;
         const dir = join(app.getPath('temp'), 'rift-plans');
         mkdirSync(dir, { recursive: true });
-        const file = join(dir, `plan-${Date.now()}.md`);
+        const kind = m.title === 'Email' ? 'email' : 'plan';
+        const file = join(dir, `${kind}-${Date.now()}.md`);
         writeFileSync(file, m.markdown);
         await shell.openPath(file);
         return;

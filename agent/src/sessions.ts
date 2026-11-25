@@ -707,10 +707,23 @@ export class Session {
   }
 }
 
-function truncateInput(input: unknown): unknown {
+export function truncateInput(input: unknown): unknown {
+  input = slimAttachments(input);
   const s = JSON.stringify(input ?? {});
   if (s.length <= MAX_TOOL_OUTPUT) return input;
   return { _truncated: true, preview: s.slice(0, MAX_TOOL_OUTPUT) };
+}
+
+/** Swaps base64 attachment content (Gmail send/reply/draft) for its decoded size, so the rest of the
+ * input (recipients, subject, body) survives truncation and the clients can draw an email card. */
+function slimAttachments(input: unknown): unknown {
+  if (!input || typeof input !== 'object' || !Array.isArray((input as any).attachments)) return input;
+  const atts = (input as any).attachments.map((a: any) => {
+    if (!a || typeof a !== 'object' || typeof a.content !== 'string') return a;
+    const { content, ...rest } = a;
+    return { ...rest, size: Math.floor((content.replace(/=+$/, '').length * 3) / 4) };
+  });
+  return { ...(input as any), attachments: atts };
 }
 
 export class SessionManager {

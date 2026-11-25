@@ -15,6 +15,7 @@ import 'attachment_view.dart';
 import 'chat_controller.dart';
 import 'composer.dart';
 import 'edit_diff.dart';
+import 'email_card.dart';
 import 'links.dart';
 import 'preview_sheet.dart';
 import 'prompt_actions.dart';
@@ -157,7 +158,10 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
         images: (it.data['images'] as num?)?.toInt() ?? 0,
       ),
       ItemKind.assistant => _Assistant(chat: c, text: it.text, streaming: it.streaming),
-      ItemKind.tool => _ToolRow(item: it, chat: c),
+      ItemKind.tool => switch (EmailInfo.from(it)) {
+          final EmailInfo e => EmailCard(item: it, email: e, chat: c),
+          null => _ToolRow(item: it, chat: c),
+        },
       ItemKind.permission => _PermissionCard(item: it, chat: c),
       // Once answered, the AskUserQuestion row above shows the answers: don't repeat them.
       ItemKind.question when it.resolution != null && c.hasQuestionRow => const SizedBox.shrink(),

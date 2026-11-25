@@ -12,7 +12,7 @@ import { QuotaGuard, parseResetFromText, looksLikeLimit, toPercent } from '../sr
 import { NullNotifier } from '../src/notify.js';
 import { ConnectorCache } from '../src/connectors.js';
 import { bashMayWrite, patchFromInput, patchFromResult, patchFromUnified } from '../src/patch.js';
-import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems, withBashFiles, uploadBlocks, blockAttachments, AttachmentStore } from '../src/sessions.js';
+import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems, truncateInput, withBashFiles, uploadBlocks, blockAttachments, AttachmentStore } from '../src/sessions.js';
 import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
 import { KEYCODES } from '../src/stream/scrcpySource.js';
@@ -721,3 +721,16 @@ describe('withBashFiles', () => {
   });
 });
 
+
+describe('truncateInput', () => {
+  it('drops attachment base64 but keeps the email fields', () => {
+    const big = 'A'.repeat(40_000);
+    const out = truncateInput({ to: ['a@b.c'], subject: 'Hi', body: 'Hello', attachments: [{ filename: 'x.pdf', mimeType: 'application/pdf', content: big }] }) as any;
+    expect(out._truncated).toBeUndefined();
+    expect(out.subject).toBe('Hi');
+    expect(out.attachments[0]).toEqual({ filename: 'x.pdf', mimeType: 'application/pdf', size: 30_000 });
+  });
+  it('leaves other inputs alone', () => {
+    expect(truncateInput({ command: 'ls' })).toEqual({ command: 'ls' });
+  });
+});

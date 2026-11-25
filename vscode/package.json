@@ -2,7 +2,7 @@
   "name": "rift",
   "displayName": "Rift",
   "description": "Claude Code chat shared live with the Rift phone app. Needs the Rift desktop app, which runs the agent.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "rift-local",
   "icon": "media/icon.png",
   "private": true,
