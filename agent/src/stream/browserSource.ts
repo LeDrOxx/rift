@@ -54,6 +54,7 @@ export class BrowserSource extends StreamSource {
 
   constructor(readonly page: BrowserPage, private homeUrl: () => string | undefined) {
     super();
+    this.label = 'web preview';
   }
 
   async start(quality: Quality): Promise<void> {

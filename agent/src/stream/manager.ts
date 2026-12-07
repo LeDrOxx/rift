@@ -111,7 +111,7 @@ export class StreamManager {
     let inputs = 0;
     peer.on('input', (ev: InputEvent) => {
       if (inputs++ === 0) console.error(`[stream] first input from phone: ${ev.type}${'action' in ev ? ' ' + ev.action : ''}`);
-      this.source?.input(ev);
+      this.source?.deliver(ev, connId);
     });
     peer.on('channelOpen', () => {
       if (this.source?.width) peer.sendControl({ type: 'size', width: this.source.width, height: this.source.height });
@@ -123,6 +123,7 @@ export class StreamManager {
     });
     peer.on('closed', () => {
       if (this.peers.get(connId) === peer) this.peers.delete(connId);
+      this.source?.releaseAll('phone disconnected', connId);
       this.publishState();
     });
     console.error(`[stream] peer ${peer.id.slice(0, 8)} for connection ${connId.slice(0, 8)} (bind ${bindAddress ?? 'any'})`);
@@ -151,13 +152,15 @@ export class StreamManager {
   }
 
   /** Input also accepted over the WebSocket (fallback when the data channel isn't open). */
-  input(ev: InputEvent): void {
-    this.source?.input(ev);
+  input(ev: InputEvent, connId?: string): void {
+    this.source?.deliver(ev, connId);
   }
 
   disconnectPeer(connId: string): void {
     this.peers.get(connId)?.close();
     this.peers.delete(connId);
+    // Also covers WebSocket-fallback input, which has no peer to close.
+    this.source?.releaseAll('phone disconnected', connId);
   }
 
   private requestKeyframe(force = false): void {
@@ -178,6 +181,7 @@ export class StreamManager {
     this.device = undefined;
     this.page = undefined;
     if (s) {
+      s.releaseAll('stream stopped');
       s.removeAllListeners();
       await s.stop().catch(() => undefined);
     }

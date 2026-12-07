@@ -61,6 +61,7 @@ export class ScrcpySource extends StreamSource {
 
   constructor(readonly serial: string) {
     super();
+    this.label = `android ${serial}`;
   }
 
   private adb(...args: string[]) {

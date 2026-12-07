@@ -787,8 +787,8 @@ export class RiftServer {
         this.streams.disconnectPeer(conn.id);
         return { ok: true };
       },
-      'stream.input': (p) => {
-        this.streams.input(p.event as InputEvent);
+      'stream.input': (p, conn) => {
+        this.streams.input(p.event as InputEvent, conn.id);
         return { ok: true };
       },
 

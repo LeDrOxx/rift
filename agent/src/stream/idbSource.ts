@@ -85,6 +85,7 @@ export class IdbSource extends StreamSource {
 
   constructor(readonly udid: string) {
     super();
+    this.label = `ios ${udid.slice(0, 8)}`;
   }
 
   async start(quality: Quality): Promise<void> {
@@ -117,6 +118,7 @@ export class IdbSource extends StreamSource {
     this.lastRecover = Date.now();
     console.error(`[idb] restarting video (${reason})`);
     try {
+      this.releaseAll('video restart');
       this.teardown();
       await this.connect();
     } catch (e) {
