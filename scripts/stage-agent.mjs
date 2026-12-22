@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Builds a self-contained agent runtime for one platform (the desktop app ships it in its resources):
-//   runtime/node/      Node.js for the target (node.exe on Windows, bin/node elsewhere)
+//   runtime/node/      Node.js for the target (node.exe on Windows, bin/node on Linux,
+//                      "Rift Agent.app" on macOS so permission prompts and lists say Rift, not node)
 //   runtime/agent/     dist/, production node_modules for the target, vendor/, package.json
 //   runtime/THIRD_PARTY.md
 // The Claude Code binary (@anthropic-ai/claude-agent-sdk-<platform>, ~350 MB) is left out: the
@@ -47,6 +48,39 @@ async function download(url) {
       console.log(`[stage] ${e.message}; retrying`);
     }
   }
+}
+
+/**
+ * Wraps Node in a minimal "Rift Agent.app". macOS privacy settings identify a bare executable by
+ * its path and file name ("node"), but an app by its bundle ID, name and signature. An ad-hoc
+ * signature is identified by its hash, so nothing in here may vary between agent releases (no
+ * agent version, no timestamps): any difference makes macOS ask for permissions again.
+ */
+function macAgentApp(node) {
+  const contents = join(out, 'node', 'Rift Agent.app', 'Contents');
+  mkdirSync(join(contents, 'MacOS'), { recursive: true });
+  mkdirSync(join(contents, 'Resources'), { recursive: true });
+  cpSync(node, join(contents, 'MacOS', 'rift-agent'));
+  cpSync(join(repo, 'desktop', 'build', 'agent.icns'), join(contents, 'Resources', 'agent.icns'));
+  writeFileSync(
+    join(contents, 'Info.plist'),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.rift.agent</string>
+  <key>CFBundleName</key><string>Rift Agent</string>
+  <key>CFBundleDisplayName</key><string>Rift Agent</string>
+  <key>CFBundleExecutable</key><string>rift-agent</string>
+  <key>CFBundleIconFile</key><string>agent</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSUIElement</key><true/>
+</dict></plist>
+`,
+  );
+  const entitlements = join(repo, 'desktop', 'build', 'entitlements.mac.plist');
+  sh('/usr/bin/codesign', ['--force', '--sign', '-', '--options', 'runtime', '--entitlements', entitlements, dirname(contents)]);
 }
 
 console.log(`[stage] ${target}`);
@@ -111,8 +145,11 @@ if (os === 'win32') {
   sh('unzip', ['-q', '-j', join(tmp, file), `${top}/node.exe`, `${top}/LICENSE`, '-d', join(out, 'node')]);
 } else {
   sh('tar', ['-xzf', join(tmp, file), '-C', tmp, `${top}/bin/node`, `${top}/LICENSE`]);
-  mkdirSync(join(out, 'node', 'bin'), { recursive: true });
-  cpSync(join(tmp, top, 'bin', 'node'), join(out, 'node', 'bin', 'node'));
+  if (os === 'darwin') macAgentApp(join(tmp, top, 'bin', 'node'));
+  else {
+    mkdirSync(join(out, 'node', 'bin'), { recursive: true });
+    cpSync(join(tmp, top, 'bin', 'node'), join(out, 'node', 'bin', 'node'));
+  }
   cpSync(join(tmp, top, 'LICENSE'), join(out, 'node', 'LICENSE'));
 }
 rmSync(tmp, { recursive: true, force: true });

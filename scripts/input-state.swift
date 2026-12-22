@@ -167,7 +167,7 @@ func relatedProcesses() -> [String] {
   guard (try? p.run()) != nil else { return [] }
   let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
   p.waitUntilExit()
-  let patterns = ["qemu-system", "Simulator.app", "idb_companion", "/.rift/runtime/"]
+  let patterns = ["qemu-system", "Simulator.app", "idb_companion", "/.rift/runtime/", "Rift Agent.app"]
   return out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
     .filter { l in patterns.contains { l.contains($0) } }
 }

@@ -16,6 +16,8 @@ export { health };
  * It is copied to ~/.rift/runtime/<version> (so updating or removing the app doesn't pull it from
  * under a running agent) and registered as a per-user background service that starts at login:
  * the HKCU Run key on Windows, a LaunchAgent on macOS, a systemd user unit on Linux.
+ * On macOS, Node is "Rift Agent.app" and lives at one fixed path (~/.rift/Rift Agent.app) shared by
+ * all versions: privacy permissions stick to it instead of piling up as "node" on every update.
  *
  * Every subprocess runs through execFile with an argument array.
  */
@@ -27,6 +29,7 @@ const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const RUN_VALUE = 'RiftAgent';
 const LABEL = 'com.rift.agent';
 const UNIT = 'rift-agent.service';
+const MAC_APP = 'Rift Agent.app';
 
 function exec(file: string, args: string[], timeout = 30_000): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
@@ -91,7 +94,7 @@ export class AgentInstaller {
   /** Node and cli.js inside an installed runtime. */
   paths(version = this.bundledVersion!): { node: string; cli: string; dir: string } {
     const dir = this.installDir(version);
-    const node = process.platform === 'win32' ? join(dir, 'node', 'node.exe') : join(dir, 'node', 'bin', 'node');
+    const node = process.platform === 'darwin' ? macNode(RIFT_DIR) : bundledNode(dir);
     return { node, cli: join(dir, 'agent', 'dist', 'cli.js'), dir };
   }
 
@@ -101,10 +104,9 @@ export class AgentInstaller {
     if (dev) return { node: process.env.RIFT_NODE ?? 'node', cli: join(dev, 'dist', 'cli.js') };
     if (!this.bundled) return undefined;
     const installed = this.paths();
-    if (existsSync(installed.cli)) return installed;
+    if (existsSync(installed.cli) && existsSync(installed.node)) return installed;
     // Before the first install, run the copy inside the app.
-    const node = process.platform === 'win32' ? join(this.bundle, 'node', 'node.exe') : join(this.bundle, 'node', 'bin', 'node');
-    return { node, cli: join(this.bundle, 'agent', 'dist', 'cli.js') };
+    return { node: bundledNode(this.bundle), cli: join(this.bundle, 'agent', 'dist', 'cli.js') };
   }
 
   get canRunCli(): boolean {
@@ -192,14 +194,31 @@ export class AgentInstaller {
       // removed best-effort: on Windows, antivirus/indexer handles can keep it busy for a while.
       await rmDir(`${dir}.partial`).catch(() => undefined);
       const tmp = `${dir}.partial-${Date.now()}`;
-      await cp(this.bundle, tmp, { recursive: true });
+      const macApp = join(this.bundle, 'node', MAC_APP); // installed separately below
+      await cp(this.bundle, tmp, { recursive: true, filter: (src) => src !== macApp });
       await rmDir(dir);
       await renameRetry(tmp, dir);
     }
+    if (process.platform === 'darwin') await this.installMacApp();
     await this.register(version);
     await this.waitHealthy(version, 30_000);
     await this.pruneOld(version);
     return 'installed';
+  }
+
+  /**
+   * Puts "Rift Agent.app" at its fixed path. Left alone when it is already the same. Otherwise
+   * swapped by rename, never written over: a running agent keeps its own (old) file.
+   */
+  private async installMacApp(): Promise<void> {
+    const from = join(this.bundle, 'node', MAC_APP);
+    const to = join(RIFT_DIR, MAC_APP);
+    if (await sameMacApp(from, to)) return;
+    const tmp = `${to}.partial`;
+    await rmDir(tmp);
+    await cp(from, tmp, { recursive: true });
+    await rmDir(to);
+    await renameRetry(tmp, to);
   }
 
   private async waitHealthy(version: string | undefined, ms: number): Promise<void> {
@@ -397,12 +416,34 @@ export class AgentInstaller {
       await rm(join(homedir(), '.config', 'systemd', 'user', UNIT), { force: true });
     }
     await rmDir(join(RIFT_DIR, 'runtime'));
+    await rmDir(join(RIFT_DIR, MAC_APP));
   }
 
   async readLog(lines = 200): Promise<string> {
     const txt = await readFile(this.logFile, 'utf8').catch(() => '');
     return txt.split(/\r?\n/).slice(-lines).join('\n');
   }
+}
+
+/** The agent's Node executable inside "Rift Agent.app" in `dir`. */
+function macNode(dir: string): string {
+  return join(dir, MAC_APP, 'Contents', 'MacOS', 'rift-agent');
+}
+
+/** Node inside a staged runtime folder. */
+function bundledNode(runtime: string): string {
+  if (process.platform === 'win32') return join(runtime, 'node', 'node.exe');
+  if (process.platform === 'darwin') return macNode(join(runtime, 'node'));
+  return join(runtime, 'node', 'bin', 'node');
+}
+
+/** Same executable (signature included), Info.plist and sealed resources. */
+async function sameMacApp(a: string, b: string): Promise<boolean> {
+  for (const f of ['Info.plist', '_CodeSignature/CodeResources', 'MacOS/rift-agent']) {
+    const [x, y] = await Promise.all([a, b].map((d) => readFile(join(d, 'Contents', f)).catch(() => undefined)));
+    if (!x || !y || !x.equals(y)) return false;
+  }
+  return true;
 }
 
 function macTarget(): string {

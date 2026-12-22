@@ -1,7 +1,7 @@
 #!/bin/bash
 # Rebuilds everything from this checkout and installs it on this Mac + the paired iPhone:
 #   1. Rift Desktop (unsigned local build, agent runtime inside) → /Applications/Rift.app
-#   2. The agent runtime → ~/.rift/runtime/<version>
+#   2. The agent runtime → ~/.rift/runtime/<version>, its Node → ~/.rift/Rift Agent.app
 #   3. The iPhone app (scripts/reinstall-ios.sh)
 #   4. Restarts the agent onto the new runtime (last, so a Rift terminal running this survives
 #      until the end), rolls back to the previous runtime if it doesn't stay up, reopens Rift.
@@ -28,6 +28,7 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"
 VERSION=$(node -p "require('$ROOT/agent/package.json').version")
 NEW="$HOME/.rift/runtime/$VERSION"
+AGENT_APP="$HOME/.rift/Rift Agent.app"   # fixed path: macOS permissions stick to it
 OLD_PLIST=$(mktemp)
 cp "$PLIST" "$OLD_PLIST"
 
@@ -39,7 +40,14 @@ APP_BUILD="$ROOT/desktop/release/mac-arm64/Rift.app"
 step "Installing agent runtime → $NEW"
 rm -rf "$NEW.tmp"
 ditto "$ROOT/desktop/runtime" "$NEW.tmp"
-"$NEW.tmp/node/bin/node" -e "process.exit(0)"   # the bundled Node runs on this Mac
+"$NEW.tmp/node/Rift Agent.app/Contents/MacOS/rift-agent" -e "process.exit(0)"   # the bundled Node runs on this Mac
+rm -rf "$AGENT_APP.old"
+if ! diff -rq "$NEW.tmp/node/Rift Agent.app" "$AGENT_APP" >/dev/null 2>&1; then
+  [ ! -d "$AGENT_APP" ] || mv "$AGENT_APP" "$AGENT_APP.old"
+  mv "$NEW.tmp/node/Rift Agent.app" "$AGENT_APP"
+else
+  rm -rf "$NEW.tmp/node/Rift Agent.app"
+fi
 rm -rf "$NEW" && mv "$NEW.tmp" "$NEW"
 
 step "Installing Rift Desktop → /Applications/Rift.app"
@@ -55,6 +63,8 @@ fi
 
 step "Restarting the agent on $VERSION"
 /usr/bin/sed -i '' -E "s#/\.rift/runtime/[^/]+/#/.rift/runtime/$VERSION/#g" "$PLIST"
+# Installs from before "Rift Agent.app" ran runtime/<version>/node/bin/node.
+/usr/bin/sed -i '' -E "s#/\.rift/runtime/[^/]+/node/bin/node<#/.rift/Rift Agent.app/Contents/MacOS/rift-agent<#" "$PLIST"
 restart() {
   launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
   for _ in $(seq 40); do launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break; sleep 0.25; done
@@ -65,10 +75,12 @@ restart
 sleep 10
 if pgrep -f "/.rift/runtime/$VERSION/agent/dist/cli.js serve" >/dev/null; then
   echo "Agent $VERSION is running."
+  rm -rf "$AGENT_APP.old"
 else
   echo "Agent $VERSION did not stay up — rolling back. Last log lines:"
   tail -20 "$HOME/.rift/logs/agent.log" || true
   cp "$OLD_PLIST" "$PLIST"
+  if [ -d "$AGENT_APP.old" ]; then rm -rf "$AGENT_APP" && mv "$AGENT_APP.old" "$AGENT_APP"; fi
   restart
 fi
 
