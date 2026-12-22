@@ -98,8 +98,8 @@ export interface RiftConfig {
 }
 
 /**
- * Version-less aliases resolve to whatever Claude Code currently ships, so Rift pins them to exact
- * IDs. Update this table deliberately when moving to a new model generation.
+ * Fallback for version-less aliases until Claude Code has reported what they resolve to
+ * (`learnModelAliases`). Rift never sends an alias: it always pins to an exact ID.
  */
 export const PINNED_MODELS: Readonly<Record<string, string>> = {
   default: 'claude-opus-5-5',
@@ -110,11 +110,24 @@ export const PINNED_MODELS: Readonly<Record<string, string>> = {
 };
 export const DEFAULT_MODEL = PINNED_MODELS.default;
 
+const EXACT_ID = /^claude-[a-z0-9.\-]+$/;
+/** Alias → exact ID as reported by the running Claude Code (`ModelInfo.resolvedModel`). */
+const learned = new Map<string, string>();
+
+/** Records what each alias resolves to, so new model generations are picked up without a release. */
+export function learnModelAliases(models: { value: string; resolvedModel?: string }[]): void {
+  for (const m of models) {
+    const alias = /^([a-z]+)(\[[^\]]+\])?$/.exec(m.value)?.[1];
+    const id = m.resolvedModel?.replace(/\[[^\]]+\]$/, '');
+    if (alias && id && EXACT_ID.test(id)) learned.set(alias, id);
+  }
+}
+
 /** Maps an alias (optionally with a suffix such as `[1m]`) to its pinned ID; exact IDs pass through. */
 export function pinModel(model: string | undefined): string {
-  if (!model) return DEFAULT_MODEL;
+  if (!model) return learned.get('default') ?? DEFAULT_MODEL;
   const m = /^([a-z]+)(\[[^\]]+\])?$/.exec(model);
-  const pinned = m && PINNED_MODELS[m[1]];
+  const pinned = m && (learned.get(m[1]) ?? PINNED_MODELS[m[1]]);
   return pinned ? pinned + (m[2] ?? '') : model;
 }
 

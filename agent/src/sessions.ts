@@ -16,7 +16,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { EFFORT_LEVELS, PERMISSION_MODES, pinModel, saveConfig, type EffortSetting, type PermissionModeSetting, type RiftConfig } from './config.js';
+import { EFFORT_LEVELS, PERMISSION_MODES, learnModelAliases, pinModel, saveConfig, type EffortSetting, type PermissionModeSetting, type RiftConfig } from './config.js';
 import { ConnectorCache, discoverConnectors } from './connectors.js';
 import type { EventBus } from './events.js';
 import * as git from './git.js';
@@ -82,6 +82,7 @@ export function costSummary(r: { total_cost_usd?: number; modelUsage?: Record<st
 export function pinnedModelList(models: ModelInfo[]): ModelInfo[] {
   const out = new Map<string, ModelInfo>();
   const fromDefault = new Set<string>();
+  learnModelAliases(models);
   for (const m of models) {
     const value = pinModel(m.value);
     if (out.has(value) && !fromDefault.has(value)) continue;
@@ -287,6 +288,8 @@ export class Session {
     }
     this.mgr.log(`[claude ${this.id.slice(0, 6)}] start model=${pinModel(cfg.model)} effort=${cfg.effort ?? 'auto'}${this.sdkSessionId ? ' (resume)' : ''}`);
     void this.loop();
+    // Learn what the aliases point to now (new model generations) for the picker and later sessions.
+    void this.models().catch(() => {});
     this.setState('idle');
   }
 

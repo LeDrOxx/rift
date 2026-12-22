@@ -20,7 +20,7 @@ import { pickerDevices, type Device } from '../src/devices.js';
 import { NAMED_KEYS } from '../src/stream/idbSource.js';
 import { launchArgs, readLaunchConfigs, stripJsonc } from '../src/launchConfigs.js';
 import { isKeyframeRequest } from '../src/stream/webrtc.js';
-import { DEFAULT_MODEL, DEFAULT_TOOLS, defaults, pinModel, type RiftConfig } from '../src/config.js';
+import { DEFAULT_MODEL, DEFAULT_TOOLS, defaults, learnModelAliases, pinModel, type RiftConfig } from '../src/config.js';
 
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'rift-test-')));
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
@@ -462,6 +462,23 @@ describe('session guardrails', () => {
       ['claude-fable-5-2', 'Fable 5.2'],
       ['claude-opus-4-8', 'Opus 4.8'],
     ]);
+  });
+
+  it('follows the aliases Claude Code reports, so new models show up without a release', () => {
+    const list = pinnedModelList([
+      { value: 'default', resolvedModel: 'claude-opus-5-6', displayName: 'Default (recommended)', description: '' },
+      { value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6', description: '' },
+      { value: 'claude-opus-5-5', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: '' },
+      { value: 'sonnet', resolvedModel: 'sonnet', displayName: 'Sonnet', description: '' },
+    ] as any);
+    expect(list.map((m) => [m.value, m.displayName])).toEqual([
+      ['claude-opus-5-6', 'Opus 5.6'],
+      ['claude-opus-5-5', 'Opus 5.5'],
+      ['claude-sonnet-5-5', 'Sonnet'],
+    ]);
+    expect(pinModel('opus[1m]')).toBe('claude-opus-5-6[1m]');
+    expect(pinModel(undefined)).toBe('claude-opus-5-6');
+    learnModelAliases([{ value: 'default', resolvedModel: DEFAULT_MODEL }, { value: 'opus', resolvedModel: 'claude-opus-5-5' }]);
   });
 
   it('summarises cumulative cost per model from a result message', () => {
