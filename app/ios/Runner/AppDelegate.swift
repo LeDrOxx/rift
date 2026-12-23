@@ -14,8 +14,10 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftClipboard") {
-      FlutterMethodChannel(name: "rift/clipboard", binaryMessenger: registrar.messenger())
-        .setMethodCallHandler(RiftImages.handle)
+      let channel = FlutterMethodChannel(name: "rift/clipboard", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler(RiftImages.handle)
+      KeyboardImagePaste.onImage = { channel.invokeMethod("imagePasted", arguments: $0) }
+      if let input = NSClassFromString("FlutterTextInputView") { KeyboardImagePaste.install(on: input) }
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftSpeech") {
       FlutterMethodChannel(name: "rift/speech", binaryMessenger: registrar.messenger())
@@ -41,9 +43,12 @@ enum RiftImages {
 
   static func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
-    case "hasImage":
+    case "imageId":
       // Only inspects types, so it doesn't trigger iOS's paste-permission prompt.
-      result(UIPasteboard.general.hasImages)
+      result(UIPasteboard.general.hasImages ? UIPasteboard.general.changeCount : nil)
+    case "acceptKeyboardImages":
+      KeyboardImagePaste.accepts = call.arguments as? Bool ?? false
+      result(nil)
     case "readImage":
       guard let image = UIPasteboard.general.image else { return result(nil) }
       compress(image, result)
@@ -57,7 +62,7 @@ enum RiftImages {
     }
   }
 
-  private static func compress(_ image: UIImage, _ result: @escaping FlutterResult) {
+  static func compress(_ image: UIImage, _ result: @escaping FlutterResult) {
     DispatchQueue.global(qos: .userInitiated).async {
       let size = image.size
       let scale = min(1, maxSide / max(size.width, size.height, 1))
@@ -76,5 +81,76 @@ enum RiftImages {
         result(jpeg.map { FlutterStandardTypedData(bytes: $0) })
       }
     }
+  }
+}
+
+/// Lets the iOS keyboard's own paste suggestion attach an image. Flutter's text input view only
+/// pastes strings and silently drops images, so its paste methods are wrapped here. Active only
+/// while the chat composer has focus.
+enum KeyboardImagePaste {
+  static var accepts = false
+  static var onImage: ((Any?) -> Void)?
+  /// Replaced in tests, so they never touch the real clipboard.
+  static var pasteboard = UIPasteboard.general
+
+  /// Text wins when both are copied (e.g. spreadsheet cells), except for a link: that's how
+  /// browsers copy an image. Only inspects types, so it doesn't trigger the paste prompt.
+  private static var hasImage: Bool {
+    accepts && pasteboard.hasImages && (!pasteboard.hasStrings || pasteboard.hasURLs)
+  }
+
+  private static func send(_ image: UIImage) {
+    RiftImages.compress(image) { onImage?($0) }
+  }
+
+  static func install(on cls: AnyClass) {
+    let paste = #selector(UIResponderStandardEditActions.paste(_:))
+    wrap(cls, paste) { (original: @escaping @convention(c) (AnyObject, Selector, AnyObject?) -> Void) in
+      let block: @convention(block) (AnyObject, AnyObject?) -> Void = { view, sender in
+        if hasImage, let image = pasteboard.image { return send(image) }
+        original(view, paste, sender)
+      }
+      return block
+    }
+
+    let canPerform = #selector(UIResponder.canPerformAction(_:withSender:))
+    wrap(cls, canPerform) { (original: @escaping @convention(c) (AnyObject, Selector, Selector, AnyObject?) -> Bool) in
+      let block: @convention(block) (AnyObject, Selector, AnyObject?) -> Bool = { view, action, sender in
+        (action == paste && hasImage) || original(view, canPerform, action, sender)
+      }
+      return block
+    }
+
+    // The other way UIKit delivers a paste.
+    let canPasteItems = #selector(UIResponder.canPaste(_:))
+    wrap(cls, canPasteItems) { (original: @escaping @convention(c) (AnyObject, Selector, NSArray) -> Bool) in
+      let block: @convention(block) (AnyObject, NSArray) -> Bool = { view, items in
+        imageProvider(items) != nil || original(view, canPasteItems, items)
+      }
+      return block
+    }
+
+    let pasteItems = #selector(UIResponder.paste(itemProviders:))
+    wrap(cls, pasteItems) { (original: @escaping @convention(c) (AnyObject, Selector, NSArray) -> Void) in
+      let block: @convention(block) (AnyObject, NSArray) -> Void = { view, items in
+        guard let provider = imageProvider(items) else { return original(view, pasteItems, items) }
+        provider.loadObject(ofClass: UIImage.self) { image, _ in
+          if let image = image as? UIImage { DispatchQueue.main.async { send(image) } }
+        }
+      }
+      return block
+    }
+  }
+
+  private static func imageProvider(_ items: NSArray) -> NSItemProvider? {
+    guard accepts else { return nil }
+    return items.lazy.compactMap { $0 as? NSItemProvider }.first { $0.canLoadObject(ofClass: UIImage.self) }
+  }
+
+  /// Replaces `selector` on `cls` with the block `make` returns, handing it the original.
+  private static func wrap<F>(_ cls: AnyClass, _ selector: Selector, _ make: (F) -> Any) {
+    guard let method = class_getInstanceMethod(cls, selector) else { return }
+    let original = unsafeBitCast(method_getImplementation(method), to: F.self)
+    class_replaceMethod(cls, selector, imp_implementationWithBlock(make(original)), method_getTypeEncoding(method))
   }
 }

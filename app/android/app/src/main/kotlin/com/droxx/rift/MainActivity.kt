@@ -30,7 +30,7 @@ class MainActivity : FlutterFragmentActivity() {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             when (call.method) {
                 // Reading the clip description (not the clip) doesn't show Android's "pasted from" notice.
-                "hasImage" -> result.success(clipImageType(cm) != null)
+                "imageId" -> result.success(if (clipImageType(cm) != null) clipTime(cm) else null)
                 "readImage" -> {
                     val uri = if (clipImageType(cm) != null) cm.primaryClip?.getItemAt(0)?.uri else null
                     if (uri == null) return@setMethodCallHandler result.success(null)
@@ -44,6 +44,10 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
     }
+
+    /** When the clip was copied, which tells one copy from the next. */
+    private fun clipTime(cm: ClipboardManager): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) cm.primaryClipDescription?.timestamp ?: 0L else 0L
 
     private fun clipImageType(cm: ClipboardManager): String? {
         val d = cm.primaryClipDescription ?: return null

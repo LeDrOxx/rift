@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/file_icons.dart';
+import '../../core/storage.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'chat_controller.dart';
@@ -37,7 +38,47 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
   List<Attachment> _suggest = const [];
   Timer? _debounce;
   int _searchGen = 0;
-  bool _clipHasImage = false;
+  /// The image on the clipboard, if any.
+  int? _clipImage;
+  bool get _clipHasImage => _clipImage != null;
+
+  /// The last clipboard image pasted, so it isn't offered again (in any chat, or after a restart).
+  static int? _clipPasted;
+
+  /// The paste button was dismissed. It stays away until the clipboard stops holding an image:
+  /// the image's id alone isn't enough, since iOS can change it without a new copy.
+  static bool _clipDismissed = false;
+  static Future<void>? _clipLoaded;
+
+  static Future<void> _loadClipOffer() async {
+    try {
+      final (pasted, dismissed) = await Prefs.clipOffer();
+      _clipPasted = pasted;
+      _clipDismissed = dismissed;
+    } catch (_) {
+      // Offer it again rather than fail.
+    }
+  }
+
+  void _clipHandled({bool dismissed = false}) {
+    setState(() {
+      if (dismissed) {
+        _clipDismissed = true;
+      } else {
+        _clipPasted = _clipImage;
+      }
+    });
+    Prefs.setClipOffer(_clipPasted, _clipDismissed).ignore();
+  }
+
+  /// The composer the iOS keyboard pastes images into: the last one focused.
+  static _ComposerState? _keyboardOwner;
+
+  void _releaseKeyboard() {
+    if (_keyboardOwner != this) return;
+    _keyboardOwner = null;
+    acceptKeyboardImages(false);
+  }
 
   @override
   void initState() {
@@ -45,7 +86,14 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _focus.addListener(() {
       setState(() {});
-      if (_focus.hasFocus) _checkClipboard();
+      if (_focus.hasFocus) {
+        _keyboardOwner = this;
+        onKeyboardImage(_onKeyboardImage);
+        acceptKeyboardImages(true);
+        _checkClipboard();
+      } else {
+        _releaseKeyboard();
+      }
     });
     widget.controller.addListener(_onText);
     _checkClipboard();
@@ -56,6 +104,7 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onText);
     _debounce?.cancel();
+    _releaseKeyboard();
     _focus.dispose();
     super.dispose();
   }
@@ -67,8 +116,13 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
   }
 
   Future<void> _checkClipboard() async {
-    final has = await clipboardHasImage();
-    if (mounted && has != _clipHasImage) setState(() => _clipHasImage = has);
+    await (_clipLoaded ??= _loadClipOffer());
+    final id = await clipboardImageId();
+    if (id == null && _clipDismissed) {
+      _clipDismissed = false;
+      Prefs.setClipOffer(_clipPasted, false).ignore();
+    }
+    if (mounted && id != _clipImage) setState(() => _clipImage = id);
   }
 
   /// Adds phone files, enforcing the per-message limits; reports what didn't fit.
@@ -115,12 +169,20 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
   }
 
   Future<void> _pasteImage() async {
+    _clipHandled();
     await _pick(() async {
       final u = await pasteImage();
       if (u == null) throw UploadError('No image on the clipboard');
       return [u];
     });
     _checkClipboard();
+  }
+
+  /// The iOS keyboard's own "paste image" suggestion.
+  void _onKeyboardImage(Future<Upload> Function() read) {
+    if (!mounted) return;
+    _clipHandled();
+    _pick(() async => [await read()]);
   }
 
   Future<void> _onKeyboardContent(KeyboardInsertedContent c) => _pick(() async {
@@ -298,6 +360,14 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              AnimatedSize(
+                duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topLeft,
+                child: enabled && _focus.hasFocus && _clipHasImage && !_clipDismissed && _clipImage != _clipPasted
+                    ? _PasteImageChip(onPaste: _pasteImage, onDismiss: () => _clipHandled(dismissed: true))
+                    : const SizedBox(width: double.infinity),
+              ),
               if (_suggest.isNotEmpty) _Suggestions(items: _suggest, onPick: _pickMention),
               _SlashSuggestions(controller: w.controller, chat: w.chat),
               AnimatedContainer(
@@ -397,6 +467,46 @@ class _ComposerState extends State<Composer> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+/// Offers the copied image right above the keyboard, so it takes one tap instead of a long press.
+class _PasteImageChip extends StatelessWidget {
+  const _PasteImageChip({required this.onPaste, required this.onDismiss});
+  final VoidCallback onPaste;
+  final VoidCallback onDismiss;
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerLeft,
+    child: Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: Color.alphaBlend(RiftColors.accentSoft, RiftColors.sidebar),
+        shape: StadiumBorder(side: BorderSide(color: RiftColors.accent.withValues(alpha: 0.6))),
+        clipBehavior: Clip.antiAlias,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          InkWell(
+            onTap: onPaste,
+            child: const Padding(
+              padding: EdgeInsets.fromLTRB(14, 10, 8, 10),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                AppIcon(AppIcons.image, size: 18, color: RiftColors.accentText),
+                SizedBox(width: 8),
+                Text('Paste copied image', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+              ]),
+            ),
+          ),
+          Semantics(
+            button: true,
+            label: 'Dismiss',
+            child: InkWell(
+              onTap: onDismiss,
+              child: const Padding(padding: EdgeInsets.fromLTRB(6, 11, 12, 11), child: AppIcon(AppIcons.close, size: 16, color: RiftColors.textDim)),
+            ),
+          ),
+        ]),
+      ),
+    ),
+  );
 }
 
 // ---- toolbar pieces -------------------------------------------------------------------------

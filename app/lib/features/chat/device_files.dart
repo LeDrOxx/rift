@@ -59,12 +59,13 @@ Future<List<Upload>> pickDeviceFiles() async {
   return out;
 }
 
-/// Whether the clipboard holds an image. Only checks types, so it never shows a paste prompt.
-Future<bool> clipboardHasImage() async {
+/// Identifies the image on the clipboard (it changes with every copy), or null when there is none.
+/// Only checks types, so it never shows a paste prompt.
+Future<int?> clipboardImageId() async {
   try {
-    return await _clipboard.invokeMethod<bool>('hasImage') ?? false;
+    return await _clipboard.invokeMethod<int>('imageId');
   } catch (_) {
-    return false;
+    return null;
   }
 }
 
@@ -73,6 +74,27 @@ Future<Upload?> pasteImage() async {
   final bytes = await _clipboard.invokeMethod<Uint8List>('readImage');
   if (bytes == null || bytes.isEmpty) return null;
   return _fromBytes(_photoName('jpg'), bytes);
+}
+
+/// Called with an image pasted from the iOS keyboard's own suggestion, while accepted (below).
+void onKeyboardImage(void Function(Future<Upload> Function() read) attach) {
+  _clipboard.setMethodCallHandler((call) async {
+    if (call.method != 'imagePasted') return;
+    final bytes = call.arguments as Uint8List?;
+    attach(() async {
+      if (bytes == null || bytes.isEmpty) throw UploadError("Couldn't read the copied image");
+      return _fromBytes(_photoName('jpg'), bytes);
+    });
+  });
+}
+
+/// Whether the iOS keyboard may paste images right now. Android keyboards use [fromKeyboard].
+Future<void> acceptKeyboardImages(bool accept) async {
+  try {
+    await _clipboard.invokeMethod<void>('acceptKeyboardImages', accept);
+  } catch (_) {
+    // Not implemented on Android.
+  }
 }
 
 /// Content a keyboard inserts (Android keyboards paste clipboard images and GIFs this way).

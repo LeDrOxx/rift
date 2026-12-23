@@ -33,6 +33,18 @@ class Prefs {
   static Future<int?> lastSeq() async => (await SharedPreferences.getInstance()).getInt('lastSeq');
   static Future<void> setLastSeq(int v) async => (await SharedPreferences.getInstance()).setInt('lastSeq', v);
   /// The app lock choice; null until the user has been asked (the lock is off until then).
+  /// The clipboard image already pasted, and whether the paste button was dismissed.
+  static Future<(int?, bool)> clipOffer() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getInt('clipPasted'), p.getBool('clipDismissed') ?? false);
+  }
+
+  static Future<void> setClipOffer(int? pasted, bool dismissed) async {
+    final p = await SharedPreferences.getInstance();
+    await (pasted == null ? p.remove('clipPasted') : p.setInt('clipPasted', pasted));
+    await p.setBool('clipDismissed', dismissed);
+  }
+
   static Future<bool?> faceIdLock() async => (await SharedPreferences.getInstance()).getBool('faceIdLock');
   static Future<void> setFaceIdLock(bool v) async => (await SharedPreferences.getInstance()).setBool('faceIdLock', v);
 
