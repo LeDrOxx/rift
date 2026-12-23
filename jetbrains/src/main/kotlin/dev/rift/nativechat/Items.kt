@@ -1052,9 +1052,10 @@ fun buildItem(
             questionCard(item, reducer)
         }
         "result" -> {
-            val isError = item.data.get("isError")?.asBoolean == true
+            val stopped = item.data.get("stopped")?.asBoolean == true // by the user: not an error
+            val isError = item.data.get("isError")?.asBoolean == true && !stopped
             val durationMs = item.data.get("durationMs")?.asLong ?: 0L
-            val resultText = if (isError) "Stopped: ${item.data.get("error")?.asString ?: item.data.get("subtype")?.asString ?: ""}"
+            val resultText = if (stopped) "Stopped" else if (isError) "Stopped: ${item.data.get("error")?.asString ?: item.data.get("subtype")?.asString ?: ""}"
             else "Done in ${durationMs / 1000}s"
             Box(
                 modifier = Modifier

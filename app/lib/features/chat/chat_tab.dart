@@ -1559,14 +1559,23 @@ class _TurnResult extends StatelessWidget {
   final Map<String, dynamic> data;
   @override
   Widget build(BuildContext context) {
-    final err = data['isError'] == true;
+    // Ended by the user: said plainly, not as an error.
+    final stopped = data['stopped'] == true;
+    final err = data['isError'] == true && !stopped;
     final secs = ((data['durationMs'] as num?) ?? 0) / 1000;
     return Row(children: [
       const Expanded(child: Divider()),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        child: Text(err ? 'Stopped: ${data['error'] ?? data['subtype']}' : 'Done in ${secs.toStringAsFixed(0)}s',
-            style: TextStyle(fontSize: 11.5, color: err ? RiftColors.error : RiftColors.textDim)),
+      // Long reasons wrap instead of running off the screen.
+      ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.7),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Text(
+            stopped ? 'Stopped' : err ? 'Stopped: ${data['error'] ?? data['subtype']}' : 'Done in ${secs.toStringAsFixed(0)}s',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 11.5, color: err ? RiftColors.error : RiftColors.textDim),
+          ),
+        ),
       ),
       const Expanded(child: Divider()),
     ]);

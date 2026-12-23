@@ -61,6 +61,26 @@ export interface ModelCost {
  * Session totals from a result message. `total_cost_usd` and `modelUsage` are cumulative for the
  * query (all turns, subagents and compaction), unlike `usage`, which is the main loop's last turn.
  */
+export type StopReason = 'user' | 'limit';
+
+/**
+ * How a turn that didn't finish is described to people (clients show it after "Stopped: ").
+ * Claude Code reports an interrupted turn as an error with an internal `[ede_diagnostic] …` line;
+ * those lines only go to the log. `stopped` marks a turn the user ended, which isn't a failure.
+ */
+export function turnEnd(r: { subtype: string; is_error?: boolean; result?: string; errors?: string[]; num_turns?: number }, stopping: StopReason | undefined, maxTurns: number): { error?: string; stopped?: true } {
+  if (r.subtype === 'error_max_turns') return { error: `the limit of ${maxTurns} turns was reached. Send a message to continue.` };
+  if (r.subtype === 'error_max_budget_usd') return { error: 'this session reached its cost limit.' };
+  if (!r.is_error) return {};
+  if (stopping === 'user') return { stopped: true, error: 'you stopped this reply.' };
+  if (stopping === 'limit') return { error: 'your Claude plan limit was reached.' };
+  const text = [r.result, ...(r.errors ?? [])]
+    .flatMap((t) => (t ?? '').split('\n'))
+    .filter((l) => l.trim() && !l.trimStart().startsWith('[ede_diagnostic]'))
+    .join('\n');
+  return { error: text || 'something interrupted Claude. Send a message to continue.' };
+}
+
 export function costSummary(r: { total_cost_usd?: number; modelUsage?: Record<string, any> }): { costUsd?: number; models: ModelCost[]; line: string } {
   const models: ModelCost[] = Object.entries(r.modelUsage ?? {}).map(([model, u]) => ({
     model,
@@ -205,6 +225,8 @@ export class Session {
   private input = new InputQueue();
   readonly pending = new Map<string, Pending>();
   private beforeTree?: string;
+  /** Why Rift is ending the current turn early, if it is. */
+  private stopping?: StopReason;
   private idleTimer?: NodeJS.Timeout;
   private partialText = new Map<number, string>();
 
@@ -333,6 +355,7 @@ export class Session {
       attachments: atts.length ? atts.map(attachmentRef) : undefined,
     });
     this.mgr.touch(this, text);
+    if (this.state === 'idle') this.stopping = undefined;
     this.setState('running');
     this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null } as SDKUserMessage);
   }
@@ -418,7 +441,8 @@ export class Session {
     return this.state === 'closed' ? undefined : this.q;
   }
 
-  async interrupt(): Promise<void> {
+  async interrupt(reason: StopReason = 'user'): Promise<void> {
+    this.stopping = reason;
     for (const [id, p] of this.pending) this.settle(id, { behavior: 'deny', message: 'Interrupted from Rift', interrupt: true });
     await this.q?.interrupt().catch(() => undefined);
   }
@@ -603,6 +627,7 @@ export class Session {
         const blocks: any[] = (msg.message as any).content ?? [];
         const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('');
         if (msg.error && this.mgr.quota.onAssistantError(msg.error, text)) {
+          this.stopping = 'limit';
           void this.q?.interrupt().catch(() => undefined);
         }
         for (const b of blocks) {
@@ -643,7 +668,7 @@ export class Session {
       }
       case 'rate_limit_event': {
         if (this.mgr.quota.onRateLimit(msg.rate_limit_info as any)) {
-          void this.interrupt();
+          void this.interrupt('limit');
         }
         return;
       }
@@ -651,15 +676,14 @@ export class Session {
         const r: any = msg;
         const errText = r.is_error ? [r.result, ...(r.errors ?? [])].filter(Boolean).join('\n') : '';
         if (errText) this.mgr.quota.onLimitText(errText);
-        const guard = r.subtype === 'error_max_turns'
-          ? `Stopped after ${r.num_turns} turns (limit ${this.mgr.cfg.maxTurns}). Send a message to continue.`
-          : r.subtype === 'error_max_budget_usd' ? 'Stopped: this session reached its cost limit.' : '';
+        const end = turnEnd(r, this.stopping, this.mgr.cfg.maxTurns);
+        this.stopping = undefined;
         const cost = costSummary(r);
-        this.mgr.log(`[claude ${this.id.slice(0, 6)}] ${r.subtype} turns=${r.num_turns} ${cost.line}`);
+        this.mgr.log(`[claude ${this.id.slice(0, 6)}] ${r.subtype} turns=${r.num_turns} ${cost.line}${errText ? ` error=${JSON.stringify(errText.slice(0, 300))}` : ''}`);
         this.publish('turn.result', {
           subtype: r.subtype,
           isError: !!r.is_error,
-          error: guard || errText || undefined,
+          ...end,
           durationMs: r.duration_ms,
           turns: r.num_turns,
           usage: r.usage ? { input: r.usage.input_tokens, output: r.usage.output_tokens } : undefined,

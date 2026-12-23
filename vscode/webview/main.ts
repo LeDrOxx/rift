@@ -1501,8 +1501,10 @@ function buildItem(it: Item): HTMLElement {
     case 'question':
       return questionCard(it);
     case 'result': {
-      const d = el('div', `turn ${it.data.isError ? 'error' : ''}`);
-      d.textContent = it.data.isError ? `Stopped: ${it.data.error ?? it.data.subtype}` : `Done in ${Math.round((it.data.durationMs ?? 0) / 1000)}s`;
+      const stopped = it.data.stopped === true; // by the user: not an error
+      const failed = it.data.isError && !stopped;
+      const d = el('div', `turn ${failed ? 'error' : ''}`);
+      d.textContent = stopped ? 'Stopped' : failed ? `Stopped: ${it.data.error ?? it.data.subtype}` : `Done in ${Math.round((it.data.durationMs ?? 0) / 1000)}s`;
       return d;
     }
     case 'changes': {
