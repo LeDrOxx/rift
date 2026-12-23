@@ -88,10 +88,6 @@ class SettingsNotifier extends Notifier<Map<String, dynamic>> {
     return s is Map ? Map<String, dynamic>.from(s) : const {};
   }
 
-  bool get muted => state['notifications'] == false;
-
-  Future<void> toggleMute() => set({'notifications': muted});
-
   Future<void> set(Map<String, dynamic> patch) async {
     final c = ref.read(clientProvider);
     if (c == null) return;

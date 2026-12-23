@@ -196,8 +196,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
             IconButton(tooltip: 'Browse files', icon: const AppIcon(AppIcons.folder), onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FileBrowser(project: info.path)))),
           if (_tab == 0 && Host.claudeReady) ...[
             const UsageGauge(),
-            const _SpeakButton(),
-            const _MuteButton(),
+            const _StopReadingButton(),
             IconButton(tooltip: 'Sessions', icon: const AppIcon(AppIcons.history), onPressed: info == null ? null : _sessions),
             IconButton(tooltip: 'New session', icon: const AppIcon(AppIcons.messagePlus), onPressed: info == null ? null : _newSession),
           ],
@@ -300,43 +299,18 @@ class _PreviewSwitch extends StatelessWidget {
   }
 }
 
-/// Turns reading replies aloud on or off (a phone-only setting, also in Settings › Chat).
-/// While a reply is being spoken, a tap just stops it.
-class _SpeakButton extends StatelessWidget {
-  const _SpeakButton();
+/// Stops the reply being read aloud. Only in the app bar while one is playing, so it stays one tap away.
+class _StopReadingButton extends StatelessWidget {
+  const _StopReadingButton();
 
   @override
   Widget build(BuildContext context) {
     final s = SpeechService.instance;
     return ListenableBuilder(
       listenable: s,
-      builder: (context, _) => IconButton(
-        tooltip: s.speaking ? 'Stop reading' : (s.enabled ? 'Stop reading replies aloud' : 'Read replies aloud'),
-        icon: AppIcon(
-          s.speaking ? AppIcons.stopCircle : (s.enabled ? AppIcons.volume : AppIcons.volumeOff),
-          color: s.enabled ? null : RiftColors.secondary,
-        ),
-        onPressed: () => s.speaking ? s.stop() : s.setEnabled(!s.enabled),
-      ),
-    );
-  }
-}
-
-/// Mutes push notifications agent-wide (shared with VS Code and Settings › Push notifications).
-class _MuteButton extends ConsumerWidget {
-  const _MuteButton();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final s = ref.watch(settingsProvider);
-    if (!s.containsKey('notifications')) return const SizedBox.shrink();
-    final muted = s['notifications'] == false;
-    return IconButton(
-      tooltip: muted ? 'Notifications muted · tap to unmute' : 'Mute notifications',
-      icon: AppIcon(muted ? AppIcons.bellOff : AppIcons.bell, color: muted ? RiftColors.secondary : null),
-      onPressed: () => ref.read(settingsProvider.notifier).toggleMute().catchError((Object e) {
-        if (context.mounted) showError(context, e);
-      }),
+      builder: (context, _) => s.speaking
+          ? IconButton(tooltip: 'Stop reading', icon: const AppIcon(AppIcons.stopCircle), onPressed: s.stop)
+          : const SizedBox.shrink(),
     );
   }
 }
