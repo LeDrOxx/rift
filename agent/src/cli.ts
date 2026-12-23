@@ -10,6 +10,7 @@ import { openDb } from './db.js';
 import { NtfyNotifier } from './notify.js';
 import { run, TOOLS } from './proc.js';
 import { RiftServer, AGENT_VERSION } from './server.js';
+import { stopOrphanCompanions } from './stream/idbOrphans.js';
 import { SCRCPY_JAR, SCRCPY_JAR_SHA256 } from './stream/scrcpySource.js';
 import { keepServeOn, setupSteps } from './setup.js';
 import { holdPowerAssertion, readAccount, tailscaleInfo, watchAppExpiry } from './system.js';
@@ -44,6 +45,9 @@ async function serve(): Promise<void> {
   const server = new RiftServer(db, cfg, notifier);
   await server.listen();
   holdPowerAssertion();
+  void stopOrphanCompanions()
+    .then((n) => n && console.log(`[idb] stopped ${n} companion(s) left by an earlier agent`))
+    .catch((e) => console.error('[idb] orphan cleanup failed:', (e as Error).message));
   watchAppExpiry(RIFT_DIR, (title, body) => void notifier.send({ title, body, tags: ['hourglass'], priority: 4 }));
   console.log(`[rift] agent ${AGENT_VERSION} listening on 127.0.0.1:${cfg.port} (expose with: tailscale serve --bg ${cfg.port})`);
   // Tailscale may still be starting at login: try again for a few minutes until Serve is settled.

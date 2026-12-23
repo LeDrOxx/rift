@@ -69,6 +69,24 @@ export function killTree(child: ChildProcess | undefined | null, signal: NodeJS.
   }
 }
 
+/**
+ * Stops a child and waits until it is really gone: `killTree`, then SIGKILL if it is still running
+ * after `graceMs`. Gives up waiting shortly after the SIGKILL so a caller can never hang on it.
+ */
+export async function stopChild(child: ChildProcess | undefined | null, graceMs = 2000): Promise<void> {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const force = setTimeout(() => killTree(child, 'SIGKILL'), graceMs);
+    const giveUp = setTimeout(resolve, graceMs + 2000);
+    child.once('exit', () => {
+      clearTimeout(force);
+      clearTimeout(giveUp);
+      resolve();
+    });
+    killTree(child);
+  });
+}
+
 /** Runs a binary with an argument array (never a shell string). Resolves even on non-zero exit. */
 export function run(cmd: string, args: string[], opts: ExecFileOptions & { input?: string } = {}): Promise<RunResult> {
   return new Promise((resolve, reject) => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { TOOLS, toolEnv } from '../proc.js';
+import { stopChild, TOOLS, toolEnv } from '../proc.js';
 import { AnnexBSplitter } from './h264.js';
 import { clamp01, StreamSource, type InputEvent, type Quality } from './source.js';
 
@@ -57,10 +57,28 @@ export const NAMED_KEYS: Record<string, number> = {
   up: 82,
 };
 const ORIENTATIONS = ['PORTRAIT', 'LANDSCAPE_LEFT', 'PORTRAIT_UPSIDE_DOWN', 'LANDSCAPE_RIGHT'];
-/** idb sends ~fps frames even for a static screen, so this long without data means the stream is stuck. */
-const STALL_MS = 5000;
-/** Minimum gap between automatic recoveries, so a broken simulator doesn't respawn the companion in a loop. */
-const RECOVER_GAP_MS = 10_000;
+export const IDB_TIMING = {
+  /** idb sends ~fps frames even for a static screen, so this long without data means the stream is stuck. */
+  stallMs: 5000,
+  /** Minimum gap between automatic recoveries. Doubles with each one that didn't bring video back. */
+  recoverGapMs: 10_000,
+  maxRecoverGapMs: 60_000,
+  /** Recoveries in a row before giving up. */
+  maxRecoveries: 5,
+  /** Video running this long makes the next stall a new problem, not another failed recovery. */
+  healthyMs: 30_000,
+  /** How long a companion gets to exit after SIGTERM. With a stuck video stream it never does. */
+  killGraceMs: 2000,
+  startMs: 10_000,
+  describeMs: 10_000,
+  tickMs: 1000,
+};
+
+/** Companions that haven't exited yet, so none outlives an agent that exits without stopping them. */
+const liveCompanions = new Set<ChildProcess>();
+process.once('exit', () => {
+  for (const c of liveCompanions) c.kill('SIGKILL');
+});
 
 /**
  * iOS Simulator via idb_companion: H.264 straight from the simulator framebuffer (works with the
@@ -81,26 +99,51 @@ export class IdbSource extends StreamSource {
   private lastData = 0;
   private lastRecover = 0;
   private recovering = false;
+  /** Recoveries since video last ran for `healthyMs`. */
+  private recoveries = 0;
+  /** When the current video stream delivered its first data (0 = nothing yet). */
+  private videoSince = 0;
+  private readonly timing: typeof IDB_TIMING;
   private watchdog?: NodeJS.Timeout;
 
-  constructor(readonly udid: string) {
+  constructor(readonly udid: string, timing: Partial<typeof IDB_TIMING> = {}) {
     super();
+    this.timing = { ...IDB_TIMING, ...timing };
     this.label = `ios ${udid.slice(0, 8)}`;
   }
 
   async start(quality: Quality): Promise<void> {
     this.quality = quality;
     this.stopped = false;
+    this.recoveries = 0;
     await this.connect();
     clearInterval(this.watchdog);
-    this.watchdog = setInterval(() => {
-      if (Date.now() - this.lastData > STALL_MS) void this.recover('no video for 5 s');
-    }, 1000);
+    this.watchdog = setInterval(() => this.checkVideo(), this.timing.tickMs);
   }
 
+  private checkVideo(): void {
+    const { stallMs, healthyMs } = this.timing;
+    if (Date.now() - this.lastData > stallMs) void this.recover(`no video for ${stallMs / 1000} s`);
+    else if (this.videoSince && this.lastData - this.videoSince > healthyMs) this.recoveries = 0;
+  }
+
+  /** Starts a companion and its video. If any step fails, the companion it started is stopped too. */
   private async connect(): Promise<void> {
+    try {
+      await this.openStream();
+    } catch (e) {
+      await this.teardown();
+      throw e;
+    }
+  }
+
+  private async openStream(): Promise<void> {
     await this.ensureCompanion();
-    const desc: any = await new Promise((res, rej) => this.client.describe({}, (e: any, r: any) => (e ? rej(e) : res(r))));
+    const client = this.client;
+    // A stuck companion accepts the call but never answers, hence the deadline.
+    const deadline = Date.now() + this.timing.describeMs;
+    const desc: any = await new Promise((res, rej) => client.describe({}, { deadline }, (e: any, r: any) => (e ? rej(e) : res(r))));
+    if (this.stopped || this.client !== client) throw new Error('stopped while starting');
     const sd = desc.target_description.screen_dimensions;
     this.points = { w: sd.width_points, h: sd.height_points };
     const p = PRESETS[this.quality];
@@ -113,13 +156,18 @@ export class IdbSource extends StreamSource {
    * changes (e.g. while an app is being installed and launched). Replace it with a fresh one.
    */
   private async recover(reason: string): Promise<void> {
-    if (this.stopped || this.recovering || Date.now() - this.lastRecover < RECOVER_GAP_MS) return;
+    const { recoverGapMs, maxRecoverGapMs, maxRecoveries } = this.timing;
+    const gap = Math.min(maxRecoverGapMs, recoverGapMs * 2 ** Math.max(0, this.recoveries - 1));
+    if (this.stopped || this.recovering || Date.now() - this.lastRecover < gap) return;
+    if (this.recoveries >= maxRecoveries) return this.giveUp();
     this.recovering = true;
+    this.recoveries++;
     this.lastRecover = Date.now();
-    console.error(`[idb] restarting video (${reason})`);
+    console.error(`[idb] restarting video (${reason}, attempt ${this.recoveries}/${maxRecoveries})`);
     try {
       this.releaseAll('video restart');
-      this.teardown();
+      await this.teardown();
+      if (this.stopped) return;
       await this.connect();
     } catch (e) {
       if (!this.stopped) this.emit('error', new Error(`video restart failed: ${(e as Error).message}`));
@@ -129,19 +177,42 @@ export class IdbSource extends StreamSource {
     }
   }
 
+  /** The simulator stays silent (usually shut down or hung): stop instead of restarting forever. */
+  private async giveUp(): Promise<void> {
+    console.error(`[idb] giving up after ${this.recoveries} video restarts`);
+    await this.stop();
+    if (!this.listenerCount('error')) return; // replaced while the companion was exiting
+    this.emit('error', new Error(`The simulator sent no video after ${this.recoveries} restarts. Check that it is running, then start the preview again.`));
+    this.emit('end');
+  }
+
   private async ensureCompanion(): Promise<void> {
     if (this.client) return;
     // A fresh path per companion: a replaced companion may unlink its socket as it exits.
     this.sock = join(tmpdir(), `rift-idb-${this.udid.slice(0, 8)}-${this.spawns++ % 10}.sock`);
     if (existsSync(this.sock)) rmSync(this.sock);
-    const proc = spawn(TOOLS.idbCompanion, ['--udid', this.udid, '--grpc-domain-sock', this.sock], { env: toolEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    // Never pipe its output without reading it: idb logs constantly, and once the pipe is full it
+    // blocks on the next line, which freezes the video and makes it ignore SIGTERM.
+    const proc = spawn(TOOLS.idbCompanion, ['--udid', this.udid, '--grpc-domain-sock', this.sock], { env: toolEnv(), stdio: 'ignore' });
     this.companion = proc;
-    proc.on('exit', (code) => {
-      // Ignore companions we replaced or stopped on purpose.
-      if (!this.stopped && this.companion === proc) this.emit('error', new Error(`idb_companion exited (${code})`));
+    liveCompanions.add(proc);
+    let failed: string | undefined;
+    let started = false;
+    proc.on('error', (e) => {
+      failed = e.message;
+      if (!proc.pid) liveCompanions.delete(proc);
     });
-    for (let i = 0; i < 100 && !existsSync(this.sock); i++) await new Promise((r) => setTimeout(r, 100));
-    if (!existsSync(this.sock)) throw new Error('idb_companion did not start');
+    proc.on('exit', (code, signal) => {
+      liveCompanions.delete(proc);
+      failed = `exited (${code ?? signal})`;
+      // Ignore companions we replaced or stopped on purpose.
+      if (started && !this.stopped && this.companion === proc) this.emit('error', new Error(`idb_companion exited (${code ?? signal})`));
+    });
+    const until = Date.now() + this.timing.startMs;
+    while (!failed && this.companion === proc && !existsSync(this.sock) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+    if (this.stopped || this.companion !== proc) throw new Error('stopped while starting');
+    if (failed || !existsSync(this.sock)) throw new Error(`idb_companion did not start${failed ? `: ${failed}` : ''}`);
+    started = true;
     const idb = idbPackage();
     this.client = new idb.CompanionService(`unix://${this.sock}`, grpc.credentials.createInsecure(), {
       'grpc.max_receive_message_length': 64 * 1024 * 1024,
@@ -154,10 +225,12 @@ export class IdbSource extends StreamSource {
     const video = this.client.video_stream();
     this.video = video;
     this.lastData = Date.now();
+    this.videoSince = 0;
     const current = () => !this.stopped && this.video === video;
     video.on('data', (m: any) => {
-      if (!m.payload?.data?.length) return;
+      if (!m.payload?.data?.length || this.video !== video) return;
       this.lastData = Date.now();
+      this.videoSince ||= this.lastData;
       splitter.push(m.payload.data);
     });
     video.on('error', (e: any) => {
@@ -246,12 +319,12 @@ export class IdbSource extends StreamSource {
   async stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.watchdog);
-    this.teardown();
+    await this.teardown();
   }
 
-  /** Closes the streams, client and companion (stop() and recover() both use this). */
-  private teardown(): void {
-    const video = this.video, hid = this.hid, companion = this.companion;
+  /** Closes the streams and client, and waits for the companion to exit (stop() and recover() both use this). */
+  private async teardown(): Promise<void> {
+    const video = this.video, hid = this.hid, companion = this.companion, sock = this.sock;
     this.video = this.hid = this.companion = undefined;
     try {
       video?.write({ stop: {} });
@@ -266,7 +339,7 @@ export class IdbSource extends StreamSource {
     }
     this.client?.close();
     this.client = undefined;
-    companion?.kill('SIGTERM');
-    if (this.sock && existsSync(this.sock)) rmSync(this.sock, { force: true });
+    await stopChild(companion, this.timing.killGraceMs);
+    if (sock) rmSync(sock, { force: true });
   }
 }
