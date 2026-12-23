@@ -74,3 +74,9 @@ Try it in an installed IDE: `./gradlew runLocalIde -PlocalIde="/Applications/And
 - `scripts/`: setup, reinstall, uninstall, `stage-agent.mjs`
 
 Development: `cd agent && npm test` (65 tests) · `npx tsx dev/stream-loopback.mts <ios|android> <id>` or `web <phone|tablet|laptop|desktop>` (video pipeline without a phone) · `cd app && flutter analyze`.
+
+## Contributing and license
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Rift is free to use, including at work. Its source is public, but it is **not open source**: you may not sell it, redistribute it or reuse its code in other projects. See [LICENSE](LICENSE). Third-party components keep their own licenses ([THIRD_PARTY.md](THIRD_PARTY.md)).

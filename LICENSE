@@ -1,0 +1,59 @@
+Rift Source-Available License 1.0
+
+Copyright (c) 2026 Mohammed Salah Amine Ghorab. All rights reserved except as
+granted below.
+
+"Software" means the source code, documentation, designs and builds in this
+repository, except third-party material. "Owner" means the copyright holder
+named above. "You" means the person or organization using the Software.
+
+1. What you may do, free of charge
+
+   a. Read and study the source code.
+   b. Download, build, install and run the Software for your own personal use
+      or your own internal use at work.
+   c. Modify the Software for the use allowed in (b), or to prepare a
+      contribution to the official Rift repository.
+   d. Keep a public fork on the platform hosting the official repository, only
+      to prepare, discuss and submit contributions to it. The fork must keep
+      this license and all copyright notices.
+
+2. What you may not do without the Owner's written permission
+
+   a. Sell, rent, sublicense or charge for the Software or a modified version,
+      or offer either as a paid or free service to others.
+   b. Publish or distribute the Software, builds of it or modified versions,
+      except as allowed in 1(d).
+   c. Use any part of the Software's code or designs in another product or
+      project.
+   d. Remove or change copyright or license notices.
+
+   Work you create using Rift as a tool belongs to you as far as this license
+   is concerned, and you may sell it. These limits apply only to the Software.
+
+3. Contributions
+
+   Contributions are accepted under the terms in CONTRIBUTING.md.
+
+4. Name and logo
+
+   This license gives no right to use the Rift name or logo, except to refer
+   truthfully to the official project.
+
+5. Third-party material
+
+   Third-party components keep their own licenses. See THIRD_PARTY.md. Nothing
+   here limits rights those licenses, applicable law or the hosting platform's
+   terms give you.
+
+6. Termination
+
+   Your rights end if you break this license. They return if you fix the
+   violation within 30 days of first learning of it.
+
+7. No warranty
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+   NONINFRINGEMENT. TO THE EXTENT THE LAW ALLOWS, THE OWNER IS NOT LIABLE FOR
+   ANY CLAIM OR DAMAGES ARISING FROM THE SOFTWARE OR ITS USE.
