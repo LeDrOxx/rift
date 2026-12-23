@@ -150,6 +150,9 @@ class ChatController extends ChangeNotifier {
   }
   ChatItem? _streaming;
   String state = 'idle';
+
+  /// When the current work started; null when idle, or when it was already going on when we joined.
+  DateTime? busySince;
   String? model;
   List<String> slashCommands = const [];
   int? _oldestSeq;
@@ -221,6 +224,7 @@ class ChatController extends ChangeNotifier {
   /// Applies a `session.open` reply: live state, composer settings and pending prompts.
   void _applyOpen(Map s) {
     state = s['state'] as String? ?? state;
+    if (!busy) busySince = null;
     if (s['settings'] is Map) _applySettings(Map<String, dynamic>.from(s['settings'] as Map));
     for (final p in (s['pending'] as List? ?? [])) {
       final m = Map<String, dynamic>.from(p as Map);
@@ -333,7 +337,13 @@ class ChatController extends ChangeNotifier {
     final d = e.map;
     switch (e.type) {
       case 'session.state':
+        final wasBusy = busy;
         state = d['state'] as String? ?? state;
+        if (!busy) {
+          busySince = null;
+        } else if (!wasBusy) {
+          busySince = DateTime.now();
+        }
       case 'session.init':
         model = d['model'] as String?;
         slashCommands = ((d['slashCommands'] as List?) ?? []).cast<String>();

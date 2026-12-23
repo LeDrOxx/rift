@@ -26,6 +26,9 @@ class RiftColors {
   static const removedWord = Color(0x60D2564A);
   static const hunkBg = Color(0xFF23253A);
   static const warning = Color(0xFFE0B341);
+  // The blob while a reply is on its way fades between these two.
+  static const workingWarm = Color(0xFFFF8548);
+  static const workingCool = Color(0xFF7E76E2);
   static const error = Color(0xFFEF6B6B);
 }
 

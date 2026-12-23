@@ -16,12 +16,14 @@ import 'chat_controller.dart';
 import 'composer.dart';
 import 'edit_diff.dart';
 import 'email_card.dart';
+import 'empty_chat.dart';
 import 'links.dart';
 import 'preview_sheet.dart';
 import 'prompt_actions.dart';
 import 'reply_animation.dart';
 import 'rich_markdown.dart';
 import 'subagents_sheet.dart';
+import 'working_line.dart';
 import '../../core/host.dart';
 import '../../core/app_icons.dart';
 
@@ -95,11 +97,9 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
           Expanded(
             child: Stack(children: [
               Positioned.fill(
-                child: items.isEmpty && !c.loading
-                ? const _EmptyChat()
                 // One selection area for the whole conversation, so a drag can run across
                 // paragraphs, replies split by tool calls, and messages.
-                : SelectionArea(
+                child: SelectionArea(
                     child: ListView.builder(
                       controller: _scroll,
                       reverse: true,
@@ -125,6 +125,13 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
                     ),
                   ),
               ),
+              // Fades away when the first message is sent.
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: items.isEmpty && !c.loading ? EmptyChat(chat: c, input: _input) : const IgnorePointer(child: SizedBox.expand()),
+                ),
+              ),
               if (_showJump)
                 Positioned(
                   left: 0,
@@ -141,7 +148,12 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
             ]),
           ),
           if (c.subagents.isNotEmpty) SubagentsStrip(chat: c),
-          if (c.busy) _Working(state: c.state),
+          AnimatedSize(
+            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: c.busy ? WorkingLine(chat: c) : const SizedBox(width: double.infinity),
+          ),
           Composer(
             chat: c,
             controller: _input,
@@ -180,61 +192,6 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
       ItemKind.changes => _TurnChanges(data: it.data, onTap: () => widget.onShowTurnChanges(it.data['before'] as String, it.data['after'] as String)),
       ItemKind.error => _Bulleted(dot: RiftColors.error, child: Text(it.text, style: const TextStyle(color: RiftColors.error, height: 1.45))),
     };
-  }
-}
-
-class _EmptyChat extends StatelessWidget {
-  const _EmptyChat();
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(color: RiftColors.accentSoft, borderRadius: BorderRadius.circular(16)),
-              child: const AppIcon(AppIcons.aiSparkle, color: RiftColors.secondary, size: 26),
-            ),
-            const SizedBox(height: 16),
-            const Text('What should we build?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            Text('Try: "fire up the ${Host.iosSim ? 'iPhone simulator' : 'Android emulator'} and run the app"', textAlign: TextAlign.center, style: const TextStyle(color: RiftColors.textDim, height: 1.5)),
-          ]),
-        ),
-      );
-}
-
-/// Animated "✻ Working…" line above the composer.
-class _Working extends StatefulWidget {
-  const _Working({required this.state});
-  final String state;
-  @override
-  State<_Working> createState() => _WorkingState();
-}
-
-class _WorkingState extends State<_Working> with SingleTickerProviderStateMixin {
-  late final _spin = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
-  @override
-  void dispose() {
-    _spin.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final waiting = widget.state == 'waiting';
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-      child: Row(children: [
-        RotationTransition(
-          turns: _spin,
-          child: Text('✻', style: TextStyle(fontSize: 15, height: 1, color: waiting ? RiftColors.warning : RiftColors.secondary)),
-        ),
-        const SizedBox(width: 8),
-        Text(waiting ? 'Waiting for you…' : 'Working…', style: TextStyle(fontSize: 13, color: waiting ? RiftColors.warning : RiftColors.secondary)),
-      ]),
-    );
   }
 }
 
