@@ -2,6 +2,7 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import * as I from '../../shared/icons';
 import { svg } from '../../shared/icons';
+import { activity, workingLine } from './working';
 
 declare function acquireVsCodeApi(): { postMessage(m: unknown): void };
 type RiftHostBridge = { postMessage(json: string): void };
@@ -373,7 +374,7 @@ app.innerHTML = `
     <button class="jump" id="jump" title="Jump to latest"><span>Scroll to bottom</span>${ICON_JUMP}</button>
   </div>
   <div class="subagents" id="subagents"></div>
-  <div class="working" id="working"><span class="spark">✻</span><span id="state"></span></div>
+  <div class="working" id="working" aria-hidden="true"></div>
   <div class="composer" id="composer">
     <div class="menu" id="menu"></div>
     <div class="box">
@@ -669,19 +670,15 @@ function copyButton(text: () => string, cls = 'copy'): HTMLButtonElement {
   return b;
 }
 
-// ---- elapsed time on the working line
+// ---- the working line
 
+/** When the current work started; unset when idle, or when it was already going on when we joined. */
 let busySince: number | undefined;
+const working = workingLine($('working'));
 function renderWorking(): void {
   // No Claude Code: nothing can be running, whatever an old session state says.
   const busy = isBusy() && !claudeProblem();
-  const waitingForUser = S.sessionState === 'waiting';
-  if (busy && busySince === undefined) busySince = Date.now();
-  if (!busy) busySince = undefined;
-  const secs = busySince ? Math.floor((Date.now() - busySince) / 1000) : 0;
-  const t = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`;
-  $('state').textContent = waitingForUser ? 'Waiting for you…' : `Working… ${t}`;
-  $('working').className = `working${busy ? ' on' : ''}${waitingForUser ? ' waiting' : ''}`;
+  working.update(busy ? activity(S.sessionState, S.items[S.items.length - 1], currentSubagents().filter((x) => !x.done).length) : undefined, busySince);
 }
 setInterval(() => isBusy() && renderWorking(), 1000);
 
@@ -2393,14 +2390,18 @@ function add(it: Item): void {
 function apply(ev: any): void {
   const d = ev.data ?? {};
   switch (ev.type) {
-    case 'session.state':
+    case 'session.state': {
+      const wasBusy = isBusy();
       S.sessionState = d.state;
+      if (!isBusy()) busySince = undefined;
+      else if (!wasBusy) busySince = Date.now();
       if (d.state === 'idle' && S.streaming) {
         S.streaming.streaming = false;
         renderItem(S.streaming);
         S.streaming = undefined;
       }
       break;
+    }
     case 'session.init':
       S.slash = d.slashCommands ?? [];
       break;
@@ -2511,6 +2512,7 @@ async function loadSession(summary: any): Promise<void> {
   S.sessionId = summary.id;
   S.title = summary.title ?? '';
   S.sessionState = summary.state ?? 'idle';
+  busySince = undefined;
   if (summary.settings) S.settings = summary.settings;
   S.followHint = undefined;
   S.loading = true;

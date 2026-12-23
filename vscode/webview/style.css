@@ -212,11 +212,26 @@ button.other-row:hover { color: var(--vscode-foreground); border-color: var(--ri
 .turn::before, .turn::after { content: ''; flex: 1; border-top: 1px solid var(--rift-border); }
 .turn.error { color: var(--rift-err); }
 
-/* working indicator */
-.working { display: none; align-items: center; gap: 8px; padding: 2px 16px 6px; font-size: 12.5px; color: var(--rift-highlight); }
-.working.on { display: flex; }
+/* working line (working.ts): folds open above the composer */
+.working { flex: none; display: flex; align-items: center; gap: 10px; height: 0; padding: 0 16px; font-size: 12.5px; color: var(--rift-highlight); opacity: 0; visibility: hidden; overflow: hidden; overflow: clip; overflow-clip-margin: 8px; transition: height .2s cubic-bezier(.33,1,.68,1), opacity .2s, visibility .2s; }
+.working.on { height: 36px; opacity: 1; visibility: visible; }
 .working.waiting { color: var(--rift-warn); }
-.working .spark { display: inline-block; animation: spin 3s linear infinite; }
+.working canvas { flex: none; width: 46px; height: 46px; margin: -10px; }
+.w-labels { display: grid; min-width: 0; }
+.w-label { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; line-height: 1.5; animation: w-in .26s cubic-bezier(.33,1,.68,1) both; }
+.w-label.out { animation: w-out .26s cubic-bezier(.32,0,.67,0) both; }
+.w-time { flex: none; margin-left: -2px; font-size: 11.5px; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
+.w-time:empty { display: none; }
+@keyframes w-in { from { opacity: 0; transform: translateY(40%); } }
+@keyframes w-out { to { opacity: 0; transform: translateY(40%); } }
+@keyframes w-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+/* A soft highlight sweeping across the words. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .working:not(.waiting) .w-labels { color: transparent; -webkit-background-clip: text; background-clip: text; background-size: 300% 100%; animation: w-shimmer 2.2s linear infinite; animation-play-state: paused;
+    background-image: linear-gradient(90deg, color-mix(in srgb, var(--rift-highlight) 55%, transparent) 35%, var(--rift-highlight) 50%, color-mix(in srgb, var(--rift-highlight) 55%, transparent) 65%); }
+  .working.on:not(.waiting) .w-labels { animation-play-state: running; }
+}
+@media (prefers-reduced-motion: reduce) { .working { transition: none; } .w-label { animation: none; } .w-label.out { display: none; } }
 
 /* composer */
 .composer { position: relative; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
