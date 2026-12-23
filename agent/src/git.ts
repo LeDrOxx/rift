@@ -22,6 +22,25 @@ export async function isRepo(cwd: string): Promise<boolean> {
   return (await git(cwd, ['rev-parse', '--is-inside-work-tree'])).stdout.trim() === 'true';
 }
 
+/**
+ * Git directories that live outside `cwd`: for a worktree or submodule its own and the shared one,
+ * for a subfolder of a repository the parent's `.git`. Empty when `.git` is a folder in `cwd`.
+ */
+export async function externalGitDirs(cwd: string): Promise<string[]> {
+  if (statSync(join(cwd, '.git'), { throwIfNoEntry: false })?.isDirectory()) return [];
+  const r = await git(cwd, ['rev-parse', '--git-dir', '--git-common-dir']);
+  if (r.code !== 0) return [];
+  return [...new Set(r.stdout.split(/\r?\n/).filter(Boolean).map((d) => resolve(cwd, d)))];
+}
+
+/** The checked-out branch, the short commit id when detached, null outside a repository. */
+export async function currentBranch(cwd: string): Promise<string | null> {
+  const b = await git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD']);
+  if (b.code === 0) return b.stdout.trim();
+  const h = await git(cwd, ['rev-parse', '--short', '--verify', '-q', 'HEAD']);
+  return h.code === 0 ? h.stdout.trim() : null;
+}
+
 async function headOrEmpty(cwd: string): Promise<string> {
   const r = await git(cwd, ['rev-parse', '--verify', '-q', 'HEAD']);
   return r.code === 0 ? 'HEAD' : EMPTY_TREE;

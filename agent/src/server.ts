@@ -81,6 +81,7 @@ export class RiftServer {
   private conns = new Map<string, Conn>();
   private readonly startedAt = Date.now();
   private watchers = new Map<string, ProjectWatcher>();
+  private closed = false;
   private fileIcons = new FileIconService();
   private stats = new SystemStats();
   private terminals: Terminals;
@@ -221,6 +222,7 @@ export class RiftServer {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     this.terminals.closeAll();
     this.stats.stop();
     this.sessions.closeAll();
@@ -384,19 +386,45 @@ export class RiftServer {
     return this.projects.assertSessionDir(String(p.project ?? ''));
   }
 
-  private watch(project: string): void {
-    if (this.watchers.has(project)) return;
+  /**
+   * Publishes `changes.updated` while the project changes. Safe to call often: it restarts a watcher
+   * that was evicted, failed, or was lost when the agent restarted.
+   */
+  private async watch(project: string): Promise<void> {
+    const current = this.watchers.get(project);
+    if (current) {
+      // Most recently used last, so eviction takes the project nobody looks at.
+      this.watchers.delete(project);
+      this.watchers.set(project, current);
+      return;
+    }
+    const gitDirs = await git.externalGitDirs(project).catch(() => []);
+    if (this.closed || this.watchers.has(project)) return;
     if (this.watchers.size >= MAX_WATCHERS) {
       const [oldest, w] = this.watchers.entries().next().value!;
       w.stop();
       this.watchers.delete(oldest);
     }
-    const w = new ProjectWatcher(project, async () => {
-      const files = await git.status(project).catch(() => null);
-      if (files) this.bus.publish('changes.updated', { files }, { project });
-    });
-    w.start();
-    this.watchers.set(project, w);
+    const w: ProjectWatcher = new ProjectWatcher(
+      project,
+      async (refs) => {
+        const [files, branch] = await Promise.all([git.status(project).catch(() => null), git.currentBranch(project).catch(() => null)]);
+        if (files) this.bus.publish('changes.updated', { files, refs, branch }, { project });
+      },
+      {
+        gitDirs,
+        onError: () => {
+          if (this.watchers.get(project) === w) this.watchers.delete(project);
+        },
+      },
+    );
+    try {
+      w.start();
+      this.watchers.set(project, w);
+    } catch (e) {
+      w.stop();
+      console.error(`Can't watch ${project}: ${(e as Error).message}`);
+    }
   }
 
   private async autoReload(project: string, changed: git.ChangedFile[]): Promise<void> {
@@ -493,7 +521,7 @@ export class RiftServer {
       'projects.browse': (p) => this.projects.browse(p.path),
       'projects.open': async (p) => {
         const info = this.projects.open(String(p.path));
-        this.watch(info.path);
+        await this.watch(info.path);
         const isRepo = await git.isRepo(info.path);
         return {
           project: info,
@@ -611,8 +639,10 @@ export class RiftServer {
       // changes
       'changes.get': async (p) => {
         const project = this.project(p);
+        await this.watch(project); // before reading, so nothing slips in between
         if (!(await git.isRepo(project))) return { isRepo: false, files: [] };
-        return { isRepo: true, files: await git.status(project) };
+        const [files, branch] = await Promise.all([git.status(project), git.currentBranch(project)]);
+        return { isRepo: true, files, branch };
       },
       'changes.between': (p) => git.changesBetween(this.project(p), String(p.from), String(p.to)),
       /** Commit history of every branch with a lane layout for the tree view. */

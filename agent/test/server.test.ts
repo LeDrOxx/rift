@@ -104,6 +104,23 @@ describe('server', () => {
     const upd = c.events.find((e) => e.type === 'changes.updated');
     expect(upd?.data.files.map((f: any) => f.path)).toContain('lib.dart');
 
+    // …and after a commit made outside Rift, which only touches .git
+    c.events.length = 0;
+    execFileSync('git', ['-C', repo, 'add', '-A']);
+    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'one']);
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(c.events.filter((e) => e.type === 'changes.updated').at(-1)?.data.files).toEqual([]);
+    expect(c.events.some((e) => e.type === 'changes.updated' && e.data.refs)).toBe(true);
+
+    // the branch name follows a checkout made outside Rift
+    expect(await c.call('changes.get', { project: repo })).toMatchObject({ branch: 'main' });
+    c.events.length = 0;
+    execFileSync('git', ['-C', repo, 'checkout', '-q', '-b', 'feature']);
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(c.events.filter((e) => e.type === 'changes.updated').at(-1)?.data.branch).toBe('feature');
+    execFileSync('git', ['-C', repo, 'checkout', '-q', '--detach']);
+    expect((await c.call('changes.get', { project: repo })).branch).toMatch(/^[0-9a-f]{7,}$/);
+
     // durable events missed while offline are replayed on hello(lastSeq)
     const last = hello.lastSeq;
     server.bus.publish('turn.result', { subtype: 'success' }, { sessionId: 's1', project: repo });
