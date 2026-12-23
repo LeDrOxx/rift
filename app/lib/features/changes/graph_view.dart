@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -82,6 +83,10 @@ class _GraphViewState extends ConsumerState<GraphView> {
   bool _busy = false;
   int _limit = 200;
   String? _error;
+  StreamSubscription? _sub;
+
+  /// Number of the latest load: the reply of an older one is dropped.
+  int _rev = 0;
 
   RiftClient get _c => ref.read(clientProvider)!;
   String get _p => widget.project;
@@ -90,9 +95,20 @@ class _GraphViewState extends ConsumerState<GraphView> {
   void initState() {
     super.initState();
     _load();
+    // A commit, checkout, fetch… made anywhere. Our own operations reload when they end.
+    _sub = _c.events.where((e) => e.type == 'changes.updated' && e.project == _p && e.map['refs'] == true).listen((_) {
+      if (!_busy) _load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
+    final rev = ++_rev;
     setState(() => _loading = true);
     try {
       final results = await Future.wait([
@@ -100,7 +116,7 @@ class _GraphViewState extends ConsumerState<GraphView> {
         _c.call('git.state', {'project': _p}).catchError((_) => null),
       ]);
       final r = results[0] as Map;
-      if (!mounted) return;
+      if (!mounted || rev != _rev) return;
       setState(() {
         _isRepo = r['isRepo'] != false;
         _hasMore = r['hasMore'] == true;
@@ -422,6 +438,9 @@ class _GraphViewState extends ConsumerState<GraphView> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(connStateProvider, (_, next) {
+      if (next == ConnState.connected) _load();
+    });
     if (!_isRepo) {
       return const Center(
         child: Text('This folder is not a git repository.', style: TextStyle(color: RiftColors.textDim)),

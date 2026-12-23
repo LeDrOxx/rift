@@ -23,10 +23,13 @@ class TurnRange {
 }
 
 class ChangesTab extends ConsumerStatefulWidget {
-  const ChangesTab({super.key, required this.project, required this.turn, required this.onClearTurn, this.onCount});
+  const ChangesTab({super.key, required this.project, required this.turn, required this.onClearTurn, this.onCount, this.onBranch});
   final String project;
   /// Number of uncommitted files in the working tree (for the tab badge), on load and on change.
   final ValueChanged<int>? onCount;
+
+  /// Checked-out branch (or short commit id when detached), on load and on change.
+  final ValueChanged<String?>? onBranch;
   final TurnRange? turn;
   final VoidCallback onClearTurn;
   @override
@@ -42,6 +45,9 @@ class _ChangesTabState extends ConsumerState<ChangesTab> with AutomaticKeepAlive
   bool _graph = false;
   StreamSubscription? _sub;
 
+  /// Bumped by every load and live update, so a slow reply can't overwrite newer files.
+  int _rev = 0;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -53,8 +59,16 @@ class _ChangesTabState extends ConsumerState<ChangesTab> with AutomaticKeepAlive
     _load();
     _sub = _c.events.where((e) => e.type == 'changes.updated' && e.project == widget.project).listen((e) {
       final files = ((e.map['files'] as List?) ?? []).map((f) => ChangedFile.fromJson(Map<String, dynamic>.from(f as Map))).toList();
+      if (!_isRepo) {
+        _load(quiet: true); // git may just have been initialized on the computer
+        return;
+      }
       widget.onCount?.call(files.length);
-      if (widget.turn == null) setState(() => _files = files);
+      if (e.map.containsKey('branch')) widget.onBranch?.call(e.map['branch'] as String?);
+      if (widget.turn == null) {
+        _rev++;
+        setState(() => _files = files);
+      }
     });
   }
 
@@ -75,20 +89,25 @@ class _ChangesTabState extends ConsumerState<ChangesTab> with AutomaticKeepAlive
     super.dispose();
   }
 
-  Future<void> _load() async {
+  /// [quiet]: a background refresh, whose errors aren't worth interrupting for.
+  Future<void> _load({bool quiet = false}) async {
+    final rev = ++_rev;
     setState(() => _loading = true);
     try {
       if (widget.turn != null) {
         final r = await _c.call('changes.between', {'project': widget.project, 'from': widget.turn!.before, 'to': widget.turn!.after}) as List;
+        if (!mounted || rev != _rev) return;
         _files = r.map((f) => ChangedFile.fromJson(Map<String, dynamic>.from(f as Map))).toList();
       } else {
         final r = await _c.call('changes.get', {'project': widget.project}) as Map;
+        if (!mounted || rev != _rev) return;
         _isRepo = r['isRepo'] == true;
         _files = ((r['files'] as List?) ?? []).map((f) => ChangedFile.fromJson(Map<String, dynamic>.from(f as Map))).toList();
         widget.onCount?.call(_files.length);
+        if (r.containsKey('branch')) widget.onBranch?.call(r['branch'] as String?);
       }
     } catch (e) {
-      if (mounted) showError(context, e);
+      if (mounted && !quiet) showError(context, e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -180,6 +199,10 @@ class _ChangesTabState extends ConsumerState<ChangesTab> with AutomaticKeepAlive
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    // Updates sent while the phone was away aren't replayed: catch up on every reconnection.
+    ref.listen(connStateProvider, (_, next) {
+      if (next == ConnState.connected) _load(quiet: true);
+    });
     final turn = widget.turn;
     final added = _files.fold<int>(0, (a, f) => a + (f.added ?? 0));
     final removed = _files.fold<int>(0, (a, f) => a + (f.removed ?? 0));

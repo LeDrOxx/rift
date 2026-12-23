@@ -41,6 +41,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   TurnRange? _turn;
   /// Uncommitted files, shown as a badge on the Changes tab.
   int _changedCount = 0;
+
+  /// Checked-out branch, kept current by the Changes tab.
+  String? _branch;
   String? _navDevice;
   /// Which preview shows when the preview mode is "both" (`device` or `browser`).
   String _previewKind = 'device';
@@ -61,6 +64,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     try {
       final r = await c.call('projects.open', {'path': widget.project}) as Map;
       _info = ProjectInfo.fromJson(Map<String, dynamic>.from(r['project'] as Map));
+      _branch = _info!.branch ?? _branch;
       final Map s;
       if (fresh || resumeSdkId != null) {
         s = await c.call('session.start', {'project': _info!.path, 'resumeSdkId': ?resumeSdkId}) as Map;
@@ -180,7 +184,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(info?.name ?? baseName(widget.project), style: const TextStyle(fontSize: 16)),
-          if (info?.branch != null) Text('⎇ ${info!.branch}', style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
+          if (_branch != null) Text('⎇ $_branch', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
         ]),
         actions: [
           if (_tab == 2 && mode == 'both' && info != null)
@@ -224,6 +228,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                     onClearTurn: () => setState(() => _turn = null),
                     onCount: (n) {
                       if (mounted && n != _changedCount) setState(() => _changedCount = n);
+                    },
+                    onBranch: (b) {
+                      if (mounted && b != _branch) setState(() => _branch = b);
                     },
                   ),
                   _preview(info, mode),
