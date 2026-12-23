@@ -457,11 +457,87 @@ new ResizeObserver(() => scrollToBottom()).observe(messages);
 
 // ---- empty chat: what Rift can do, with starter prompts
 
-const STARTERS = [
-  'Give me a quick tour of this project',
-  'Review my uncommitted changes',
-  'Find and fix a bug in the file I have open',
+const STARTERS: { icon: string; title: string; detail: string; prompt: string }[] = [
+  { icon: I.map, title: 'Tour this project', detail: 'What it does and where things live', prompt: 'Give me a quick tour of this project' },
+  { icon: I.gitDiff, title: 'Review my changes', detail: 'A second look before you commit', prompt: 'Review my uncommitted changes' },
+  { icon: I.wrench, title: 'Hunt a bug', detail: 'Find and fix one in the open file', prompt: 'Find and fix a bug in the file I have open' },
 ];
+
+/** The Rift logo as a small living system: the orbits draw themselves in, then the moons circle the core. */
+const ORBIT = `
+  <div class="stars"></div><div class="glow"></div>
+  <svg class="orbit outer" viewBox="0 0 39.6 39.6"><path class="ring" pathLength="1" d="M13.714,3.075A17.8,17.8,0,1,1,3.075,13.714"/><circle class="moon" cx="7.2" cy="7.2" r="1.63"/></svg>
+  <svg class="orbit inner" viewBox="0 0 39.6 39.6"><path class="ring" pathLength="1" d="M20.771,30.885A11.125,11.125,0,1,1,30.885,20.771"/><circle class="moon" cx="27.67" cy="27.67" r="1.63"/></svg>
+  <svg class="core" viewBox="0 0 39.6 39.6"><circle class="ripple" cx="19.8" cy="19.8" r="4.45"/><circle class="sun" cx="19.8" cy="19.8" r="4.45"/></svg>`;
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+/** The welcome's changing part, below the logo. The logo stays put, so its intro doesn't restart. */
+function welcomeBody(): HTMLElement {
+  const w = $('welcome');
+  if (!w.firstChild) {
+    const hero = el('div', 'hero');
+    hero.setAttribute('aria-hidden', 'true');
+    hero.innerHTML = ORBIT;
+    hero.onclick = () => {
+      hero.classList.remove('ping');
+      void hero.offsetWidth; // restarts the ripple
+      hero.classList.add('ping');
+      spin(9);
+    };
+    w.append(hero);
+    // The system leans gently towards the pointer.
+    w.addEventListener('pointermove', (e) => {
+      if (calm.matches) return;
+      const r = hero.getBoundingClientRect();
+      const lean = (d: number, size: number) => Math.max(-1, Math.min(1, d / size)) * 14;
+      hero.style.setProperty('--ry', `${lean(e.clientX - r.left - r.width / 2, w.clientWidth / 2)}deg`);
+      hero.style.setProperty('--rx', `${-lean(e.clientY - r.top - r.height / 2, w.clientHeight / 2)}deg`);
+    });
+    w.addEventListener('pointerleave', () => {
+      hero.style.setProperty('--rx', '0deg');
+      hero.style.setProperty('--ry', '0deg');
+    });
+  }
+  w.querySelector('.wbody')?.remove();
+  const body = el('div', 'wbody');
+  w.append(body);
+  return body;
+}
+
+let orbitRate = 1;
+let orbitFrame = 0;
+/** Speeds the moons up, then lets them glide back to their usual pace. */
+function spin(rate: number): void {
+  if (calm.matches || !$('welcome').classList.contains('on')) return;
+  orbitRate = Math.max(orbitRate, rate);
+  if (orbitFrame) return;
+  const step = () => {
+    orbitRate = 1 + (orbitRate - 1) * 0.97;
+    const done = orbitRate < 1.02;
+    if (done) orbitRate = 1;
+    for (const o of $('welcome').querySelectorAll('.orbit')) for (const a of o.getAnimations()) a.playbackRate = orbitRate;
+    orbitFrame = done ? 0 : requestAnimationFrame(step);
+  };
+  orbitFrame = requestAnimationFrame(step);
+}
+
+function greeting(): string {
+  const h = new Date().getHours();
+  return h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+function starter(icon: string, title: string, detail: string, run: () => void): HTMLButtonElement {
+  const b = el('button', 'starter');
+  const ic = el('span', 'sicon');
+  ic.innerHTML = svg(icon, 16);
+  const t = el('span', 'stext');
+  t.append(el('span', 'stitle', title));
+  if (detail) t.append(el('span', 'sdetail', detail));
+  b.append(ic, t);
+  b.onclick = run;
+  return b;
+}
 
 function claudeProblem(): 'missing' | 'signed-out' | undefined {
   return S.claude === 'missing' || S.claude === 'signed-out' ? S.claude : undefined;
@@ -475,18 +551,18 @@ function renderNoClaude(): boolean {
   if (!problem) {
     if (w.dataset.claude) {
       delete w.dataset.claude;
-      delete w.dataset.project;
+      delete w.dataset.view;
     }
     return false;
   }
   w.classList.add('on');
   if (w.dataset.claude === problem) return true;
   w.dataset.claude = problem;
-  delete w.dataset.project;
-  w.innerHTML = '';
+  delete w.dataset.view;
+  const body = welcomeBody();
   const missing = problem === 'missing';
-  w.append(el('div', 'wtitle', missing ? 'Claude Code isn\'t installed' : 'Sign in to Claude Code'));
-  w.append(
+  body.append(el('div', 'wtitle', missing ? 'Claude Code isn\'t installed' : 'Sign in to Claude Code'));
+  body.append(
     el(
       'div',
       'wtext',
@@ -496,16 +572,12 @@ function renderNoClaude(): boolean {
     ),
   );
   const steps = el('div', 'starters');
-  const action = (label: string, run: () => void) => {
-    const b = el('button', 'starter', label);
-    b.onclick = run;
-    steps.append(b);
-  };
-  if (missing) action('Install Claude Code', () => host.postMessage({ t: 'command', id: 'rift.setup.installClaude' }));
-  action(missing ? 'Sign in (after installing)' : 'Sign in', () => host.postMessage({ t: 'command', id: 'rift.setup.claudeLogin' }));
-  action('Check again', () => void checkClaude(true));
-  w.append(steps);
-  w.append(el('div', 'wtext dim', 'Your phone can still use device and web previews and see changes without Claude Code.'));
+  const action = (icon: string, label: string, run: () => void) => steps.append(starter(icon, label, '', run));
+  if (missing) action(I.cloudDownload, 'Install Claude Code', () => host.postMessage({ t: 'command', id: 'rift.setup.installClaude' }));
+  action(I.terminal, missing ? 'Sign in (after installing)' : 'Sign in', () => host.postMessage({ t: 'command', id: 'rift.setup.claudeLogin' }));
+  action(I.refresh, 'Check again', () => void checkClaude(true));
+  body.append(steps);
+  body.append(el('div', 'wtext dim', 'Your phone can still use device and web previews and see changes without Claude Code.'));
   return true;
 }
 
@@ -526,30 +598,61 @@ async function checkClaude(clicked = false): Promise<void> {
   if (problem || S.claude === 'unknown') claudeTimer = setTimeout(() => void checkClaude(), 10_000);
 }
 
+const agentDown = (): boolean => /not running|ECONNREFUSED|ENOENT/i.test(S.connError ?? '');
+
+/** Which welcome to show on an empty chat, if any. */
+function welcomeView(): 'connecting' | 'offline' | 'unreachable' | 'no-folder' | 'ready' | undefined {
+  if (S.items.length) return undefined;
+  if (S.conn !== 'connected') return agentDown() ? 'offline' : S.connError ? 'unreachable' : 'connecting';
+  if (!S.project) return 'no-folder';
+  return S.sessionId && !S.loading ? 'ready' : undefined;
+}
+
 function renderWelcome(): void {
   if (renderNoClaude()) return;
   const w = $('welcome');
-  const show = !!S.sessionId && !S.loading && S.items.length === 0;
-  w.classList.toggle('on', show);
-  if (!show || w.dataset.project === S.project) return;
-  w.dataset.project = S.project ?? '';
-  w.innerHTML = '';
-  w.append(el('div', 'wtitle', S.projectName ? `What should we build in ${S.projectName}?` : 'What should we build?'));
+  const view = welcomeView();
+  w.classList.toggle('on', !!view);
+  w.classList.toggle('waiting', view === 'connecting');
+  w.classList.toggle('asleep', view === 'offline' || view === 'unreachable');
+  const key = `${view}:${S.project ?? ''}:${view === 'unreachable' ? S.connError : ''}`;
+  if (!view || w.dataset.view === key) return;
+  w.dataset.view = key;
+  const body = welcomeBody();
+  const title = (text: string) => body.append(el('div', 'wtitle', text));
+  const text = (t: string) => body.append(el('div', 'wtext dim', t));
   const list = el('div', 'starters');
+  const command = (id: string) => () => host.postMessage({ t: 'command', id });
+
+  if (view === 'connecting') return title('Connecting to Rift…');
+  if (view === 'no-folder') {
+    title('Open a folder to start');
+    return text('Rift chats about the project you have open.');
+  }
+  if (view === 'offline' || view === 'unreachable') {
+    title(view === 'offline' ? 'Rift is asleep' : 'Can\'t reach Rift');
+    text(view === 'offline' ? `Rift isn't running on this computer. ${SETUP_HINT} This panel wakes up by itself.` : `${friendly({ message: S.connError })} Retrying…`);
+    if (view === 'offline') list.append(starter(I.desktopComputer, 'Open Rift Desktop', 'Start Rift or finish its setup', command('rift.openDesktop')));
+    list.append(starter(I.refresh, 'Retry now', '', command('rift.reconnect')));
+    body.append(list);
+    return;
+  }
+
+  body.append(el('div', 'wgreet', greeting()));
+  title(S.projectName ? `What should we build in ${S.projectName}?` : 'What should we build?');
   for (const s of STARTERS) {
-    const b = el('button', 'starter', s);
-    b.onclick = () => {
-      input.value = s;
+    list.append(starter(s.icon, s.title, s.detail, () => {
+      input.value = s.prompt;
       autosize();
       updateSend();
       input.focus();
-    };
-    list.append(b);
+      spin(6);
+    }));
   }
-  w.append(list);
+  body.append(list);
   const keys = el('div', 'wkeys');
   keys.innerHTML = '<span><kbd>@</kbd> attach files</span><span><kbd>/</kbd> commands</span><span><kbd>⇧</kbd><kbd>Tab</kbd> switch mode</span>';
-  w.append(keys);
+  body.append(keys);
 }
 
 // ---- copy buttons (clipboard goes through the extension host)
@@ -584,10 +687,11 @@ setInterval(() => isBusy() && renderWorking(), 1000);
 
 function renderConn(): void {
   const conn = $('conn');
-  conn.style.display = S.conn === 'connected' ? 'none' : 'block';
+  // An empty chat says this in its welcome instead.
+  conn.style.display = S.conn === 'connected' || !S.items.length ? 'none' : 'block';
   conn.innerHTML = '';
   if (S.conn === 'connecting') return void conn.append('Connecting to Rift…');
-  const notRunning = /not running|ECONNREFUSED|ENOENT/i.test(S.connError ?? '');
+  const notRunning = agentDown();
   conn.append(
     notRunning
       ? `Rift isn't running on this computer. ${SETUP_HINT} This panel reconnects by itself.`
@@ -2503,6 +2607,7 @@ function autosize(): void {
 }
 
 input.addEventListener('input', () => {
+  spin(4);
   autosize();
   updateSend();
   void updateMention();
