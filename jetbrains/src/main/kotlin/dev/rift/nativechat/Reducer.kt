@@ -142,7 +142,10 @@ class Reducer(
         when (type) {
             "session.state" -> {
                 val st = d.get("state")?.asString ?: "idle"
+                val wasBusy = state.isBusy()
                 state.sessionState = st
+                if (!state.isBusy()) state.busySince = null
+                else if (!wasBusy) state.busySince = System.currentTimeMillis()
                 if (st == "idle" && state.streaming != null) {
                     state.streaming?.streaming = false
                     state.streaming = null
@@ -296,6 +299,7 @@ class Reducer(
         state.sessionId = summary.get("id")?.asString
         state.title = summary.get("title")?.asString ?: ""
         state.sessionState = summary.get("state")?.asString ?: "idle"
+        state.busySince = null
         val sets = summary.getAsJsonObject("settings")
         if (sets != null) state.settings = parseSettings(sets)
         state.followHint = null

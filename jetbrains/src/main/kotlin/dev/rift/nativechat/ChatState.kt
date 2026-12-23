@@ -131,6 +131,8 @@ class ChatState {
     var sessionId: String? by mutableStateOf(null)
     var title: String by mutableStateOf("")
     var sessionState: String by mutableStateOf("idle")
+    /** When the current work started; null when idle, or when it was already going on when we joined. */
+    var busySince: Long? by mutableStateOf(null)
     val items = mutableStateListOf<Item>()
     val byId = mutableMapOf<String, Item>()
     /** Subagent steps by id (their parent Task/Agent item holds them in `children`). */

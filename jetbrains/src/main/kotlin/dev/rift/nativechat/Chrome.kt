@@ -386,40 +386,6 @@ fun renderWelcome(state: ChatState, onSelectPrompt: (String) -> Unit) {
 }
 
 @Composable
-fun renderWorking(state: ChatState) {
-    val busy = state.isBusy() && Text.claudeProblem(state.claude) == null
-    if (!busy) return
-
-    var busySince by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(busy) {
-        if (busy) {
-            if (busySince == null) busySince = System.currentTimeMillis()
-            while (true) {
-                delay(1000)
-            }
-        } else {
-            busySince = null
-        }
-    }
-
-    val waitingForUser = state.sessionState == "waiting"
-    val secs = busySince?.let { ((System.currentTimeMillis() - it) / 1000).toInt() } ?: 0
-    val durationText = if (secs >= 60) "${secs / 60}m ${secs % 60}s" else "${secs}s"
-    val text = if (waitingForUser) "Waiting for you…" else "Working… $durationText"
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        IdeIcon(AllIcons.Actions.Refresh)
-        Spacer(Modifier.width(6.dp))
-        Text(text, fontSize = 12.5.sp, color = if (waitingForUser) Color(0xFFCCA700) else Color(0xFF6E5A82))
-    }
-}
-
-@Composable
 fun renderChrome(
     state: ChatState,
     reducer: Reducer
