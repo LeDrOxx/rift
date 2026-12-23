@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -116,7 +116,7 @@ class _GraphViewState extends ConsumerState<GraphView> {
   }
 
   void _toast(String text, {SnackBarAction? action}) {
-    if (mounted)
+    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(text),
@@ -124,6 +124,7 @@ class _GraphViewState extends ConsumerState<GraphView> {
           duration: Duration(seconds: action == null ? 3 : 8),
         ),
       );
+    }
   }
 
   /// Runs one git RPC, reports a stop on conflicts, then reloads the graph and the uncommitted list.
@@ -794,7 +795,7 @@ class _GraphPainter extends CustomPainter {
     }
 
     final color = _laneColor(row.col);
-    if (head)
+    if (head) {
       canvas.drawCircle(
         Offset(xc, mid),
         8,
@@ -803,6 +804,7 @@ class _GraphPainter extends CustomPainter {
           ..strokeWidth = 1.5
           ..color = RiftColors.text,
       );
+    }
     if (merge) {
       canvas.drawCircle(Offset(xc, mid), 5, Paint()..color = RiftColors.bg);
       canvas.drawCircle(

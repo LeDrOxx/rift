@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Rift palette: neutral dark surfaces, indigo accent (#6E72BD), lavender secondary (#E2D5EB).
 /// Mirrored in `vscode/webview/style.css` so the app and the extension match.
@@ -158,3 +158,15 @@ Color statusColor(String status) => switch (status) {
       'R' => RiftColors.accentText,
       _ => RiftColors.modified,
     };
+
+/// Gives packages still built on `package:flutter/material.dart` (flutter_markdown_plus, xterm)
+/// Rift's theme and localizations. Remove once they use `material_ui`.
+class LegacyMaterialBridge extends StatelessWidget {
+  const LegacyMaterialBridge({super.key, required this.child});
+  final Widget child;
+
+  @override
+  // The bridge is deprecated only to mark it as temporary; it has no replacement.
+  // ignore: deprecated_member_use
+  Widget build(BuildContext context) => MaterialUiCompatibilityBridge(child: child);
+}

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Turns off the iOS edge swipe-back while [disabled] (e.g. on a live preview,
 /// where swipes from the edge belong to the device or page being controlled).

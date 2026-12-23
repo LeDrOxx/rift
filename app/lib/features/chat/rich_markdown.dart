@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -57,7 +57,8 @@ class RichMarkdown extends StatelessWidget {
   /// False when an enclosing [SelectionArea] (the chat list) already handles selection.
   final bool ownSelection;
 
-  static MarkdownStyleSheet sheet(BuildContext context) => MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+  /// Rift's overrides; MarkdownBody merges them onto the theme's defaults (see [LegacyMaterialBridge]).
+  static MarkdownStyleSheet sheet() => MarkdownStyleSheet(
     p: const TextStyle(fontSize: 15, height: 1.5, color: RiftColors.text),
     a: const TextStyle(color: RiftColors.accentText, decoration: TextDecoration.underline, decorationColor: Color(0x80A9ACE6)),
     code: const TextStyle(fontFamily: monoFont, fontSize: 13, color: RiftColors.secondary, backgroundColor: RiftColors.panel),
@@ -73,13 +74,14 @@ class RichMarkdown extends StatelessWidget {
     horizontalRuleDecoration: const BoxDecoration(
       border: Border(top: BorderSide(color: RiftColors.border)),
     ),
+    tableBorder: TableBorder.all(color: const Color(0xFF938F99)),
   );
 
   @override
   Widget build(BuildContext context) {
     final body = MarkdownBody(
       data: streaming ? '$text ▍' : text,
-      styleSheet: style ?? sheet(context),
+      styleSheet: style ?? sheet(),
       inlineSyntaxes: chat == null ? const [] : fileInlineSyntaxes(),
       builders: {'pre': _CodeBlockBuilder()},
       onTapLink: (_, href, _) {

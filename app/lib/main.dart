@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:local_auth/local_auth.dart';
@@ -28,9 +28,7 @@ void main() {
   runApp(const ProviderScope(child: RiftApp()));
 }
 
-/// go_router 18 only recognises `material_ui`'s MaterialApp, not Flutter's, so its
-/// default pages have no transition at all (no slide, no iOS swipe-back). Build
-/// Flutter MaterialPages ourselves so the theme's page transitions apply.
+/// A Material page, so the theme's page transitions (slide, iOS swipe-back) apply.
 Page<void> routePage(GoRouterState s, Widget child) => MaterialPage<void>(key: s.pageKey, name: s.name, restorationId: s.pageKey.value, child: child);
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -179,7 +177,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
       theme: riftTheme(),
       scrollBehavior: const _DismissKeyboardOnScroll(),
       routerConfig: router,
-      builder: (context, child) => Stack(
+      builder: (context, child) => LegacyMaterialBridge(child: Stack(
         children: [
           child ?? const SizedBox(),
           if (_locked)
@@ -196,7 +194,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
               ),
             ),
         ],
-      ),
+      )),
     );
   }
 }

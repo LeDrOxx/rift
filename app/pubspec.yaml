@@ -58,6 +58,7 @@ dependencies:
   pdfrx: ^3.0.0
   webview_flutter: ^4.14.1
   package_info_plus: ^10.2.2
+  material_ui: ^1.11.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
