@@ -357,7 +357,7 @@ class _NoClaude extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               missing
-                  ? 'To chat with Claude, install Claude Code on your ${Host.word} and sign in with your Claude subscription. In VS Code: "Get started with Rift" › "Chat with Claude".'
+                  ? 'To chat with Claude, install Claude Code on your ${Host.word} and sign in with your Claude subscription. The Rift desktop app has the steps under Setup › Claude Code.'
                   : 'Run `claude` on your ${Host.word} and sign in with /login using your Claude subscription.',
               textAlign: TextAlign.center,
               style: const TextStyle(color: RiftColors.textDim, height: 1.5),

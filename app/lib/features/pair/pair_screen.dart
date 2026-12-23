@@ -46,7 +46,7 @@ class _PairScreenState extends ConsumerState<PairScreen> {
     final host = uri?.queryParameters['host'];
     final code = uri?.queryParameters['code'];
     if (uri == null || uri.scheme != 'rift' || uri.host != 'pair' || host == null || code == null) {
-      setState(() => _error = "That isn't a Rift pairing code. In VS Code, open the Rift walkthrough (or run `rift pair`) on your computer.");
+      setState(() => _error = "That isn't a Rift pairing code. Scan the QR code in the Rift desktop app (or run `rift pair`) on your computer.");
       return;
     }
     setState(() {
@@ -82,7 +82,7 @@ class _PairScreenState extends ConsumerState<PairScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('1. On your computer, install the Rift extension in VS Code and follow its "Get started with Rift" walkthrough.\n2. Make sure Tailscale is on here, signed in to the same account.\n3. Scan the QR code it shows.',
+          const Text('1. On your computer, install the Rift desktop app and follow its setup.\n2. Make sure Tailscale is on here, signed in to the same account.\n3. Scan the QR code it shows.',
               style: TextStyle(color: RiftColors.text, height: 1.5)),
           const SizedBox(height: 16),
           ClipRRect(

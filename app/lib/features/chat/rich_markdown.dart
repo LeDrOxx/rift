@@ -74,6 +74,7 @@ class RichMarkdown extends StatelessWidget {
     horizontalRuleDecoration: const BoxDecoration(
       border: Border(top: BorderSide(color: RiftColors.border)),
     ),
+    checkbox: const TextStyle(color: RiftColors.accentText),
     tableBorder: TableBorder.all(color: const Color(0xFF938F99)),
   );
 
