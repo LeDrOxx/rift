@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'core/deep_link.dart';
 import 'core/speech.dart';
 import 'core/providers.dart';
 import 'core/storage.dart';
@@ -111,21 +112,20 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
 
   /// Handles `rift://pair?host=…&code=…`, `rift://w/PROJECT/chat?session=…` and
   /// `rift://chat?session=…` (free chats; both from notifications).
-  void _openLink(Uri u) {
+  Future<void> _openLink(Uri u) async {
     if (u.scheme != 'rift') return;
+    // Launched by the link: wait until home is there to open the chat on top of it.
+    if (ref.read(routerProvider).routerDelegate.currentConfiguration.isEmpty) await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
     final router = ref.read(routerProvider);
     if (u.host == 'pair') {
       router.go('/pair?link=${Uri.encodeComponent(u.toString())}');
-    } else if (u.host == 'chat') {
-      final session = u.queryParameters['session'];
-      router.go('/home');
-      router.push(Uri(path: '/chat', queryParameters: {'session': ?session}).toString());
-    } else if (u.host == 'w' && u.pathSegments.isNotEmpty) {
-      final project = Uri.decodeComponent(u.pathSegments.first);
-      final tab = u.pathSegments.length > 1 ? u.pathSegments[1] : 'chat';
-      final session = u.queryParameters['session'];
-      router.go(Uri(path: '/w', queryParameters: {'p': project, 'tab': tab, 'session': ?session}).toString());
+      return;
     }
+    final pairing = ref.read(pairingProvider);
+    final location = chatLocation(u);
+    if (location == null || (!pairing.isLoading && pairing.value == null)) return;
+    openOnTop(router, location);
   }
 
   @override
