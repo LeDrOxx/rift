@@ -37,6 +37,14 @@ class ChatItem {
   // permission/question
   String? resolution;
   bool streaming = false;
+
+  /// Arrived live and not shown yet, so it animates in (once).
+  bool fresh = false;
+  bool takeFresh() {
+    final f = fresh && DateTime.now().difference(startedAt) < const Duration(seconds: 3);
+    fresh = false;
+    return f;
+  }
 }
 
 /// A model Claude Code offers (from `session.models`).
@@ -172,7 +180,14 @@ class ChatController extends ChangeNotifier {
   Future<void> start() async {
     _sub = client.events.where((e) => e.sessionId == sessionId).listen((e) {
       final dup = e.seq > 0 && _seen.contains(e.seq);
+      final before = items.length;
       _apply(e);
+      // Events replayed after a reconnect are old: they appear without animation.
+      if (e.ts <= 0 || DateTime.now().millisecondsSinceEpoch - e.ts < _speakMaxAgeMs) {
+        for (final it in items.skip(before)) {
+          it.fresh = true;
+        }
+      }
       if (!dup) _maybeSpeak(e);
       notifyListeners();
     });

@@ -19,6 +19,7 @@ import 'email_card.dart';
 import 'links.dart';
 import 'preview_sheet.dart';
 import 'prompt_actions.dart';
+import 'reply_animation.dart';
 import 'rich_markdown.dart';
 import 'subagents_sheet.dart';
 import '../../core/host.dart';
@@ -104,13 +105,22 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
                       reverse: true,
                       padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
                       itemCount: items.length + (c.loading ? 1 : 0),
+                      // New items shift every index: keys keep each row's state with its item.
+                      findChildIndexCallback: (key) {
+                        final i = key is ObjectKey ? items.indexWhere((it) => identical(it, key.value)) : -1;
+                        return i < 0 ? null : i;
+                      },
                       itemBuilder: (context, i) {
                         if (i == items.length) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
                         final it = items[i];
                         // tighter rhythm between consecutive tool rows, like a timeline
                         final next = i > 0 ? items[i - 1] : null;
                         final gap = it.kind == ItemKind.tool && next?.kind == ItemKind.tool ? 4.0 : 14.0;
-                        return Padding(padding: EdgeInsets.only(bottom: gap), child: _item(it));
+                        return Padding(
+                          key: ObjectKey(it),
+                          padding: EdgeInsets.only(bottom: gap),
+                          child: ItemEntrance(item: it, builder: (fresh) => _item(it, fresh)),
+                        );
                       },
                     ),
                   ),
@@ -146,7 +156,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
     );
   }
 
-  Widget _item(ChatItem it) {
+  Widget _item(ChatItem it, bool fresh) {
     final c = widget.controller;
     return switch (it.kind) {
       ItemKind.user => _UserMessage(
@@ -157,7 +167,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
         uploads: ((it.data['uploads'] as List?) ?? const []).cast<String>(),
         images: (it.data['images'] as num?)?.toInt() ?? 0,
       ),
-      ItemKind.assistant => _Assistant(chat: c, text: it.text, streaming: it.streaming),
+      ItemKind.assistant => _Assistant(chat: c, text: it.text, streaming: it.streaming, fresh: fresh),
       ItemKind.tool => switch (EmailInfo.from(it)) {
           final EmailInfo e => EmailCard(item: it, email: e, chat: c),
           null => _ToolRow(item: it, chat: c),
@@ -290,14 +300,15 @@ class _UserMessage extends StatelessWidget {
 }
 
 class _Assistant extends StatelessWidget {
-  const _Assistant({required this.chat, required this.text, required this.streaming});
+  const _Assistant({required this.chat, required this.text, required this.streaming, required this.fresh});
   final ChatController chat;
   final String text;
   final bool streaming;
+  final bool fresh;
   @override
   Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(padding: const EdgeInsets.only(top: 3, right: 9), child: ClaudeMark(pulsing: streaming)),
-        Expanded(child: RichMarkdown(text: text, chat: chat, streaming: streaming, ownSelection: false)),
+        Expanded(child: SmoothReply(text: text, chat: chat, streaming: streaming, fresh: fresh)),
       ]);
 }
 

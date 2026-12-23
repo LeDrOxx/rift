@@ -47,11 +47,10 @@ List<md.InlineSyntax> fileInlineSyntaxes() => [_CodeFileSyntax(), _BareFileSynta
 /// Claude's markdown: selectable across the whole reply, copyable code blocks, tappable links
 /// and file names.
 class RichMarkdown extends StatelessWidget {
-  const RichMarkdown({super.key, required this.text, required this.chat, this.streaming = false, this.style, this.ownSelection = true});
+  const RichMarkdown({super.key, required this.text, required this.chat, this.style, this.ownSelection = true});
   final String text;
   /// Null for Markdown outside a chat (a file preview): file names aren't linked then.
   final ChatController? chat;
-  final bool streaming;
   final MarkdownStyleSheet? style;
 
   /// False when an enclosing [SelectionArea] (the chat list) already handles selection.
@@ -81,7 +80,7 @@ class RichMarkdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final body = MarkdownBody(
-      data: streaming ? '$text ▍' : text,
+      data: text,
       styleSheet: style ?? sheet(),
       inlineSyntaxes: chat == null ? const [] : fileInlineSyntaxes(),
       builders: {'pre': _CodeBlockBuilder()},
