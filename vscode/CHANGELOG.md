@@ -3,6 +3,7 @@
 ## 0.2.7
 
 - Security update for the library that cleans up Claude's formatted replies.
+- The Rift Desktop download link now goes to GitHub Releases.
 
 ## 0.2.6
 
