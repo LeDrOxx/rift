@@ -2507,7 +2507,11 @@ function resetChat(): void {
 }
 
 /** Loads a session: full conversation from Claude Code's transcript, then pending requests. */
+let loads = 0;
 async function loadSession(summary: any): Promise<void> {
+  // The host can send `init` twice while the panel opens: only the latest load fills the chat,
+  // otherwise both replies land in it and every message shows twice.
+  const load = ++loads;
   resetChat();
   S.sessionId = summary.id;
   S.title = summary.title ?? '';
@@ -2519,6 +2523,7 @@ async function loadSession(summary: any): Promise<void> {
   renderChrome();
   try {
     const t: any[] = await rpc('session.transcript', { id: summary.id });
+    if (load !== loads) return;
     if (t.length) {
       for (const m of t) {
         if (m.kind === 'tool') add({ kind: 'tool', id: m.id, text: m.name, data: m.input ?? {}, output: m.output, isError: m.isError, done: true, patch: m.patch, files: m.changed, moreFiles: m.more });
@@ -2526,15 +2531,18 @@ async function loadSession(summary: any): Promise<void> {
       }
     } else {
       const h: any[] = await rpc('session.history', { id: summary.id, limit: 300 });
+      if (load !== loads) return;
       for (const ev of h) apply(ev);
     }
     for (const p of summary.pending ?? []) apply({ type: p.type, data: p });
   } catch (e: any) {
-    notify(`Rift: ${friendly(e)}`);
+    if (load === loads) notify(`Rift: ${friendly(e)}`);
   } finally {
-    S.loading = false;
-    renderChrome();
-    scrollToBottom(true);
+    if (load === loads) {
+      S.loading = false;
+      renderChrome();
+      scrollToBottom(true);
+    }
   }
 }
 
