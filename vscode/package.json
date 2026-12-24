@@ -1,18 +1,41 @@
 {
-  "name": "rift",
-  "displayName": "Rift",
-  "description": "Claude Code chat shared live with the Rift phone app. Needs the Rift desktop app, which runs the agent.",
-  "version": "0.2.5",
-  "publisher": "rift-local",
+  "name": "rift-assistant",
+  "displayName": "Rift Assistant",
+  "description": "Chat with Claude Code beside your editor, in the same live session as the Rift phone app. Needs Rift Desktop.",
+  "version": "0.2.6",
+  "publisher": "RiftAssistant",
   "icon": "media/icon.png",
-  "private": true,
-  "license": "UNLICENSED",
+  "galleryBanner": {
+    "color": "#1b1227",
+    "theme": "dark"
+  },
+  "preview": true,
+  "pricing": "Free",
+  "homepage": "https://www.riftassistant.com",
+  "bugs": {
+    "url": "https://www.riftassistant.com/support"
+  },
+  "qna": "https://www.riftassistant.com/support",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "vscode": "^1.146.0"
   },
   "categories": [
     "AI",
+    "Chat",
     "Other"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "ai",
+    "chat",
+    "mobile",
+    "phone",
+    "remote",
+    "agent",
+    "simulator",
+    "emulator"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
@@ -128,7 +151,7 @@
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
     "typecheck": "tsc -p . --noEmit",
-    "package": "node build.mjs && vsce package --no-dependencies --allow-missing-repository --skip-license -o rift.vsix"
+    "package": "node build.mjs && vsce package --no-dependencies --allow-missing-repository -o rift.vsix"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

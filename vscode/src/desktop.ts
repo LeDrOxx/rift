@@ -11,13 +11,16 @@ import { adminRequest } from './client';
  * folders that are open in VS Code.
  */
 
+const SETUP_URL = 'https://www.riftassistant.com/setup';
+
 /** Where the desktop app's installers put it. */
 function desktopApp(): string | undefined {
   const candidates =
     process.platform === 'darwin'
       ? ['/Applications/Rift.app', join(homedir(), 'Applications', 'Rift.app')]
       : process.platform === 'win32'
-        ? [join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Programs', 'Rift', 'Rift.exe')]
+        ? // RiftDesktop.exe since the rename in desktop/electron-builder.yml; Rift.exe before it.
+          ['RiftDesktop.exe', 'Rift.exe'].map((exe) => join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Programs', 'Rift', exe))
         : [];
   return candidates.find((p) => existsSync(p));
 }
@@ -25,7 +28,9 @@ function desktopApp(): string | undefined {
 export async function openDesktop(): Promise<void> {
   const app = desktopApp();
   if (!app) {
-    void vscode.window.showInformationMessage('Install the Rift desktop app on this computer. It sets up the Rift agent and connects your phone; then reconnect here.');
+    const get = 'Get Rift Desktop';
+    const picked = await vscode.window.showInformationMessage('Install the Rift desktop app on this computer. It sets up the Rift agent and connects your phone; then reconnect here.', get);
+    if (picked === get) await vscode.env.openExternal(vscode.Uri.parse(SETUP_URL));
     return;
   }
   if (process.platform === 'darwin') execFile('/usr/bin/open', ['-a', app], () => undefined);
