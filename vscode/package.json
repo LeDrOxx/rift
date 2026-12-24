@@ -2,7 +2,7 @@
   "name": "rift-assistant",
   "displayName": "Rift Assistant",
   "description": "Chat with Claude Code beside your editor, in the same live session as the Rift phone app. Needs Rift Desktop.",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "publisher": "RiftAssistant",
   "icon": "media/icon.png",
   "galleryBanner": {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+- Security update for the library that cleans up Claude's formatted replies.
+
 ## 0.2.6
 
 First release on the Visual Studio Marketplace, as **Rift Assistant**.
