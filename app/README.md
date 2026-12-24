@@ -1,17 +1,36 @@
-# rift
+# Rift phone app
 
-Code on your Mac from your iPhone
+The Flutter app for iPhone and Android. It connects to the Rift agent on your computer over your own Tailscale network. For the product overview, see the [main README](../README.md).
 
-## Getting Started
+## Run it
 
-This project is a starting point for a Flutter application.
+You need Flutter with Dart 3.13.7 or newer, and a running Rift agent to pair with ([setup](../docs/DEVELOPMENT.md)).
 
-A few resources to get you started if this is your first Flutter project:
+```sh
+cd app
+flutter pub get
+flutter run
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+- **iPhone:** open `ios/Runner.xcworkspace` in Xcode once and choose your own team under Runner → Signing.
+- **Simulator:** start debug builds with `flutter run`. Opened any other way, they show a white screen.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Then scan the pairing code from Rift Desktop or `rift pair`.
+
+## Check it
+
+```sh
+flutter analyze
+flutter test
+```
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `lib/core/` | Agent connection, models, storage, theme and shared widgets |
+| `lib/features/` | One folder per screen or area: chat, changes, device, preview, terminal and more |
+| `assets/icons/` | The icon set, also used by Rift Desktop and the editor chat |
+| `test/` | Unit and widget tests |
+
+The app and agent speak the protocol in [PROTOCOL.md](../protocol/PROTOCOL.md).
