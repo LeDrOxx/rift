@@ -421,6 +421,7 @@ button.segb.on { background: var(--rift-accent); border-color: var(--rift-accent
 .starters > :nth-child(1) { animation-delay: .14s; }
 .starters > :nth-child(2) { animation-delay: .21s; }
 .starters > :nth-child(3) { animation-delay: .28s; }
+.wget { margin-top: 18px; text-align: center; }
 .wbody > .wkeys { animation-delay: .36s; }
 .wgreet { font-size: 12px; margin-bottom: -8px; color: var(--vscode-descriptionForeground); }
 .wtitle { font-size: 17px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }

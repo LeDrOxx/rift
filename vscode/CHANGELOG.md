@@ -5,6 +5,7 @@
 First release on the Visual Studio Marketplace, as **Rift Assistant**.
 
 - Chat with Claude Code beside your editor, in the same live session as your phone.
+- When Rift isn't running, the chat links to the Rift Desktop download.
 - When Rift Desktop isn't installed, a button now takes you to the setup guide.
 - Fixed: "Open Rift Desktop" didn't find the app on Windows.
 - Fixed: messages could show twice when the chat opened.

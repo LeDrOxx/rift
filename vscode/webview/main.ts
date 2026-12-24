@@ -599,6 +599,9 @@ async function checkClaude(clicked = false): Promise<void> {
   if (problem || S.claude === 'unknown') claudeTimer = setTimeout(() => void checkClaude(), 10_000);
 }
 
+/** Rift Desktop's early-access downloads (Telegram channel). */
+const DOWNLOAD_URL = 'https://t.me/+Q_OYy5QShwtkYWI8';
+
 const agentDown = (): boolean => /not running|ECONNREFUSED|ENOENT/i.test(S.connError ?? '');
 
 /** Which welcome to show on an empty chat, if any. */
@@ -636,6 +639,18 @@ function renderWelcome(): void {
     if (view === 'offline') list.append(starter(I.desktopComputer, 'Open Rift Desktop', 'Start Rift or finish its setup', command('rift.openDesktop')));
     list.append(starter(I.refresh, 'Retry now', '', command('rift.reconnect')));
     body.append(list);
+    // Not in Rift Desktop's own chat window (`general`), which is the app this offers.
+    if (view === 'offline' && !S.general) {
+      const get = el('div', 'wget dim', "Don't have Rift Desktop? ");
+      const a = el('a', 'link', 'Get it now');
+      a.title = DOWNLOAD_URL;
+      a.tabIndex = 0;
+      a.setAttribute('role', 'link');
+      a.onclick = () => host.postMessage({ t: 'openExternal', url: DOWNLOAD_URL });
+      a.onkeydown = (e) => e.key === 'Enter' && a.click();
+      get.append(a);
+      body.append(get);
+    }
     return;
   }
 
