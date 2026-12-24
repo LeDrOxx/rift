@@ -20,25 +20,43 @@
   <a href="LICENSE"><img alt="License: source-available" src="https://img.shields.io/badge/license-source--available-1b1227"></a>
 </p>
 
-> **Early access.** The phone app is coming soon to the App Store and Google Play. [Get early access](https://www.riftassistant.com).
+> **Early access.** [Join the Telegram channel](https://t.me/+Q_OYy5QShwtkYWI8) to download the desktop app (Mac and Windows) and the phone app (APK for Android, IPA for iPhone). The App Store and Google Play versions are coming soon.
 
 ## See it
 
-| Approve from anywhere | Edits as diffs | Live simulators and emulators |
-|:---:|:---:|:---:|
-| <img src="docs/images/chat-approve.jpg" width="250" alt="Chat: Claude asks for approval before running a command"> | <img src="docs/images/chat-edits.jpg" width="250" alt="Chat: Claude's file edits shown as inline diffs"> | <img src="docs/images/device.jpg" width="250" alt="Device tab streaming a live Android emulator"> |
-| **Git graph** | **Real terminal** | **Web preview** |
-| <img src="docs/images/graph.jpg" width="250" alt="Git graph with branches, a merge and a tag"> | <img src="docs/images/terminal.jpg" width="250" alt="Terminal running git status and tests on the computer"> | <img src="docs/images/browser.jpg" width="250" alt="Web preview of a local dev server at laptop size"> |
+<p align="center">
+  <img src="docs/images/phone-chat-approve.jpg" width="32%" alt="Chat: Claude asks for approval before running a command">
+  <img src="docs/images/phone-chat-edits.jpg" width="32%" alt="Chat: Claude's file edits shown as inline diffs">
+  <img src="docs/images/phone-device.jpg" width="32%" alt="Device tab streaming a live Android emulator">
+</p>
+<p align="center">
+  <img src="docs/images/phone-graph.jpg" width="32%" alt="Git graph with branches, a merge and a tag">
+  <img src="docs/images/phone-terminal.jpg" width="32%" alt="Terminal running git status and tests on the computer">
+  <img src="docs/images/phone-browser.jpg" width="32%" alt="Web preview of a local dev server at laptop size">
+</p>
 
 <details>
 <summary>More screens</summary>
 <br>
-
-| Home | Full-file diff |
-|:---:|:---:|
-| <img src="docs/images/home.jpg" width="250" alt="Home: the computer's battery, network, CPU and temperature, shortcuts and recent chats"> | <img src="docs/images/diff.jpg" width="250" alt="Full-file diff with word-level highlights"> |
-
+<p align="center">
+  <img src="docs/images/phone-home.jpg" width="32%" alt="Home: the computer's battery, network, CPU and temperature, shortcuts and recent chats">
+  <img src="docs/images/phone-diff.jpg" width="32%" alt="Full-file diff with word-level highlights">
+</p>
 </details>
+
+**The same chat in VS Code**
+
+<p>
+  <img src="docs/images/vscode-chat.jpg" width="67.5%" alt="Rift chat beside the editor in VS Code, asking before it runs a command">
+  <img src="docs/images/vscode-diffs.jpg" width="30.5%" alt="Rift chat panel in VS Code showing Claude's edits as diffs">
+</p>
+
+**Rift Desktop runs the agent and sets everything up**
+
+<p>
+  <img src="docs/images/desktop-overview.jpg" width="49%" alt="Rift Desktop overview: the agent is running, with two clients connected">
+  <img src="docs/images/desktop-setup.jpg" width="49%" alt="Rift Desktop setup: each step checks itself, from the agent to the phone connection">
+</p>
 
 ## What you can do
 
@@ -68,8 +86,10 @@ There are no Rift servers in the middle. Your phone talks straight to your compu
 
 ## Get started
 
-1. **Install Rift Desktop** on your computer. It installs the agent and walks you through Tailscale and secure access.
+1. **Install Rift Desktop** on your computer, from the [Telegram channel](https://t.me/+Q_OYy5QShwtkYWI8). It installs the agent and walks you through Tailscale and secure access.
 2. **Install Rift and Tailscale on your phone**, signed in to the same Tailscale account.
+   - **Android:** open the APK and allow installs from that source when asked.
+   - **iPhone:** the IPA has to be signed with your own Apple ID, using a sideloading tool such as Sideloadly or AltStore. With a free Apple ID it expires after 7 days, then you install it again.
 3. **Scan the pairing code** and open a project.
 
 **You need:**
