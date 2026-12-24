@@ -13,10 +13,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # "Agent" is required to merge and runs on Linux, because GitHub often has no free Mac.
+  # "Agent (macOS)" also runs the Mac-only tests but isn't required. To require a Mac again,
+  # add "Agent (macOS)" to the required checks in the ruleset for main.
   agent:
-    name: Agent
-    runs-on: macos-latest
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Agent
+            os: ubuntu-latest
+          - name: Agent (macOS)
+            os: macos-latest
     defaults:
       run:
         working-directory: agent
