@@ -1,82 +1,129 @@
-# Rift
+<p align="center">
+  <a href="https://www.riftassistant.com"><img src="docs/images/banner.png" alt="Rift: code on your computer from your phone" width="100%"></a>
+</p>
 
-Code on your Mac from your iPhone, from any network. You can chat with Claude Code, review the changed files, and watch and control the iOS Simulator or Android emulator live, all in one app. For web projects you instead run your dev servers and backends and get a live Chrome preview of the page at phone, tablet, laptop or desktop size.
+<p align="center">
+  <b>Run Claude Code, a real terminal, git, and live simulators on your computer, from your phone.</b>
+</p>
 
+<p align="center">
+  <a href="https://www.riftassistant.com">Website</a> ·
+  <a href="https://www.riftassistant.com/setup">Setup guide</a> ·
+  <a href="https://www.riftassistant.com/faq">FAQ</a> ·
+  <a href="https://t.me/+Q_OYy5QShwtkYWI8">Telegram</a> ·
+  <a href="docs/DEVELOPMENT.md">Development</a>
+</p>
+
+<p align="center">
+  <img alt="Phone: iOS and Android" src="https://img.shields.io/badge/phone-iOS%20%7C%20Android-6e72bd">
+  <img alt="Computer: macOS and Windows" src="https://img.shields.io/badge/computer-macOS%20%7C%20Windows-6e72bd">
+  <a href="LICENSE"><img alt="License: source-available" src="https://img.shields.io/badge/license-source--available-1b1227"></a>
+</p>
+
+> **Early access.** The phone app is coming soon to the App Store and Google Play. [Get early access](https://www.riftassistant.com).
+
+## See it
+
+| Approve from anywhere | Edits as diffs | Live simulators and emulators |
+|:---:|:---:|:---:|
+| <img src="docs/images/chat-approve.jpg" width="250" alt="Chat: Claude asks for approval before running a command"> | <img src="docs/images/chat-edits.jpg" width="250" alt="Chat: Claude's file edits shown as inline diffs"> | <img src="docs/images/device.jpg" width="250" alt="Device tab streaming a live Android emulator"> |
+| **Git graph** | **Real terminal** | **Web preview** |
+| <img src="docs/images/graph.jpg" width="250" alt="Git graph with branches, a merge and a tag"> | <img src="docs/images/terminal.jpg" width="250" alt="Terminal running git status and tests on the computer"> | <img src="docs/images/browser.jpg" width="250" alt="Web preview of a local dev server at laptop size"> |
+
+<details>
+<summary>More screens</summary>
+<br>
+
+| Home | Full-file diff |
+|:---:|:---:|
+| <img src="docs/images/home.jpg" width="250" alt="Home: the computer's battery, network, CPU and temperature, shortcuts and recent chats"> | <img src="docs/images/diff.jpg" width="250" alt="Full-file diff with word-level highlights"> |
+
+</details>
+
+## What you can do
+
+- **Chat with Claude Code.** Approve tools, answer questions, attach photos and files, and pick the model, effort and permission mode.
+- **Use simulators and emulators.** Watch and touch an iOS Simulator or Android emulator live. Run and hot reload Flutter, React Native and native apps.
+- **Preview web projects.** Start your dev servers and see the page at phone, tablet, laptop or desktop size.
+- **Do real git work.** Review diffs, commit, push, branch, merge, rebase and stash from a live graph.
+- **Open a terminal.** It's your own shell, and it keeps running when you close the app.
+- **Switch screens mid-chat.** VS Code, JetBrains IDEs and Rift Desktop share the same live session as your phone.
+
+It works with your computer's screen locked: video comes from the simulator or emulator itself.
+
+## How it works
+
+```mermaid
+flowchart LR
+    P["Rift app<br/>iPhone or Android"] <-->|"Tailscale<br/>HTTPS + WebRTC"| A
+    subgraph C["Your computer"]
+        A["Rift agent"] --> CC["Claude Code<br/>your own login"]
+        A --> G["Git · terminal · dev servers"]
+        A --> S["Simulators · emulators · Chrome"]
+        E["VS Code · JetBrains · Rift Desktop"] <--> A
+    end
 ```
-iPhone (Rift app) ──Tailscale──► Mac: rift agent ──► Claude Agent SDK (your Claude login)
-   Chat · Changes · Preview         git snapshots · flutter run / dev servers · idb / scrcpy / headless Chrome → WebRTC
+
+There are no Rift servers in the middle. Your phone talks straight to your computer over your own Tailscale network.
+
+## Get started
+
+1. **Install Rift Desktop** on your computer. It installs the agent and walks you through Tailscale and secure access.
+2. **Install Rift and Tailscale on your phone**, signed in to the same Tailscale account.
+3. **Scan the pairing code** and open a project.
+
+**You need:**
+- A Mac or Windows PC that stays awake. iOS simulators need a Mac.
+- [Tailscale](https://tailscale.com) on both devices.
+- Claude Code, installed and signed in, for chat. Everything else works without it.
+- For what you build: Xcode, the Android SDK, or Google Chrome and ffmpeg for web previews.
+
+The [setup guide](https://www.riftassistant.com/setup) covers each step. To build from source, see [Development](docs/DEVELOPMENT.md).
+
+## Bonus: replies that fit a phone
+
+Long replies are hard to follow on a small screen, and harder still if you have ADHD. Rift uses your own Claude Code instructions, so you can fix that once for every project. Add this to `~/.claude/CLAUDE.md` on your computer:
+
+```markdown
+## Response style
+
+Shape every reply so it's easy to follow:
+
+1. Answer or result first, details after.
+2. Keep replies short. Use bullets, not paragraphs.
+3. End multi-step work with a short "Done / Next" summary.
+4. Bold the one thing I need to act on.
+5. No tangents. Mention side issues in one line at the end.
 ```
 
-- **Your Claude subscription, no API keys.** The agent removes API-key variables from Claude's environment and refuses to run if a key would be used.
-- **Quota guard.** When the plan limit is hit, or the account would start using extra paid usage, prompting stops and your phone is notified. It resumes only after the reset time.
-- **Mirroring works with the Mac locked.** Video comes from the simulator or emulator itself (idb_companion / scrcpy-server), not from the Mac screen.
-- **Web projects too.** At onboarding you pick what you build (mobile, web or both). Web projects get their `dev` scripts (or `.rift/services.json`) as start/stop buttons with logs, and a Chrome page on the Mac streamed to the phone, with a size picker for responsive checks. Claude can read the page's console errors and take screenshots.
-- **Routine actions use no quota.** Boot, run, hot reload, diffs, commit and push are buttons. Auto hot reload runs after Claude edits Dart files.
-
-## Setup
-
-**With Rift Desktop (macOS, Windows):** install the Rift desktop app and the phone app. Rift Desktop installs the agent as a login service, then walks you through Tailscale, secure access (`tailscale serve`, including HTTPS certificates), pairing your phone, a live connection check and a preview check (real video through WebRTC). Every step has a button that does the work and a Details panel with the exact command and its output. The tray / menu bar icon starts, stops and restarts the agent, and opens logs and diagnostics. The VS Code extension is optional: it adds Claude chat in VS Code and expects the agent from Rift Desktop.
-
-Build it: `cd desktop && npm install && npm run dist:mac` (or `dist:mac-intel`, `dist:win`). This stages the agent runtime for that platform (`scripts/stage-agent.mjs`) and builds the installer in `desktop/release/`. Set `RIFT_UPDATE_URL` to an HTTPS folder with the release files to turn on auto-update. UI work without Electron: serve `desktop/` and open `dev/preview.html` (mocked API).
-
-### JetBrains plugin (PhpStorm, IntelliJ IDEA, WebStorm...)
-The JetBrains plugin is chat-only like the VS Code extension. It displays the chat panel inside the IDE using JCEF and connects directly to the local Rift agent.
-
-Build: `cd jetbrains && ./gradlew buildPlugin` → `build/distributions/*.zip`. Install in your IDE via **Settings › Plugins › ⚙ › Install Plugin from Disk…**. Works in 2025.1+ IDEs, including Android Studio, but the chat needs JCEF: Android Studio's bundled runtime ships without it, so switch it with **Choose Boot Java Runtime for the IDE** (a JBR "with JCEF").
-
-Try it in an installed IDE: `./gradlew runLocalIde -PlocalIde="/Applications/Android Studio.app"`. Verify against one too: `RIFT_VERIFY_IDE=<path> ./gradlew verifyPlugin`.
-
-**From a checkout (developers), prerequisites:**
-- macOS with Node 22+. For mobile: Xcode, Flutter and the Android SDK (optional). For web: Google Chrome and ffmpeg (`--install` adds ffmpeg).
-- Claude Code logged in (`claude`, then `/login`).
-- Tailscale on the Mac and the iPhone, logged in to the same account, with **HTTPS Certificates** enabled at login.tailscale.com/admin/dns.
-
-**Steps:**
-1. Run `scripts/setup.sh --install` the first time. It builds the agent, fetches scrcpy-server (checksum-verified), installs idb-companion and the `rift` command, starts the agent as a LaunchAgent, runs `tailscale serve`, and prints the pairing QR code.
-2. Run `scripts/setup.sh` any time after that. It only checks connectivity and prints a fresh QR code.
-3. Run `scripts/setup.sh --full` for the full environment check (`rift doctor --full`).
-4. Install the app on the iPhone:
-   - One time: open `app/ios/Runner.xcworkspace`, then Runner → Signing → choose your Personal Team.
-   - Run `scripts/reinstall-ios.sh`. With free signing the app expires after 7 days; the agent reminds you a day before.
-5. Optional notifications: install **ntfy** on the iPhone and subscribe to the topic printed by `rift pair`. The app's Settings screen has a one-tap subscribe link.
-
-## Everyday
-
-| | |
-|---|---|
-| `rift pair` | new pairing QR (one-time code, expires in 5 min) |
-| `rift devices` / `rift revoke <id>` | paired phones |
-| `rift status` · `rift quota` | agent state, quota state |
-| `rift doctor [--full]` | checks |
-| `rift setup [--json] [--fix]` | the setup checks Rift Desktop runs |
-| `rift preview-check <web\|android\|ios> [--boot]` | stream a preview through WebRTC for a few seconds and report frames |
-| `scripts/reinstall-ios.sh` | weekly reinstall (same Wi-Fi or cable) |
-| `scripts/uninstall.sh` | remove everything |
-
-**Keep the Mac awake:** plugged in, lid open (or closed with an external display). The screen may lock and the display may sleep.
+It applies to new chats, on your phone and in your editor.
 
 ## Security
-- The agent listens on `127.0.0.1` only. The phone reaches it solely through `tailscale serve` inside your tailnet, which also requires your Tailscale login, never Funnel.
-- Device tokens are random 256-bit values; only their hashes are stored. Revoke them with `rift revoke`.
-- Projects can only be opened inside `allowedRoots` (`~/.rift/config.json`, default `~/Workspace` and `~/StudioProjects`). Symlink escapes are blocked.
-- Claude asks before running tools (permission mode "Ask" by default), and the app is locked with Face ID.
-- Notifications carry generic text only. They pass through ntfy.sh.
 
-## Layout
-- `agent/`: TypeScript daemon (`src/server.ts` RPC, `sessions.ts` Claude, `quota.ts`, `git.ts`, `stream/` video)
-- `agent/src/services.ts`: dev servers and backends; `stream/browser.ts` + `browserSource.ts`: the web preview (Chrome over CDP → ffmpeg → H.264)
-- `app/`: Flutter app (`lib/features/{pair,onboarding,home,chat,changes,device,preview,settings}`)
-- `protocol/PROTOCOL.md`: wire protocol
-- `desktop/`: Rift Desktop (Electron): agent install and control, setup, pairing, preview checks, logs, tray, auto-update
-- `shared/`: code bundled into both the desktop app and the VS Code extension (local agent access)
-- `vscode/`: chat-only VS Code extension
-- `jetbrains/`: chat-only JetBrains plugin (PhpStorm, IntelliJ IDEA, etc.)
-- `scripts/`: setup, reinstall, uninstall, `stage-agent.mjs`
+- **Local only.** The agent listens on `127.0.0.1`. Your phone reaches it through `tailscale serve` inside your tailnet, never Funnel.
+- **Revocable devices.** Each phone gets a random 256-bit token. Only its hash is stored.
+- **Limited folders.** Projects open only inside folders you allow, and symlink escapes are blocked.
+- **You choose what Claude can do.** Ask before each edit, accept edits, plan first, or auto, where Claude Code approves safe actions and asks about the rest. New installs start in auto.
+- **No API keys.** Rift runs the Claude Code you signed in to yourself, and refuses to run if an API key would be used.
+- **Quota guard.** Prompting stops when you reach your plan limit or would start using paid extra usage.
+- **Quiet notifications.** They pass through ntfy.sh and never contain code, commands or file paths.
 
-Development: `cd agent && npm test` (65 tests) · `npx tsx dev/stream-loopback.mts <ios|android> <id>` or `web <phone|tablet|laptop|desktop>` (video pipeline without a phone) · `cd app && flutter analyze`.
+## Repository
 
-## Contributing and license
+| Folder | What it is |
+|---|---|
+| [`agent/`](agent) | The daemon on your computer (TypeScript) |
+| [`app/`](app) | The phone app (Flutter) |
+| [`desktop/`](desktop) | Rift Desktop: installs and controls the agent (Electron) |
+| [`vscode/`](vscode) · [`jetbrains/`](jetbrains) | Chat inside your editor |
+| [`protocol/`](protocol/PROTOCOL.md) | The wire protocol |
 
-Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+## Contributing
 
-Rift is free to use, including at work. Its source is public, but it is **not open source**: you may not sell it, redistribute it or reuse its code in other projects. See [LICENSE](LICENSE). Third-party components keep their own licenses ([THIRD_PARTY.md](THIRD_PARTY.md)).
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Rift is free to use, including at work. The source is public, but it is **not open source**: you may not sell it, redistribute it or reuse its code in other projects. See [LICENSE](LICENSE). Third-party components keep their own licenses ([THIRD_PARTY.md](THIRD_PARTY.md)).
+
+<sub>Rift is an independent product and is not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic. Tailscale is a trademark of Tailscale Inc.</sub>
