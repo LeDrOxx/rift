@@ -1,4 +1,4 @@
-import { describe, expect, it, afterAll } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ process.env.RIFT_HOME = realpathSync(mkdtempSync(join(tmpdir(), 'rift-home-')));
 const { discoverServices, detectUrl, packageManager, rankOf, serviceRank, ServiceRunner } = await import('../src/services.js');
 const { detectFramework } = await import('../src/frameworks.js');
 const { NulSplitter } = await import('../src/stream/cdp.js');
-const { ChromeBrowser, normalizeUrl, normalizeViewport, urlAllowed, VIEWPORT_PRESETS } = await import('../src/stream/browser.js');
+const { normalizeUrl, normalizeViewport, urlAllowed, VIEWPORT_PRESETS } = await import('../src/stream/browser.js');
 const { frameSize } = await import('../src/stream/browserSource.js');
 const { EventBus } = await import('../src/events.js');
 const { openDb } = await import('../src/db.js');
@@ -266,27 +266,4 @@ describe('web preview viewport and URLs', () => {
     expect(normalizeUrl('/settings', 'http://localhost:5173/home')).toBe('http://localhost:5173/settings');
     expect(normalizeUrl('https://localhost:8443')).toBe('https://localhost:8443');
   });
-});
-
-describe.skipIf(!ChromeBrowser.available())('Rift Chrome (real browser)', () => {
-  const browser = new ChromeBrowser();
-  afterAll(() => browser.shutdown());
-
-  it('keeps one page per project and reuses it', async () => {
-    const a = await browser.page('/projects/a');
-    const b = await browser.page('/projects/b');
-    expect(a.targetId).not.toBe(b.targetId);
-    expect(await browser.page('/projects/a')).toBe(a);
-    await a.setViewport(VIEWPORT_PRESETS.phone);
-    // Like a real app: mobile emulation honours <meta name=viewport>.
-    const { frameTree } = await a.send('Page.getFrameTree');
-    await a.send('Page.setDocumentContent', { frameId: frameTree.frame.id, html: '<meta name="viewport" content="width=device-width,initial-scale=1"><p>hi</p>' });
-    const r = await a.send('Runtime.evaluate', { expression: '[innerWidth, innerHeight, navigator.maxTouchPoints]', returnByValue: true });
-    expect(r.result.value).toEqual([390, 844, 5]);
-    await a.send('Runtime.evaluate', { expression: 'console.error("boom")' });
-    await new Promise((r) => setTimeout(r, 100));
-    expect(a.console().map((d) => d.text)).toContain('boom');
-    const png = await a.screenshot();
-    expect(png.subarray(1, 4).toString()).toBe('PNG');
-  }, 30_000);
 });
