@@ -4,7 +4,7 @@
 
 ![Rift chat beside the editor in VS Code: Claude finished a change and asks before running the tests](https://www.riftassistant.com/assets/screens/vscode-chat.jpg)
 
-> **You need Rift Desktop.** This extension is the chat. [Rift Desktop](https://www.riftassistant.com/setup) runs the agent it talks to. [Join the Telegram channel](https://t.me/+Q_OYy5QShwtkYWI8) to download the desktop app and the phone app (APK and IPA) during early access.
+> **You need Rift Desktop.** This extension is the chat. [Rift Desktop](https://www.riftassistant.com/setup) runs the agent it talks to. [Download the desktop app and the phone app](https://github.com/LeDrOxx/rift/releases/latest) (APK and IPA) from GitHub.
 
 ## What you get
 

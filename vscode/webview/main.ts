@@ -599,8 +599,8 @@ async function checkClaude(clicked = false): Promise<void> {
   if (problem || S.claude === 'unknown') claudeTimer = setTimeout(() => void checkClaude(), 10_000);
 }
 
-/** Rift Desktop's early-access downloads (Telegram channel). */
-const DOWNLOAD_URL = 'https://t.me/+Q_OYy5QShwtkYWI8';
+/** Rift Desktop's downloads (the latest GitHub release). */
+const DOWNLOAD_URL = 'https://github.com/LeDrOxx/rift/releases/latest';
 
 const agentDown = (): boolean => /not running|ECONNREFUSED|ENOENT/i.test(S.connError ?? '');
 

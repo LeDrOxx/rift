@@ -10,6 +10,7 @@
   <a href="https://www.riftassistant.com">Website</a> ·
   <a href="https://www.riftassistant.com/setup">Setup guide</a> ·
   <a href="https://www.riftassistant.com/faq">FAQ</a> ·
+  <a href="https://github.com/LeDrOxx/rift/releases/latest">Download</a> ·
   <a href="https://t.me/+Q_OYy5QShwtkYWI8">Telegram</a> ·
   <a href="https://marketplace.visualstudio.com/items?itemName=RiftAssistant.rift-assistant">VS Code extension</a> ·
   <a href="docs/DEVELOPMENT.md">Development</a>
@@ -21,7 +22,7 @@
   <a href="LICENSE"><img alt="License: source-available" src="https://img.shields.io/badge/license-source--available-1b1227"></a>
 </p>
 
-> **Early access.** [Join the Telegram channel](https://t.me/+Q_OYy5QShwtkYWI8) to download the desktop app (Mac and Windows) and the phone app (APK for Android, IPA for iPhone). The App Store and Google Play versions are coming soon.
+> **Early access.** [Download the latest release](https://github.com/LeDrOxx/rift/releases/latest): the desktop app (Mac and Windows) and the phone app (APK for Android, IPA for iPhone). [Join the Telegram channel](https://t.me/+Q_OYy5QShwtkYWI8) for release news. The App Store and Google Play versions are coming soon.
 
 ## See it
 
@@ -87,7 +88,7 @@ There are no Rift servers in the middle. Your phone talks straight to your compu
 
 ## Get started
 
-1. **Install Rift Desktop** on your computer, from the [Telegram channel](https://t.me/+Q_OYy5QShwtkYWI8). It installs the agent and walks you through Tailscale and secure access.
+1. **Install Rift Desktop** on your computer, from the [latest release](https://github.com/LeDrOxx/rift/releases/latest). It installs the agent and walks you through Tailscale and secure access.
 2. **Install Rift and Tailscale on your phone**, signed in to the same Tailscale account.
    - **Android:** open the APK and allow installs from that source when asked.
    - **iPhone:** the IPA has to be signed with your own Apple ID, using a sideloading tool such as Sideloadly or AltStore. With a free Apple ID it expires after 7 days, then you install it again.
