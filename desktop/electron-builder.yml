@@ -20,6 +20,11 @@ asar: true
 mac:
   category: public.app-category.developer-tools
   target: [dmg, zip] # zip: needed by the macOS auto-updater
+  # Ad-hoc signature. With none at all, macOS calls a downloaded app "damaged" and won't open it.
+  # Replace with the Developer ID identity once there is one.
+  identity: "-"
+  # stage-agent.mjs already signs this one. Signing it again would reset its privacy permissions.
+  signIgnore: ["/Rift Agent\\.app"]
   hardenedRuntime: true
   # The bundled Node runs JIT and loads native addons (node-datachannel) from the runtime.
   entitlements: build/entitlements.mac.plist

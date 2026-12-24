@@ -1,7 +1,14 @@
 // Bundles the three parts of the app with esbuild: main process (Node, CJS), preload (sandboxed,
 // CJS) and renderer (browser, Preact). `RIFT_UPDATE_URL` sets the auto-update feed for release builds.
 import * as esbuild from 'esbuild';
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+
+// Rift Desktop and the agent inside it always share one version number.
+const version = (pkg) => JSON.parse(readFileSync(new URL(`../${pkg}/package.json`, import.meta.url), 'utf8')).version;
+if (version('desktop') !== version('agent')) {
+  console.error(`Version mismatch: desktop ${version('desktop')}, agent ${version('agent')}. Give both the same version.`);
+  process.exit(1);
+}
 
 const watch = process.argv.includes('--watch');
 mkdirSync('dist/renderer', { recursive: true });
