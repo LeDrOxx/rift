@@ -369,7 +369,8 @@ export class ChromeBrowser extends EventEmitter {
         cdp.close();
       });
       try {
-        await cdp.send('Browser.getVersion', {}, undefined, 15_000);
+        // A first start on a slow or busy machine can take well over 10 s.
+        await cdp.send('Browser.getVersion', {}, undefined, 40_000);
       } catch (e) {
         proc.kill('SIGKILL');
         throw new RpcError('NO_CHROME', `Chrome did not start: ${stderr.trim().split('\n').pop() || (e as Error).message}`);
