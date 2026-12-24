@@ -11,6 +11,7 @@
   <a href="https://www.riftassistant.com/setup">Setup guide</a> ·
   <a href="https://www.riftassistant.com/faq">FAQ</a> ·
   <a href="https://t.me/+Q_OYy5QShwtkYWI8">Telegram</a> ·
+  <a href="https://marketplace.visualstudio.com/items?itemName=RiftAssistant.rift-assistant">VS Code extension</a> ·
   <a href="docs/DEVELOPMENT.md">Development</a>
 </p>
 
@@ -44,7 +45,7 @@
 </p>
 </details>
 
-**The same chat in VS Code**
+**The same chat in VS Code** · [Install from the Marketplace](https://marketplace.visualstudio.com/items?itemName=RiftAssistant.rift-assistant)
 
 <p>
   <img src="docs/images/vscode-chat.jpg" width="67.5%" alt="Rift chat beside the editor in VS Code, asking before it runs a command">
@@ -91,6 +92,7 @@ There are no Rift servers in the middle. Your phone talks straight to your compu
    - **Android:** open the APK and allow installs from that source when asked.
    - **iPhone:** the IPA has to be signed with your own Apple ID, using a sideloading tool such as Sideloadly or AltStore. With a free Apple ID it expires after 7 days, then you install it again.
 3. **Scan the pairing code** and open a project.
+4. **Optional:** install the [VS Code extension](https://marketplace.visualstudio.com/items?itemName=RiftAssistant.rift-assistant) to chat beside your editor.
 
 **You need:**
 - A Mac or Windows PC that stays awake. iOS simulators need a Mac.
