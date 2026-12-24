@@ -1,7 +1,7 @@
 {
   "name": "rift-desktop",
   "productName": "Rift",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Rift for desktop: sets up and runs the Rift agent that connects your phone to this computer.",
   "main": "dist/main.js",
   "private": true,
@@ -33,5 +33,10 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   }
 }
