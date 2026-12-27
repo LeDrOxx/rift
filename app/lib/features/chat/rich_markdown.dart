@@ -5,10 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../core/widgets.dart';
 import '../../core/theme.dart';
 import '../changes/code_view.dart';
 import 'chat_controller.dart';
 import 'links.dart';
+import 'message_selection.dart';
+import 'message_share.dart';
+import 'message_text.dart';
 import '../../core/app_icons.dart';
 
 /// Source-file extensions that make a word in Claude's text a tappable file name. A fixed list,
@@ -44,10 +48,22 @@ class _BareFileSyntax extends md.InlineSyntax {
 /// Inline syntaxes that turn file names into `riftfile:` links.
 List<md.InlineSyntax> fileInlineSyntaxes() => [_CodeFileSyntax(), _BareFileSyntax()];
 
-/// Claude's markdown: selectable across the whole reply, copyable code blocks, tappable links
-/// and file names.
+/// Room on the left of Claude's replies: the Claude mark, and the buttons of a quote.
+const claudeGutter = 25.0;
+
+/// A quote, kept as source: Claude writes messages to send as quotes, and [_Quote] renders them
+/// with copy and share buttons.
+class _QuoteSyntax extends md.BlockquoteSyntax {
+  const _QuoteSyntax();
+  @override
+  md.Node parse(md.BlockParser parser) =>
+      md.Element('blockquote', [])..attributes['source'] = parseChildLines(parser).map((l) => l.content).join('\n');
+}
+
+/// Claude's markdown: selectable across the whole reply, copyable code blocks and quotes,
+/// tappable links and file names.
 class RichMarkdown extends StatelessWidget {
-  const RichMarkdown({super.key, required this.text, required this.chat, this.style, this.ownSelection = true});
+  const RichMarkdown({super.key, required this.text, required this.chat, this.style, this.ownSelection = true, this.quoteActions = true, this.gutter = 0});
   final String text;
   /// Null for Markdown outside a chat (a file preview): file names aren't linked then.
   final ChatController? chat;
@@ -55,6 +71,17 @@ class RichMarkdown extends StatelessWidget {
 
   /// False when an enclosing [SelectionArea] (the chat list) already handles selection.
   final bool ownSelection;
+
+  /// False inside a quote: its buttons already cover the quotes nested in it.
+  final bool quoteActions;
+
+  /// Empty space kept on the left of everything except quotes, whose buttons go there.
+  final double gutter;
+
+  static const _quotePadding = EdgeInsets.only(left: 12, top: 4, bottom: 4);
+  static const _quoteLine = BoxDecoration(
+    border: Border(left: BorderSide(color: RiftColors.accent, width: 3)),
+  );
 
   /// Rift's overrides; MarkdownBody merges them onto the theme's defaults (see [LegacyMaterialBridge]).
   static MarkdownStyleSheet sheet() => MarkdownStyleSheet(
@@ -67,9 +94,8 @@ class RichMarkdown extends StatelessWidget {
       borderRadius: BorderRadius.circular(8),
       border: Border.all(color: RiftColors.border),
     ),
-    blockquoteDecoration: const BoxDecoration(
-      border: Border(left: BorderSide(color: RiftColors.accent, width: 3)),
-    ),
+    blockquotePadding: _quotePadding,
+    blockquoteDecoration: _quoteLine,
     horizontalRuleDecoration: const BoxDecoration(
       border: Border(top: BorderSide(color: RiftColors.border)),
     ),
@@ -79,17 +105,117 @@ class RichMarkdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final body = MarkdownBody(
+    final base = style ?? sheet();
+    final body = _Body(
+      gutter: gutter,
       data: text,
-      styleSheet: style ?? sheet(),
+      // [_Quote] draws its own line, after its buttons.
+      styleSheet: quoteActions ? base.copyWith(blockquotePadding: EdgeInsets.zero, blockquoteDecoration: _Body.quote) : base,
       inlineSyntaxes: chat == null ? const [] : fileInlineSyntaxes(),
-      builders: {'pre': _CodeBlockBuilder()},
+      blockSyntaxes: quoteActions ? const [_QuoteSyntax()] : const [],
+      builders: {'pre': _CodeBlockBuilder(), if (quoteActions) 'blockquote': _QuoteBuilder(chat, style)},
       onTapLink: (_, href, _) {
         if (href != null) openLink(context, chat, href);
       },
     );
-    return ownSelection ? SelectionArea(child: body) : body;
+    return ownSelection ? SelectionArea(child: SelectionLines(child: body)) : body;
   }
+}
+
+class _QuoteBuilder extends MarkdownElementBuilder {
+  _QuoteBuilder(this.chat, this.style);
+  final ChatController? chat;
+  final MarkdownStyleSheet? style;
+
+  @override
+  Widget? visitElementAfterWithContext(BuildContext context, md.Element element, TextStyle? preferredStyle, TextStyle? parentStyle) {
+    final source = element.attributes['source'] ?? '';
+    return _Quote(source: source, chat: chat, style: style);
+  }
+}
+
+/// Indents every top-level block by [gutter], except quotes.
+class _Body extends MarkdownBody {
+  const _Body({required this.gutter, required super.data, super.styleSheet, super.inlineSyntaxes, super.blockSyntaxes, super.builders, super.onTapLink});
+  final double gutter;
+
+  /// Marks the box the Markdown package puts around a quote.
+  static const quote = BoxDecoration();
+
+  static bool _isQuote(Widget w) => w is DecoratedBox && identical(w.decoration, quote);
+
+  @override
+  Widget build(BuildContext context, List<Widget>? children) => super.build(context, [
+    for (final (i, child) in (children ?? const <Widget>[]).indexed)
+      if (gutter == 0)
+        child
+      else if (!_isQuote(child))
+        Padding(padding: EdgeInsets.only(left: gutter), child: child)
+      else
+        // A reply that starts with a quote: its buttons go below the Claude mark.
+        i == 0 ? Padding(padding: const EdgeInsets.only(top: 24), child: child) : child,
+  ]);
+}
+
+/// A quote with its copy and share buttons on the left of the line.
+class _Quote extends StatelessWidget {
+  const _Quote({required this.source, required this.chat, required this.style});
+  final String source;
+  final ChatController? chat;
+  final MarkdownStyleSheet? style;
+
+  static const _buttonHeight = 32.0;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: _buttonHeight * 2),
+    child: Stack(
+      children: [
+        Container(
+          margin: const EdgeInsets.only(left: claudeGutter),
+          padding: RichMarkdown._quotePadding,
+          decoration: RichMarkdown._quoteLine,
+          child: RichMarkdown(text: source, chat: chat, style: style, ownSelection: false, quoteActions: false),
+        ),
+        // Reaches over the line, up to the text, for a bigger touch target.
+        Positioned(
+          left: 0,
+          top: 0,
+          width: claudeGutter + 14,
+          child: SelectionContainer.disabled(
+            child: Column(
+              children: [
+                CopyButton(tooltip: 'Copy message', text: () => plainMessage(source), style: _style),
+                Builder(
+                  builder: (context) => IconButton(
+                    tooltip: 'Share with formatting',
+                    style: _style,
+                    iconSize: 15,
+                    color: RiftColors.textDim,
+                    icon: const AppIcon(AppIcons.share),
+                    onPressed: () {
+                      final box = context.findRenderObject()! as RenderBox;
+                      shareMessage(source, box.localToGlobal(Offset.zero) & box.size).catchError((Object e) {
+                        if (context.mounted) showError(context, e);
+                      });
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  static final _style = IconButton.styleFrom(
+    fixedSize: const Size(claudeGutter + 14, _buttonHeight),
+    minimumSize: Size.zero,
+    padding: EdgeInsets.zero,
+    alignment: Alignment.centerLeft,
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  );
 }
 
 class _CodeBlockBuilder extends MarkdownElementBuilder {
@@ -103,16 +229,17 @@ class _CodeBlockBuilder extends MarkdownElementBuilder {
   }
 }
 
-/// A fenced code block: language label, copy button, highlighted lines scrolling sideways.
-class CodeBlock extends StatefulWidget {
-  const CodeBlock({super.key, required this.code, this.language = ''});
-  final String code;
-  final String language;
+/// A small copy icon that turns into a check for a moment.
+class CopyButton extends StatefulWidget {
+  const CopyButton({super.key, required this.text, required this.tooltip, this.style});
+  final String Function() text;
+  final String tooltip;
+  final ButtonStyle? style;
   @override
-  State<CodeBlock> createState() => _CodeBlockState();
+  State<CopyButton> createState() => _CopyButtonState();
 }
 
-class _CodeBlockState extends State<CodeBlock> {
+class _CopyButtonState extends State<CopyButton> {
   bool _copied = false;
   Timer? _reset;
 
@@ -123,7 +250,7 @@ class _CodeBlockState extends State<CodeBlock> {
   }
 
   void _copy() {
-    Clipboard.setData(ClipboardData(text: widget.code));
+    Clipboard.setData(ClipboardData(text: widget.text()));
     HapticFeedback.selectionClick();
     setState(() => _copied = true);
     _reset?.cancel();
@@ -132,14 +259,34 @@ class _CodeBlockState extends State<CodeBlock> {
     });
   }
 
+  @override
+  Widget build(BuildContext context) => SelectionContainer.disabled(
+    child: IconButton(
+      tooltip: widget.tooltip,
+      style: widget.style,
+      visualDensity: VisualDensity.compact,
+      iconSize: 15,
+      color: _copied ? RiftColors.added : RiftColors.textDim,
+      icon: AppIcon(_copied ? AppIcons.check : AppIcons.copy),
+      onPressed: _copy,
+    ),
+  );
+}
+
+/// A fenced code block: language label, copy button, highlighted lines scrolling sideways.
+class CodeBlock extends StatelessWidget {
+  const CodeBlock({super.key, required this.code, this.language = ''});
+  final String code;
+  final String language;
+
   /// re_highlight language for a fence tag (reuses the file-extension table).
-  String? get _hl => widget.language.isEmpty ? null : languageFor('x.${widget.language}') ?? languageFor(widget.language) ?? _aliases[widget.language];
+  String? get _hl => language.isEmpty ? null : languageFor('x.$language') ?? languageFor(language) ?? _aliases[language];
   static const _aliases = {'shell': 'bash', 'console': 'bash', 'typescript': 'typescript', 'javascript': 'javascript', 'kotlin': 'kotlin', 'python': 'python', 'ruby': 'ruby', 'objc': 'objectivec'};
 
   @override
   Widget build(BuildContext context) {
     final lang = _hl;
-    final lines = widget.code.split('\n');
+    final lines = code.split('\n');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -152,20 +299,11 @@ class _CodeBlockState extends State<CodeBlock> {
             children: [
               Expanded(
                 child: Text(
-                  widget.language,
+                  language,
                   style: const TextStyle(fontFamily: monoFont, fontSize: 11, color: RiftColors.textDim),
                 ),
               ),
-              SelectionContainer.disabled(
-                child: IconButton(
-                  tooltip: 'Copy code',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 15,
-                  color: _copied ? RiftColors.added : RiftColors.textDim,
-                  icon: AppIcon(_copied ? AppIcons.check : AppIcons.copy),
-                  onPressed: _copy,
-                ),
-              ),
+              CopyButton(tooltip: 'Copy code', text: () => code),
             ],
           ),
         ),
@@ -225,7 +363,7 @@ class _MarkdownFileViewState extends State<MarkdownFileView> {
       child: _source
           ? widget.source()
           : SelectionArea(
-              child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 32), children: [RichMarkdown(text: widget.content, chat: widget.chat, ownSelection: false)]),
+              child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 32), children: [SelectionLines(child: RichMarkdown(text: widget.content, chat: widget.chat, ownSelection: false))]),
             ),
     ),
   ]);

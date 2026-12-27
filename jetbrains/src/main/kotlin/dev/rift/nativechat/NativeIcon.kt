@@ -84,6 +84,11 @@ object MdPaths {
     const val SEND = "M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"
     const val STOP = "M6 6h12v12H6z"
     const val COPY = "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"
+    /** A clipboard with a crossed-out T: copy without formatting. */
+    const val PASTE_PLAIN =
+        "M12 22H5c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h4.18C9.6.84 10.7 0 12 0s2.4.84 2.82 2H19c1.1 0 2 .9 2 2v5h-2V4h-2v3H7V4H5v16h7z" +
+            "M12 2c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1z" +
+            "M13 11h8.5v2h-3.3l-1.5 9h-2.03l1.5-9H13zM12.3 9.5L22.8 20l-1.1 1.1L11.2 10.6z"
     const val CHECK = "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"
     const val CHEVRON_RIGHT = "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"
     const val CHEVRON_DOWN = "M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"

@@ -2,6 +2,7 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import * as I from '../../shared/icons';
 import { svg } from '../../shared/icons';
+import { htmlMessage, plainMessage } from './plainMessage';
 import { activity, workingLine } from './working';
 
 declare function acquireVsCodeApi(): { postMessage(m: unknown): void };
@@ -683,6 +684,40 @@ function copyButton(text: () => string, cls = 'copy'): HTMLButtonElement {
     setTimeout(() => (b.textContent = 'Copy'), 1200);
   };
   return b;
+}
+
+/** The icons left of a quote: Claude writes messages to send as quotes. */
+function quoteActions(text: string, html: string): HTMLElement {
+  const box = el('span', 'quote-actions');
+  const button = (title: string, icon: string, copy: () => void) => {
+    const b = el('button');
+    b.dataset.tip = title; // shown at once by the stylesheet, unlike `title`
+    b.setAttribute('aria-label', title);
+    b.innerHTML = svg(icon, 14);
+    b.onclick = (e) => {
+      e.stopPropagation();
+      copy();
+      b.innerHTML = svg(I.check, 14);
+      b.dataset.tip = 'Copied';
+      setTimeout(() => {
+        b.innerHTML = svg(icon, 14);
+        b.dataset.tip = title;
+      }, 1200);
+    };
+    box.append(b);
+  };
+  button('Copy with formatting', I.copy, () => copyFormatted(text, html));
+  button('Copy plain text', I.pastePlain, () => host.postMessage({ t: 'copy', text }));
+  return box;
+}
+
+/** VS Code's own clipboard API only takes plain text, so the page writes the HTML itself there. */
+function copyFormatted(text: string, html: string): void {
+  if (host.kind !== 'vscode') return host.postMessage({ t: 'copy', text, html });
+  const blob = (type: string, data: string) => new Blob([data], { type });
+  navigator.clipboard
+    .write([new ClipboardItem({ 'text/plain': blob('text/plain', text), 'text/html': blob('text/html', html) })])
+    .catch(() => host.postMessage({ t: 'copy', text }));
 }
 
 // ---- the working line
@@ -1492,7 +1527,11 @@ function buildItem(it: Item): HTMLElement {
     case 'assistant': {
       const d = el('div', `msg assistant${it.streaming ? ' streaming' : ''}`);
       d.innerHTML = md(it.text);
+      // Read before linkify and the code blocks' own buttons change the content.
+      const quotes = it.streaming ? [] : [...d.querySelectorAll('blockquote')].filter((q) => !q.parentElement?.closest('blockquote'));
+      const messages = quotes.map((q) => [plainMessage(q), htmlMessage(q)] as const);
       linkify(d);
+      quotes.forEach((q, i) => q.append(quoteActions(...messages[i])));
       if (!it.streaming) {
         d.querySelectorAll('pre').forEach((pre) => {
           const code = pre.querySelector('code') ?? pre;

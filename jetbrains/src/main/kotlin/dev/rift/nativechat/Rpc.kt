@@ -59,10 +59,11 @@ class Rpc(private val sender: (String) -> Unit) {
         postToHost(JsonObject().apply { addProperty("t", "ready") })
     }
 
-    fun postCopy(text: String) {
+    fun postCopy(text: String, html: String? = null) {
         postToHost(JsonObject().apply {
             addProperty("t", "copy")
             addProperty("text", text)
+            if (html != null) addProperty("html", html)
         })
     }
 

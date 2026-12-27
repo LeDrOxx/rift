@@ -470,6 +470,25 @@ button.copy:hover { color: var(--vscode-foreground); background: var(--vscode-to
 button.code-copy { position: absolute; top: 6px; right: 6px; }
 .msg.assistant pre:hover .code-copy { opacity: 1; }
 .bullet { position: relative; }
+/* a quote is usually a message to send: its icons are always visible, in the space left of its line */
+.msg.assistant blockquote:has(> .quote-actions) { position: relative; box-sizing: border-box; min-height: 44px; }
+.msg.assistant blockquote > :nth-last-child(2):has(+ .quote-actions) { margin-bottom: 0; }
+.msg.assistant li blockquote:has(> .quote-actions) { margin-left: 25px; }
+/* clear of the Claude mark */
+.msg.assistant > blockquote:first-child:has(> .quote-actions) { margin-top: 24px; }
+.quote-actions { position: absolute; top: 0; left: -31px; display: flex; flex-direction: column; }
+.quote-actions button {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 5px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer;
+}
+.quote-actions button[data-tip]::after {
+  content: attr(data-tip); position: absolute; left: calc(100% + 6px); z-index: 5; padding: 2px 8px; border-radius: 5px; white-space: nowrap; pointer-events: none;
+  font-size: 11.5px; line-height: 18px; color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+  background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background, var(--rift-surface)));
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--rift-border)); opacity: 0; transition: opacity .1s;
+}
+.quote-actions button:hover::after, .quote-actions button:focus-visible::after { opacity: 1; }
+.quote-actions button:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
 button.msg-copy { position: absolute; right: 0; bottom: -18px; }
 .bullet:hover > .msg-copy { opacity: 1; }
 button.copy:focus-visible { opacity: 1; }

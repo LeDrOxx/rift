@@ -18,6 +18,8 @@ import 'edit_diff.dart';
 import 'email_card.dart';
 import 'empty_chat.dart';
 import 'links.dart';
+import 'message_selection.dart';
+import 'message_text.dart';
 import 'preview_sheet.dart';
 import 'prompt_actions.dart';
 import 'reply_animation.dart';
@@ -40,6 +42,15 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
   final _scroll = ScrollController();
   bool _sending = false;
   bool _showJump = false;
+
+  /// The row under the last touch, for the selection menu's "Copy message".
+  ChatItem? _touched;
+
+  String? _touchedMessage() => switch (_touched) {
+        ChatItem(kind: ItemKind.assistant, :final text) when text.trim().isNotEmpty => plainMessage(text),
+        ChatItem(kind: ItemKind.user, :final text) when text.trim().isNotEmpty => text,
+        _ => null,
+      };
 
   @override
   bool get wantKeepAlive => true;
@@ -99,7 +110,8 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
               Positioned.fill(
                 // One selection area for the whole conversation, so a drag can run across
                 // paragraphs, replies split by tool calls, and messages.
-                child: SelectionArea(
+                child: MessageSelectionArea(
+                    message: _touchedMessage,
                     child: ListView.builder(
                       controller: _scroll,
                       reverse: true,
@@ -119,7 +131,10 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
                         return Padding(
                           key: ObjectKey(it),
                           padding: EdgeInsets.only(bottom: gap),
-                          child: ItemEntrance(item: it, builder: (fresh) => _item(it, fresh)),
+                          child: Listener(
+                            onPointerDown: (_) => _touched = it,
+                            child: SelectionLines(trailingBreak: true, child: ItemEntrance(item: it, builder: (fresh) => _item(it, fresh))),
+                          ),
                         );
                       },
                     ),
@@ -263,10 +278,14 @@ class _Assistant extends StatelessWidget {
   final bool streaming;
   final bool fresh;
   @override
-  Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(padding: const EdgeInsets.only(top: 3, right: 9), child: ClaudeMark(pulsing: streaming)),
-        Expanded(child: SmoothReply(text: text, chat: chat, streaming: streaming, fresh: fresh)),
-      ]);
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 19),
+        // The reply spans the full width and keeps [claudeGutter] free itself: quotes put buttons there.
+        child: Stack(children: [
+          SizedBox(width: double.infinity, child: SmoothReply(text: text, chat: chat, streaming: streaming, fresh: fresh)),
+          Positioned(left: 0, top: 3, child: ClaudeMark(pulsing: streaming)),
+        ]),
+      );
 }
 
 const _claudeSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#D97757" fill-rule="evenodd" clip-rule="evenodd" '

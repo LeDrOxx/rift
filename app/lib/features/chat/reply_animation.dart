@@ -134,13 +134,13 @@ class _SmoothReplyState extends State<SmoothReply> with SingleTickerProviderStat
 
   @override
   Widget build(BuildContext context) {
-    if (!_live) return RichMarkdown(text: widget.text, chat: widget.chat, ownSelection: false);
+    if (!_live) return RichMarkdown(text: widget.text, chat: widget.chat, ownSelection: false, gutter: claudeGutter);
     final cut = safeCut(widget.text, _shown.floor());
     final partial = widget.streaming || cut < widget.text.length;
     final text = partial ? closeMarkdown(widget.text.substring(0, cut)) : widget.text;
     if (text != _built) {
       _built = text;
-      _markdown = RichMarkdown(text: text, chat: widget.chat, ownSelection: false);
+      _markdown = RichMarkdown(text: text, chat: widget.chat, ownSelection: false, gutter: claudeGutter);
     }
     return AnimatedSize(
       duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 140),
