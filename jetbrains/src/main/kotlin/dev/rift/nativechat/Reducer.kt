@@ -614,6 +614,19 @@ class Reducer(
         return url
     }
 
+    /** An image file named in a reply, from the agent. */
+    suspend fun fileBytes(path: String): ByteArray {
+        val outside = FilePath.outside(path, state.project ?: "")
+        val res = rpc.rpc(
+            if (outside != null) "host.raw" else "fs.raw",
+            JsonObject().apply {
+                if (outside == null) addProperty("project", state.project)
+                addProperty("path", outside ?: path)
+            }
+        ).asJsonObject
+        return Base64.getDecoder().decode(res.get("data").asString)
+    }
+
     fun mentionAt(text: String, cursor: Int): Pair<Int, String>? {
         val upto = text.substring(0, minOf(cursor, text.length))
         val m = Regex("(^|\\s)@([^\\s@]*)$").find(upto) ?: return null

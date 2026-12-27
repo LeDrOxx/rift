@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.9
+
+- Images Claude puts in a reply now show, including temporary screenshots. Click one to enlarge it.
+- Image, PDF and other document names are clickable, and so are paths outside the project (`/tmp/shot.png`, `~/Desktop/plan.pdf`).
+
 ## 0.2.8
 
 - Messages Claude writes for you to send (shown as quotes) have two icons on their left: copy with formatting, and copy as plain text.

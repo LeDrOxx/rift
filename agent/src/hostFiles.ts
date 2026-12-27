@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import { homeDir, isWithin } from './paths.js';
 import { RpcError } from './rpcError.js';
@@ -34,17 +35,51 @@ function drives(): HostEntry[] {
   return out;
 }
 
-/** Resolves symlinks and refuses paths outside the browsable area. */
-export function assertHostPath(p: unknown): string {
+/**
+ * `\\server\share`: on Windows, just looking at one signs in to that server. Chats load the images
+ * Claude's text names, so that must not reach the network. (Mapped drives have a letter.)
+ */
+export const isNetworkPath = (p: string): boolean => /^[\\/]{2}/.test(p);
+
+function realPath(p: unknown): string {
   if (typeof p !== 'string' || !p || !isAbsolute(p)) throw new RpcError('BAD_PATH', 'Missing path');
-  let real: string;
+  if (WIN && isNetworkPath(p)) throw new RpcError('FORBIDDEN', "Files on network shares can't be opened");
   try {
-    real = realpathSync(resolve(p));
+    return realpathSync(resolve(p));
   } catch {
     throw new RpcError('NOT_FOUND', 'That item no longer exists');
   }
+}
+
+/** The computer's temporary folders, symlinks resolved (macOS has a per-user one besides /tmp). */
+function tempDirs(): string[] {
+  const out: string[] = [];
+  for (const d of WIN ? [tmpdir()] : [tmpdir(), '/tmp']) {
+    try {
+      const real = realpathSync(d);
+      if (real !== parse(real).root) out.push(real);
+    } catch {
+      // no such folder
+    }
+  }
+  return out;
+}
+
+/** Resolves symlinks and refuses paths outside the browsable area. */
+export function assertHostPath(p: unknown): string {
+  const real = realPath(p);
   if (!WIN && !isWithin(homeDir(), real)) throw new RpcError('FORBIDDEN', 'Only your home folder can be browsed');
   return real;
+}
+
+/**
+ * A path whose contents can be read: the browsable area, plus the temporary folders, where Claude
+ * leaves screenshots and other files it shows in the chat. Those can't be browsed or opened as projects.
+ */
+export function assertReadablePath(p: unknown): string {
+  const real = realPath(p);
+  if (WIN || isWithin(homeDir(), real) || tempDirs().some((d) => isWithin(d, real))) return real;
+  throw new RpcError('FORBIDDEN', 'Only files in your home folder or the temporary folder can be opened');
 }
 
 export function browseHost(path?: string, hidden = false): HostListing {
@@ -85,10 +120,13 @@ function parentOf(real: string): string | undefined {
 }
 
 export function readHostFile(path: string, maxBytes = 1024 * 1024): { name: string; content: string; truncated: boolean; binary: boolean } {
-  const real = assertHostPath(path);
+  const real = assertReadablePath(path);
   let buf: Buffer;
   try {
-    if (statSync(real).isDirectory()) throw new RpcError('BAD_PATH', 'This is a folder, not a file');
+    const st = statSync(real);
+    if (st.isDirectory()) throw new RpcError('BAD_PATH', 'This is a folder, not a file');
+    // Reading a pipe would block the agent.
+    if (!st.isFile()) throw new RpcError('BAD_PATH', "This isn't a regular file");
     buf = readFileSync(real);
   } catch (e: any) {
     if (e instanceof RpcError) throw e;

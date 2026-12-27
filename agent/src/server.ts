@@ -37,7 +37,7 @@ import { claudeAvailable } from './claudeBin.js';
 import { ProjectWatcher } from './watcher.js';
 import { FileIconService } from './fileIcons.js';
 import { homeDir } from './paths.js';
-import { assertHostPath, browseHost, readHostFile } from './hostFiles.js';
+import { assertHostPath, assertReadablePath, browseHost, readHostFile } from './hostFiles.js';
 import { readRaw } from './fileRaw.js';
 import { SystemStats } from './stats.js';
 import { loadPty, Terminals, type TerminalSink } from './terminal.js';
@@ -534,10 +534,10 @@ export class RiftServer {
       'projects.createFlutter': (p) => this.projects.createFlutter(String(p.root), String(p.name)),
       'projects.clone': (p) => this.projects.clone(String(p.root), String(p.url), p.name ? String(p.name) : undefined),
 
-      // the computer's files (read-only browser: home folder on macOS/Linux, every drive on Windows)
+      // the computer's files (read-only browser: home folder on macOS/Linux, every drive on Windows; reads also take temporary files)
       'host.browse': (p) => browseHost(p.path ? String(p.path) : undefined, !!p.hidden),
       'host.read': (p) => readHostFile(String(p.path ?? '')),
-      'host.raw': (p) => readRaw(assertHostPath(p.path)),
+      'host.raw': (p) => readRaw(assertReadablePath(p.path)),
       /** Opens a browsed folder as a project, adding it to the allowed folders if needed. */
       'host.openFolder': (p) => {
         const real = assertHostPath(p.path);

@@ -1,13 +1,16 @@
 import * as vscode from 'vscode';
-import { basename, join, relative, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { NOT_RUNNING, RiftClient, RpcError } from './client';
 import { allowWorkspace, registerClaudeSetup } from './desktop';
 import { FileIcons } from './fileIcons';
+import { parseFileRef } from '../../shared/filePath';
 
 const TOKEN_KEY = 'rift.deviceToken';
+/** Documents VS Code can't show: they open in the system's app. */
+const EXTERNAL = new Set(['.pdf', '.docx', '.xlsx', '.pptx', '.heic', '.mov', '.m4a']);
 
 /** Messages from the webview. */
 type FromView =
@@ -269,7 +272,7 @@ class ChatPanel {
         return;
       case 'openFile': {
         const uri = this.resolve(m.path);
-        if (uri) await vscode.window.showTextDocument(uri, { preview: true });
+        if (uri) await this.openUri(uri, m.path);
         return;
       }
       case 'openFileRef':
@@ -334,9 +337,7 @@ class ChatPanel {
    * directly; a bare name is found in the workspace (a picker if several match). Opens at the line.
    */
   private async openFileRef(ref: string): Promise<void> {
-    const m = /^(.*?)(?::(\d+)(?:[-:]\d+)?|#L(\d+)(?:-L?\d+)?)?$/.exec(ref.trim());
-    let path = (m?.[1] ?? ref).replace(/^\.\//, '');
-    const line = Number(m?.[2] ?? m?.[3] ?? 0);
+    const { path, line } = parseFileRef(ref);
     let uri: vscode.Uri | undefined;
     if (path.includes('/') || path.includes('\\')) {
       uri = this.resolve(path);
@@ -355,17 +356,26 @@ class ChatPanel {
         uri = pick?.uri;
       }
     }
-    if (!uri) return;
+    if (uri) await this.openUri(uri, path, line);
+  }
+
+  /** Opens a file with whatever viewer VS Code has for it (text, images…). */
+  private async openUri(uri: vscode.Uri, path: string, line = 0): Promise<void> {
     const pos = line > 0 ? new vscode.Position(line - 1, 0) : undefined;
-    await vscode.window.showTextDocument(uri, { preview: true, selection: pos ? new vscode.Range(pos, pos) : undefined }).then(undefined, () => {
-      void vscode.window.showInformationMessage(`Couldn't open ${path}.`);
-    });
+    try {
+      await vscode.workspace.fs.stat(uri); // vscode.open shows an empty error tab for a missing file
+      if (EXTERNAL.has(extname(uri.fsPath).toLowerCase())) await vscode.env.openExternal(uri);
+      else await vscode.commands.executeCommand('vscode.open', uri, { preview: true, selection: pos ? new vscode.Range(pos, pos) : undefined });
+    } catch {
+      void vscode.window.showInformationMessage(`Couldn't open ${path}. It may have been moved or deleted.`);
+    }
   }
 
   private resolve(p: string): vscode.Uri | undefined {
     const project = this.project();
     if (!p) return undefined;
-    if (p.startsWith('/')) return vscode.Uri.file(p);
+    if (p.startsWith('~/')) return vscode.Uri.file(join(homedir(), p.slice(2)));
+    if (isAbsolute(p)) return vscode.Uri.file(p);
     return project ? vscode.Uri.file(join(project, p)) : undefined;
   }
 

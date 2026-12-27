@@ -37,6 +37,8 @@ export function readRaw(full: string, label = basename(full)): RawFile {
   try {
     const st = statSync(full);
     if (st.isDirectory()) throw new RpcError('BAD_PATH', `${label} is a folder, not a file`);
+    // Reading a pipe would block the agent.
+    if (!st.isFile()) throw new RpcError('BAD_PATH', `${label} isn't a regular file`);
     size = st.size;
   } catch (e: any) {
     if (e instanceof RpcError) throw e;

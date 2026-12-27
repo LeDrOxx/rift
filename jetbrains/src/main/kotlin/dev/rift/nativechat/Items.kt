@@ -1023,7 +1023,7 @@ fun buildItem(
             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 ClaudeMark(modifier = Modifier.padding(top = 2.dp, end = 9.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    MarkdownChat(text = item.text, rpc = reducer.rpc, project = project)
+                    MarkdownChat(item = item, reducer = reducer, project = project)
                     if (item.streaming) {
                         Text("▍", color = Color(0xFF6E72BD), fontWeight = FontWeight.Bold)
                     } else if (item.text.isNotBlank()) {
