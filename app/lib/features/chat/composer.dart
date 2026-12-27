@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/file_icons.dart';
 import '../../core/storage.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'chat_controller.dart';
@@ -943,7 +944,7 @@ class _CommandSheetState extends State<_CommandSheet> {
             child: ListenableBuilder(
               listenable: widget.chat,
               builder: (context, _) {
-                if (widget.chat.commands.isEmpty) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+                if (widget.chat.commands.isEmpty) return const SkeletonList(rows: 12, rowHeight: 54, subtitle: true, inset: 14);
                 final list = widget.chat.matchCommands(_q.text.trim().replaceFirst(RegExp('^/'), ''), limit: 500);
                 if (list.isEmpty) return const Center(child: Text('No matching commands', style: TextStyle(color: RiftColors.textDim)));
                 return ListView(children: [for (final c in list) CommandRow(command: c, onTap: () => Navigator.pop(context, c))]);
@@ -1095,10 +1096,7 @@ class _ModelSheetState extends State<_ModelSheet> {
                 child: Text('Could not load models: $_error', style: const TextStyle(color: RiftColors.error)),
               )
             else if (c.models.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(28),
-                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-              )
+              const Flexible(child: SkeletonList(rows: 4, rowHeight: 62, subtitle: true, inset: 24))
             else
               Flexible(
                 child: ListView(

@@ -7,6 +7,7 @@ import '../../core/errors.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../files/file_viewer.dart';
@@ -270,12 +271,13 @@ class _ChangesTabState extends ConsumerState<ChangesTab> with AutomaticKeepAlive
               child: _files.isEmpty
                   ? ListView(
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.all(40),
-                          child: Center(
-                            child: _loading ? const CircularProgressIndicator() : const Text('No changes', style: TextStyle(color: RiftColors.textDim)),
+                        if (_loading)
+                          const SkeletonList(rows: 10, rowHeight: 50, leading: 22, gap: 12, subtitle: true)
+                        else
+                          const Padding(
+                            padding: EdgeInsets.all(40),
+                            child: Center(child: Text('No changes', style: TextStyle(color: RiftColors.textDim))),
                           ),
-                        ),
                       ],
                     )
                   : ListView(
@@ -474,7 +476,7 @@ class _DiffScreenState extends ConsumerState<DiffScreen> {
           : _full
           ? FileViewer(source: _src)
           : (_lines == null
-                ? const Center(child: CircularProgressIndicator())
+                ? const SkeletonCode()
                 // A binary change (an image, a PDF…): show the file itself rather than an empty diff.
                 : _lines!.isEmpty && previewKindOf(widget.file.path) != PreviewKind.text && widget.file.status != 'D' && !widget.committed
                 ? FileViewer(source: _src)
@@ -515,7 +517,7 @@ class _FileBrowserState extends ConsumerState<FileBrowser> {
               child: Text(_error!, style: const TextStyle(color: RiftColors.error)),
             )
           : _entries == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonList(rows: 14, leading: 20)
           : ListView(
               children: [
                 for (final e in _entries!)

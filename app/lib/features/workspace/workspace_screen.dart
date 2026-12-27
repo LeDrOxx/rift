@@ -9,6 +9,7 @@ import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
 import '../../core/speech.dart';
 import '../../core/storage.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../changes/changes_tab.dart';
@@ -208,7 +209,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: RiftColors.error))),
         Expanded(
           child: info == null || _chat == null
-              ? const Center(child: CircularProgressIndicator())
+              ? (_error == null ? const SkeletonChat() : const SizedBox())
               : IndexedStack(index: _tab, children: [
                   if (!Host.claudeReady)
                     const _NoClaude()

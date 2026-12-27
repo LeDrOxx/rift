@@ -9,6 +9,7 @@ import '../../core/host.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../chat/general_chat_screen.dart' show agoLabel;
@@ -265,7 +266,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ],
                 // Projects.
-                _Header('Projects', trailing: _loading ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : null),
+                const _Header('Projects'),
+                if (_projects == null && _error == null && connected) const SkeletonList(rows: 5, rowHeight: 68, leading: 38, leadingRadius: 10, subtitle: true),
                 if (all.length > 6)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
@@ -279,7 +281,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                     ),
                   ),
-                if (all.isEmpty && !_loading && connected)
+                if (_projects != null && all.isEmpty && connected)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                     child: Text('No projects yet. Open a folder on your ${Host.word} to start.', style: const TextStyle(color: RiftColors.textDim)),
@@ -318,17 +320,12 @@ AppIconData _kindIcon(String kind) => switch (kind) {
 };
 
 class _Header extends StatelessWidget {
-  const _Header(this.text, {this.trailing});
+  const _Header(this.text);
   final String text;
-  final Widget? trailing;
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(20, 20, 16, 8),
-        child: Row(children: [
-          Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: RiftColors.textDim, letterSpacing: 0.3)),
-          const Spacer(),
-          ?trailing,
-        ]),
+        child: Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: RiftColors.textDim, letterSpacing: 0.3)),
       );
 }
 

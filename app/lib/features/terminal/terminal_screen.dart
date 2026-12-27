@@ -9,6 +9,7 @@ import '../../core/errors.dart';
 import '../../core/host.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../core/app_icons.dart';
@@ -279,7 +280,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> with WidgetsBin
           const ConnectionBanner(),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const ColoredBox(color: Color(0xFF101014), child: SkeletonCode())
                 : _error != null
                 ? Center(
                     child: Padding(

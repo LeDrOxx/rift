@@ -14,6 +14,7 @@ import '../../core/app_icons.dart';
 import '../../core/errors.dart';
 import '../../core/host.dart';
 import '../../core/rpc_client.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../changes/code_view.dart';
@@ -106,12 +107,20 @@ class FileViewer extends StatelessWidget {
   Widget build(BuildContext context) {
     final kind = previewKindOf(source.path);
     return switch (kind) {
-      PreviewKind.image => _Bytes(source: source, builder: (raw) => _ImageView(raw: raw, source: source)),
-      PreviewKind.pdf => _Bytes(source: source, builder: (raw) => _PdfView(raw: raw, source: source)),
+      PreviewKind.image => _Bytes(source: source, loading: const SkeletonImage(), builder: (raw) => _ImageView(raw: raw, source: source)),
+      PreviewKind.pdf => _Bytes(source: source, loading: const SkeletonDocument(), builder: (raw) => _PdfView(raw: raw, source: source)),
       PreviewKind.external => _ExternalFile(source: source),
-      _ => _Text(source: source, builder: (content) => _textView(kind, content)),
+      _ => _Text(source: source, loading: _skeleton(kind), builder: (content) => _textView(kind, content)),
     };
   }
+
+  Widget _skeleton(PreviewKind kind) => line != null
+      ? const SkeletonCode()
+      : switch (kind) {
+          PreviewKind.markdown || PreviewKind.html => const SkeletonDocument(),
+          PreviewKind.svg => const SkeletonImage(),
+          _ => const SkeletonCode(),
+        };
 
   Widget _textView(PreviewKind kind, String content) {
     Widget code() => CodeView(content: content, path: source.path, line: line, changed: changed);
@@ -176,19 +185,18 @@ String _errorText(FileSource src, Object e) => e is RpcException && e.code == 'F
     ? (src.project != null ? "This file is outside the project, so it can't be previewed here." : e.message)
     : friendlyError(e);
 
-const _spinner = Center(child: CircularProgressIndicator(strokeWidth: 2));
-
 /// Text formats; a file that turns out to be binary falls back to the phone's viewer.
 class _Text extends StatelessWidget {
-  const _Text({required this.source, required this.builder});
+  const _Text({required this.source, required this.loading, required this.builder});
   final FileSource source;
+  final Widget loading;
   final Widget Function(String content) builder;
   @override
   Widget build(BuildContext context) => FutureBuilder<Map>(
     future: source.text(),
     builder: (context, snap) {
       if (snap.hasError) return _Message(_errorText(source, snap.error!), error: true);
-      if (!snap.hasData) return _spinner;
+      if (!snap.hasData) return loading;
       final r = snap.data!;
       if (r['binary'] == true) return _ExternalFile(source: source);
       return builder('${r['content']}${r['truncated'] == true ? '\n… (truncated at 1 MB)' : ''}');
@@ -197,15 +205,16 @@ class _Text extends StatelessWidget {
 }
 
 class _Bytes extends StatelessWidget {
-  const _Bytes({required this.source, required this.builder});
+  const _Bytes({required this.source, required this.loading, required this.builder});
   final FileSource source;
+  final Widget loading;
   final Widget Function(RawFile raw) builder;
   @override
   Widget build(BuildContext context) => FutureBuilder<RawFile>(
     future: source.raw(),
     builder: (context, snap) {
       if (snap.hasError) return _Message(_errorText(source, snap.error!), error: true);
-      if (!snap.hasData) return _spinner;
+      if (!snap.hasData) return loading;
       return builder(snap.data!);
     },
   );
