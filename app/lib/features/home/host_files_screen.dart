@@ -5,6 +5,7 @@ import '../../core/app_icons.dart';
 import '../../core/errors.dart';
 import '../../core/host.dart';
 import '../../core/providers.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../changes/changes_tab.dart' show FileScreen;
@@ -32,8 +33,9 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
   String get _path => (_listing?['path'] as String?) ?? '';
   String? get _parent => _listing?['parent'] as String?;
 
-  Future<void> _go(String? path) async {
-    setState(() => _loading = true);
+  /// [refresh] keeps the current rows on screen while they reload.
+  Future<void> _go(String? path, {bool refresh = false}) async {
+    setState(() => _loading = !refresh);
     try {
       final r = await ref.read(clientProvider)!.call('host.browse', {'path': ?path, if (_hidden) 'hidden': true});
       if (!mounted) return;
@@ -79,7 +81,6 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
         appBar: AppBar(
           title: Text(_label(_path), style: const TextStyle(fontSize: 15), overflow: TextOverflow.ellipsis),
           actions: [
-            if (_loading) const Padding(padding: EdgeInsets.all(16), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))),
             PopupMenuButton<String>(
               icon: const AppIcon(AppIcons.moreVertical),
               onSelected: (v) {
@@ -99,7 +100,7 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
         body: _error != null && _listing == null
             ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, style: const TextStyle(color: RiftColors.error), textAlign: TextAlign.center)))
             : RefreshIndicator(
-                onRefresh: () => _go(_path.isEmpty ? null : _path),
+                onRefresh: () => _go(_path.isEmpty ? null : _path, refresh: true),
                 child: ListView(children: [
                   if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: RiftColors.error))),
                   if (!atTop)
@@ -109,9 +110,12 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
                       title: const Text('..'),
                       onTap: () => _go(_parent!.isEmpty ? null : _parent),
                     ),
-                  if (_listing != null && entries.isEmpty)
-                    const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('Empty folder', style: TextStyle(color: RiftColors.textDim)))),
-                  for (final e in entries) _entry(e),
+                  if (_loading)
+                    const SkeletonList(rows: 14, leading: 20)
+                  else if (_listing != null && entries.isEmpty)
+                    const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('Empty folder', style: TextStyle(color: RiftColors.textDim))))
+                  else
+                    for (final e in entries) _entry(e),
                 ]),
               ),
       ),

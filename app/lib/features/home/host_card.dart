@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/host.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/app_icons.dart';
 
@@ -174,7 +175,9 @@ class _StatsRow extends StatelessWidget {
       tiles.add(_Stat(icon: AppIcons.thermometer, color: color, value: s.tempC != null ? '${s.tempC!.round()}°C' : word, label: s.tempC != null ? 'Temp · $word' : 'Thermal'));
     }
     if (tiles.isEmpty) {
-      return const SizedBox(height: 44, child: Align(alignment: Alignment.centerLeft, child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))));
+      return const Skeleton(
+        child: Wrap(spacing: 8, runSpacing: 8, children: [Bone(width: 92, height: 44, radius: 12), Bone(width: 84, height: 44, radius: 12), Bone(width: 76, height: 44, radius: 12)]),
+      );
     }
     return Wrap(spacing: 8, runSpacing: 8, children: tiles);
   }

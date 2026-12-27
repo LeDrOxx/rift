@@ -8,6 +8,7 @@ import '../../core/host.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'chat_controller.dart';
@@ -161,7 +162,7 @@ class _GeneralChatScreenState extends ConsumerState<GeneralChatScreen> {
         if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: RiftColors.error))),
         Expanded(
           child: chat == null
-              ? (_error == null ? const Center(child: CircularProgressIndicator()) : const SizedBox())
+              ? (_error == null ? const SkeletonChat() : const SizedBox())
               : ChatTab(key: ValueKey(chat.sessionId), controller: chat, onShowTurnChanges: (_, _) {}),
         ),
       ]),

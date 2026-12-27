@@ -9,6 +9,7 @@ import '../../core/errors.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'changes_tab.dart';
@@ -521,18 +522,19 @@ class _GraphViewState extends ConsumerState<GraphView> {
           ? ListView(
               children: [
                 ...header,
-                Padding(
-                  padding: const EdgeInsets.all(40),
-                  child: Center(
-                    child: _loading
-                        ? const CircularProgressIndicator()
-                        : Text(
-                            _error ?? 'No commits yet',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: _error == null ? RiftColors.textDim : RiftColors.error),
-                          ),
+                if (_loading)
+                  const SkeletonList(rows: 14, rowHeight: _rowHeight, leading: 10, leadingRadius: 5, gap: 14, subtitle: true)
+                else
+                  Padding(
+                    padding: const EdgeInsets.all(40),
+                    child: Center(
+                      child: Text(
+                        _error ?? 'No commits yet',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: _error == null ? RiftColors.textDim : RiftColors.error),
+                      ),
+                    ),
                   ),
-                ),
               ],
             )
           : ListView.builder(
@@ -935,10 +937,7 @@ class _CommitScreenState extends ConsumerState<CommitScreen> {
               child: Text(_error!, style: const TextStyle(color: RiftColors.error)),
             )
           else if (files == null)
-            const Padding(
-              padding: EdgeInsets.all(40),
-              child: Center(child: CircularProgressIndicator()),
-            )
+            const SkeletonList(rows: 6, rowHeight: 50, leading: 22, gap: 12, subtitle: true)
           else ...[
             if (files.isEmpty)
               const Padding(

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../changes/changes_tab.dart';
@@ -100,7 +101,7 @@ class _Thumb extends StatelessWidget {
           future: chat.attachmentBytes(image.ref),
           builder: (context, snap) {
             if (snap.hasError) return const AppIcon(AppIcons.imageBroken, size: 22, color: RiftColors.textDim);
-            if (!snap.hasData) return const Center(child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)));
+            if (!snap.hasData) return const Skeleton(child: Bone(radius: 0));
             return Image.memory(snap.data!, fit: BoxFit.cover, cacheWidth: 216, gaplessPlayback: true, semanticLabel: image.name);
           },
         ),
@@ -145,7 +146,7 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
         future: widget.chat.attachmentBytes(widget.images[i].ref),
         builder: (context, snap) {
           if (snap.hasError) return Center(child: Text('${snap.error}', style: const TextStyle(color: Colors.white70)));
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snap.hasData) return const SkeletonImage();
           return InteractiveViewer(maxScale: 6, child: Center(child: Image.memory(snap.data!, gaplessPlayback: true)));
         },
       ),
@@ -187,7 +188,7 @@ class _TextAttachmentScreen extends StatelessWidget {
       future: chat.attachmentBytes(file.ref),
       builder: (context, snap) {
         if (snap.hasError) return Center(child: Text('${snap.error}', style: const TextStyle(color: RiftColors.error)));
-        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        if (!snap.hasData) return const SkeletonCode();
         return CodeView(content: utf8.decode(snap.data!, allowMalformed: true), path: file.name);
       },
     ),

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
 import '../../core/providers.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/app_icons.dart';
 
@@ -156,7 +157,7 @@ class _UsageSheetState extends ConsumerState<UsageSheet> {
               child: const Text('Limit reached — prompting is paused until the reset below.', style: TextStyle(fontSize: 13)),
             ),
           if (u == null)
-            const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+            const SkeletonList(rows: 3, rowHeight: 66, subtitle: true, inset: 0)
           else if (!u.available)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 16),

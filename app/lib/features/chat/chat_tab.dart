@@ -9,6 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../core/errors.dart';
 import '../../core/file_icons.dart';
 import '../../core/providers.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'attachment_view.dart';
@@ -123,7 +124,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
                         return i < 0 ? null : i;
                       },
                       itemBuilder: (context, i) {
-                        if (i == items.length) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+                        if (i == items.length) return SkeletonChat(turns: items.isEmpty ? 4 : 1, padding: EdgeInsets.zero);
                         final it = items[i];
                         // tighter rhythm between consecutive tool rows, like a timeline
                         final next = i > 0 ? items[i - 1] : null;

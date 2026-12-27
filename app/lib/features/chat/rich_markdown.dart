@@ -7,6 +7,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../../core/host.dart';
 import '../../core/widgets.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../changes/code_view.dart';
 import '../files/file_viewer.dart';
@@ -174,7 +175,7 @@ class _FileImageState extends State<_FileImage> with AutomaticKeepAliveClientMix
         future: _raw,
         builder: (context, snap) {
           if (snap.hasError) return _link();
-          if (!snap.hasData) return const SizedBox(height: 120, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+          if (!snap.hasData) return const Skeleton(child: Bone(width: 220, height: 140, radius: 8));
           return ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 360),
             child: ClipRRect(

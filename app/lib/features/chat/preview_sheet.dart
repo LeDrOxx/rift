@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/errors.dart';
 import '../../core/host.dart';
+import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../changes/code_view.dart';
 import '../files/file_viewer.dart';
@@ -172,7 +173,7 @@ class _FilePreviewState extends State<_FilePreview> {
   @override
   Widget build(BuildContext context) {
     final diff = _diff;
-    if (diff == null) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    if (diff == null) return const SkeletonCode();
     if (diff.isEmpty) return _fullFile();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
