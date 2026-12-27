@@ -19,6 +19,10 @@ import UIKit
       KeyboardImagePaste.onImage = { channel.invokeMethod("imagePasted", arguments: $0) }
       if let input = NSClassFromString("FlutterTextInputView") { KeyboardImagePaste.install(on: input) }
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftShare") {
+      FlutterMethodChannel(name: "rift/share", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler(SharedMessage.handle)
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftSpeech") {
       FlutterMethodChannel(name: "rift/speech", binaryMessenger: registrar.messenger())
         .setMethodCallHandler { call, result in
@@ -33,6 +37,64 @@ import UIKit
           }
         }
     }
+  }
+}
+
+/// A message for the share sheet. Each app gets the richest form it takes: HTML for Mail, styled text
+/// for Notes, `*bold*` marks for WhatsApp, and plain text for the rest.
+final class SharedMessage: NSObject, UIActivityItemSource {
+  private let plain: String
+  private let chat: String
+  private let html: String
+
+  private init(plain: String, chat: String, html: String) {
+    self.plain = plain
+    self.chat = chat
+    self.html = "<html><head><meta charset=\"utf-8\"></head><body style=\"font-family: -apple-system, sans-serif\">\(html)</body></html>"
+  }
+
+  static func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    guard call.method == "message" else { return result(FlutterMethodNotImplemented) }
+    guard let args = call.arguments as? [String: Any],
+      let plain = args["plain"] as? String, let chat = args["chat"] as? String, let html = args["html"] as? String,
+      let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow),
+      var top = window.rootViewController
+    else { return result(FlutterError(code: "share", message: "Couldn't open the share sheet", details: nil)) }
+    while let next = top.presentedViewController { top = next }
+
+    let message = SharedMessage(plain: plain, chat: chat, html: html)
+    let sheet = UIActivityViewController(activityItems: [message], applicationActivities: nil)
+    sheet.completionWithItemsHandler = { activity, completed, _, _ in
+      if completed, activity == .copyToPasteboard { message.copyFormatted() }
+    }
+    let number = { (key: String) in (args[key] as? NSNumber)?.doubleValue ?? 0 }
+    sheet.popoverPresentationController?.sourceView = top.view
+    sheet.popoverPresentationController?.sourceRect = CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))
+    top.present(sheet, animated: true) { result(nil) }
+  }
+
+  func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { plain }
+
+  func activityViewController(_ controller: UIActivityViewController, itemForActivityType type: UIActivity.ActivityType?) -> Any? {
+    guard let type else { return plain }
+    if type == .mail { return html }
+    if type.rawValue.hasPrefix("net.whatsapp.") { return chat }
+    if type.rawValue.hasPrefix("com.apple.mobilenotes") { return styled ?? plain }
+    return plain
+  }
+
+  private lazy var styled: NSAttributedString? = try? NSAttributedString(
+    data: Data(html.utf8),
+    options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue],
+    documentAttributes: nil)
+
+  /// The sheet's own Copy only writes plain text; this adds the formatted versions next to it.
+  private func copyFormatted() {
+    var item: [String: Any] = ["public.utf8-plain-text": plain, "public.html": Data(html.utf8)]
+    if let styled, let rtf = try? styled.data(from: NSRange(location: 0, length: styled.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
+      item["public.rtf"] = rtf
+    }
+    UIPasteboard.general.setItems([item])
   }
 }
 

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package dev.rift.nativechat
 
 import androidx.compose.foundation.BorderStroke
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
@@ -44,12 +49,15 @@ import com.intellij.openapi.project.Project
 import kotlinx.coroutines.delay
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Text
+import org.jetbrains.jewel.ui.component.Tooltip
 
 @Composable
 fun copyButton(
     text: () -> String,
     onCopy: ((String) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconOnly: Boolean = false,
+    icon: String = MdPaths.COPY
 ) {
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -69,9 +77,11 @@ fun copyButton(
             .padding(horizontal = 6.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MdIcon(if (copied) MdPaths.CHECK else MdPaths.COPY, size = 13.dp, tint = Color.Gray)
-        Spacer(Modifier.width(4.dp))
-        Text(if (copied) "Copied" else "Copy", fontSize = 11.sp, color = Color.Gray)
+        MdIcon(if (copied) MdPaths.CHECK else icon, size = 13.dp, tint = Color.Gray)
+        if (!iconOnly) {
+            Spacer(Modifier.width(4.dp))
+            Text(if (copied) "Copied" else "Copy", fontSize = 11.sp, color = Color.Gray)
+        }
     }
 }
 
@@ -297,6 +307,7 @@ private fun parseMarkdown(src: String): List<MdBlock> {
     return out
 }
 
+private val QUOTE_LINE = Color(0xFF6E72BD)
 private val CODE_SPAN = SpanStyle(fontFamily = FontFamily.Monospace, background = Color(0x18888888))
 private val LINK_SPAN = SpanStyle(textDecoration = TextDecoration.Underline)
 
@@ -324,6 +335,12 @@ internal fun inlineText(src: String): AnnotatedString = buildAnnotatedString {
                 i = end + 1
                 continue
             }
+        }
+        // An underscore inside a word (snake_case) is just a character.
+        if (c == '_' && i > 0 && (src[i - 1].isLetterOrDigit() || src[i - 1] == '_')) {
+            append(c)
+            i++
+            continue
         }
         if (src.startsWith("**", i) || src.startsWith("__", i)) {
             val end = src.indexOf(src.substring(i, i + 2), i + 2)
@@ -355,6 +372,86 @@ internal fun inlineText(src: String): AnnotatedString = buildAnnotatedString {
         append(c)
         i++
     }
+}
+
+/** A quote's markdown as plain text to paste into another app: markers and line breaks stay, `**` and backticks go. */
+internal fun plainMessage(src: String): String {
+    val out = mutableListOf<String>()
+    val prose = mutableListOf<String>()
+    fun flush() {
+        if (prose.isEmpty()) return
+        val styled = inlineText(prose.joinToString("\n"))
+        val sb = StringBuilder(styled.text)
+        // From the end, so earlier positions stay valid.
+        styled.getStringAnnotations(URL_TAG, 0, styled.length).sortedByDescending { it.end }.forEach {
+            val label = styled.text.substring(it.start, it.end)
+            if (it.item.startsWith("http") && it.item.substringAfter("://") != label.substringAfter("://")) {
+                sb.insert(it.end, " (${it.item})")
+            }
+        }
+        out.add(sb.toString())
+        prose.clear()
+    }
+    var inCode = false
+    for (line in src.lines()) {
+        if (isFence(line)) {
+            flush()
+            inCode = !inCode
+        } else if (inCode) {
+            out.add(line)
+        } else {
+            prose.add(HEADING.find(line)?.groupValues?.get(2) ?: line)
+        }
+    }
+    flush()
+    return out.joinToString("\n").trim()
+}
+
+private fun escapeHtml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+private fun inlineHtml(src: String): String {
+    val t = inlineText(src)
+    val links = t.getStringAnnotations(URL_TAG, 0, t.length)
+    val cuts = (t.spanStyles.flatMap { listOf(it.start, it.end) } + links.flatMap { listOf(it.start, it.end) } + listOf(0, t.length)).toSortedSet()
+    return cuts.zipWithNext().joinToString("") { (from, to) ->
+        val styles = t.spanStyles.filter { it.start <= from && it.end >= to }.map { it.item }
+        var html = escapeHtml(t.text.substring(from, to)).replace("\n", "<br>")
+        if (styles.any { it.fontFamily == FontFamily.Monospace }) html = "<code>$html</code>"
+        if (styles.any { it.fontStyle == FontStyle.Italic }) html = "<em>$html</em>"
+        if (styles.any { it.fontWeight == FontWeight.Bold }) html = "<strong>$html</strong>"
+        links.firstOrNull { it.start <= from && it.end >= to && it.item.startsWith("http") }
+            ?.let { html = "<a href=\"${escapeHtml(it.item)}\">$html</a>" }
+        html
+    }
+}
+
+/** A quote's markdown as HTML, for apps that take formatted text. */
+internal fun htmlMessage(src: String): String {
+    val out = StringBuilder()
+    val lists = ArrayDeque<String>() // open list tags, outermost first
+    for (block in parseMarkdown(src)) {
+        val depth = if (block is MdBlock.Item) block.depth + 1 else 0
+        while (lists.size > depth) out.append("</${lists.removeLast()}>")
+        when (block) {
+            is MdBlock.Item -> {
+                val number = block.marker.removeSuffix(".").toIntOrNull()
+                val tag = if (number == null) "ul" else "ol"
+                if (lists.size == depth && lists.last() != tag) out.append("</${lists.removeLast()}>")
+                while (lists.size < depth) {
+                    out.append(if (number != null && number != 1) "<ol start=\"$number\">" else "<$tag>")
+                    lists.addLast(tag)
+                }
+                out.append("<li>${inlineHtml(block.text)}</li>")
+            }
+            is MdBlock.Para -> out.append("<p>${inlineHtml(block.text)}</p>")
+            is MdBlock.Heading -> out.append("<h${block.level}>${inlineHtml(block.text)}</h${block.level}>")
+            is MdBlock.Code -> out.append("<pre><code>${escapeHtml(block.code)}</code></pre>")
+            is MdBlock.Quote -> out.append("<blockquote>${htmlMessage(block.text)}</blockquote>")
+            MdBlock.Rule -> out.append("<hr>")
+        }
+    }
+    while (lists.isNotEmpty()) out.append("</${lists.removeLast()}>")
+    return out.toString()
 }
 
 @Composable
@@ -392,14 +489,44 @@ fun MarkdownChat(
     val textColor = JewelTheme.defaultTextStyle.color
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        blocks.forEach { block ->
+        blocks.forEachIndexed { index, block ->
             when (block) {
                 is MdBlock.Para -> MdText(block.text, rpc, 13.sp, textColor)
                 is MdBlock.Heading -> MdText(
                     block.text, rpc, (17 - block.level).coerceAtLeast(12).sp, textColor, bold = true
                 )
-                is MdBlock.Quote -> Box(modifier = Modifier.padding(start = 8.dp)) {
-                    MdText(block.text, rpc, 13.sp, textColor.copy(alpha = 0.7f))
+                // Claude writes messages to send as quotes, so each has icons to copy it plain or formatted.
+                // They sit left of its line, in the space under the Claude mark (below it when the quote comes first).
+                is MdBlock.Quote -> Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (index == 0) 22.dp else 0.dp)
+                        .heightIn(min = 40.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .drawBehind { drawRect(QUOTE_LINE, size = size.copy(width = 3.dp.toPx())) }
+                            .padding(start = 13.dp)
+                    ) {
+                        MdText(block.text, rpc, 13.sp, textColor.copy(alpha = 0.7f))
+                    }
+                    Column(modifier = Modifier.offset(x = (-31).dp)) {
+                        Tooltip(tooltip = { Text("Copy with formatting") }) {
+                            copyButton(
+                                text = { plainMessage(block.text) },
+                                onCopy = { rpc.postCopy(it, htmlMessage(block.text)) },
+                                iconOnly = true
+                            )
+                        }
+                        Tooltip(tooltip = { Text("Copy plain text") }) {
+                            copyButton(
+                                text = { plainMessage(block.text) },
+                                onCopy = { rpc.postCopy(it) },
+                                iconOnly = true,
+                                icon = MdPaths.PASTE_PLAIN
+                            )
+                        }
+                    }
                 }
                 is MdBlock.Item -> Row(modifier = Modifier.padding(start = (block.depth * 14).dp)) {
                     BasicText(

@@ -37,6 +37,7 @@ import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.ui.components.JBList
 import com.intellij.util.Alarm
+import com.intellij.util.ui.TextTransferable
 import java.awt.Component
 import java.awt.datatransfer.StringSelection
 import java.io.File
@@ -580,7 +581,8 @@ class RiftProjectService(val project: Project) : Disposable {
             }
             "copy" -> {
                 val text = m.get("text")?.asString ?: ""
-                CopyPasteManager.getInstance().setContents(StringSelection(text))
+                val html = m.get("html")?.asString
+                CopyPasteManager.getInstance().setContents(if (html == null) StringSelection(text) else TextTransferable(html, text))
             }
             "command" -> {
                 val cmdId = m.get("id")?.asString ?: ""

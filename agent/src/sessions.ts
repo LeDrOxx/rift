@@ -28,6 +28,12 @@ import { homeDir } from './paths.js';
 import { toolEnv } from './proc.js';
 import { claudeAvailable, claudeExecOption } from './claudeBin.js';
 
+/** Every Rift chat puts copy and share buttons on quotes, so messages to send must be written as quotes. */
+export const QUOTE_MESSAGES =
+  'Whenever you write text for the user to send or paste somewhere else (a chat message, reply, email, comment, post or description), '
+  + 'put exactly that text, and nothing else, in its own Markdown blockquote: the app shows copy and share buttons on quotes. '
+  + 'Keep commands and code in fenced code blocks, which have their own copy button.';
+
 const PERMISSION_REMINDER_MS = 10 * 60_000;
 const IDLE_CLOSE_MS = 30 * 60_000;
 const MAX_TOOL_OUTPUT = 20_000;
@@ -286,7 +292,7 @@ export class Session {
         env: subscriptionEnv(),
         // Behave like Claude Code in VS Code: CLAUDE.md, settings, permissions, user plugins & MCP.
         settingSources: ['user', 'project', 'local'],
-        systemPrompt: { type: 'preset', preset: 'claude_code' },
+        systemPrompt: { type: 'preset', preset: 'claude_code', append: QUOTE_MESSAGES },
         includePartialMessages: true,
         permissionMode: cfg.permissionMode,
         ...sessionGuardrails(cfg),

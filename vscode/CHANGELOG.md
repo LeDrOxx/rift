@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.8
+
+- Messages Claude writes for you to send (shown as quotes) have two icons on their left: copy with formatting, and copy as plain text.
+
 ## 0.2.7
 
 - Security update for the library that cleans up Claude's formatted replies.

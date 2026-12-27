@@ -2,6 +2,7 @@ package com.droxx.rift
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -9,6 +10,7 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -26,6 +28,15 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/share").setMethodCallHandler { call, result ->
+            if (call.method != "message") return@setMethodCallHandler result.notImplemented()
+            try {
+                share(call.argument<String>("plain")!!, call.argument<String>("chat")!!, call.argument<String>("html")!!)
+                result.success(null)
+            } catch (e: Exception) {
+                result.error("share", "Couldn't open the share sheet", null)
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/clipboard").setMethodCallHandler { call, result ->
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             when (call.method) {
@@ -43,6 +54,20 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /**
+     * Opens the share sheet. Each app gets the richest form it takes: HTML for email apps, `*bold*`
+     * marks for WhatsApp, and plain text for the rest.
+     */
+    private fun share(plain: String, chat: String, html: String) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, plain)
+            .putExtra(Intent.EXTRA_HTML_TEXT, html)
+        val marks = Bundle().apply { putString(Intent.EXTRA_TEXT, chat) }
+        val perApp = Bundle().apply { for (app in listOf("com.whatsapp", "com.whatsapp.w4b")) putBundle(app, marks) }
+        startActivity(Intent.createChooser(send, null).putExtra(Intent.EXTRA_REPLACEMENT_EXTRAS, perApp))
     }
 
     /** When the clip was copied, which tells one copy from the next. */

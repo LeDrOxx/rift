@@ -4,7 +4,7 @@
  * plugins (vscode/webview, bundled into dist/chat). "Continue in Terminal" hands a chat over to
  * the Claude Code CLI instead; "Continue in Claude Desktop" hands it to Anthropic's desktop app.
  */
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, safeStorage, shell } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
@@ -242,6 +242,9 @@ export class DesktopChat {
       }
       case 'openExternal':
         if (/^(?:https?|mailto):/i.test(String(m.url))) await shell.openExternal(String(m.url));
+        return;
+      case 'copy':
+        await clipboard.write([new ClipboardItem({ 'text/plain': String(m.text ?? ''), ...(typeof m.html === 'string' ? { 'text/html': m.html } : {}) })]);
         return;
       case 'openPlan': {
         // No editor here: show the plan (or an email) as a Markdown file in the default app.

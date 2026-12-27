@@ -49,6 +49,7 @@ abstract final class AppIcons {
   static const chevronsUpDown = AppIconData('assets/icons/chevrons-up-down.svg');
   static const circle = AppIconData('assets/icons/circle.svg');
   static const circleCheck = AppIconData('assets/icons/circle-check.svg');
+  static const share = AppIconData('assets/icons/share.svg');
   static const clipboardList = AppIconData('assets/icons/clipboard-list.svg');
   static const close = AppIconData('assets/icons/close.svg');
   static const cloudDownload = AppIconData('assets/icons/cloud-download.svg');
