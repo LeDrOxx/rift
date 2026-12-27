@@ -4,15 +4,21 @@
  * plugins (vscode/webview, bundled into dist/chat). "Continue in Terminal" hands a chat over to
  * the Claude Code CLI instead; "Continue in Claude Desktop" hands it to Anthropic's desktop app.
  */
-import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, extname, join } from 'node:path';
 import { RiftClient, RpcError, type SocketFactory, type TokenStore } from '../../../shared/agentClient';
+import { outsidePath, parseFileRef } from '../../../shared/filePath';
 import type { FreeChat } from '../common/api';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Files that are safe to open in their app. Anything else could be a script the system would run. */
+const VIEWABLE = new Set(
+  'png jpg jpeg gif webp bmp heic pdf csv tsv txt md mp4 mov webm mp3 wav m4a docx xlsx pptx'.split(' ').map((e) => `.${e}`),
+);
 
 /** The device token, encrypted with the OS keychain (safeStorage) in the app's profile. */
 class SafeTokenStore implements TokenStore {
@@ -210,6 +216,23 @@ export class DesktopChat {
     w.webContents.send('chat:msg', msg);
   }
 
+  /** A file named in the chat: images and documents open in their app, the rest is shown in its folder. */
+  private async openFile(ref: string): Promise<void> {
+    const { path } = parseFileRef(ref);
+    const home = homedir();
+    try {
+      const real = realpathSync(outsidePath(path, home, home)!); // the extension that counts is the real file's
+      if (statSync(real).isFile() && VIEWABLE.has(extname(real).toLowerCase())) {
+        const error = await shell.openPath(real);
+        if (error) throw new Error(error);
+      } else {
+        shell.showItemInFolder(real);
+      }
+    } catch {
+      if (this.win) void dialog.showMessageBox(this.win, { type: 'info', message: `Couldn't open ${path}`, detail: 'It may have been moved or deleted.' });
+    }
+  }
+
   /** Messages from the chat page (the same ones the VS Code extension host handles). */
   async onMessage(sender: Electron.WebContents, raw: unknown): Promise<void> {
     if (!this.win || sender !== this.win.webContents) return;
@@ -257,11 +280,15 @@ export class DesktopChat {
         await shell.openPath(file);
         return;
       }
+      case 'openFile':
+      case 'openFileRef':
+        await this.openFile(String((m.t === 'openFile' ? m.path : m.ref) ?? ''));
+        return;
       case 'command':
         if (m.id === 'rift.reconnect') this.client?.reconnectNow();
         return;
       default:
-        // Files, diffs and editor features need a project; a free chat has none.
+        // Diffs and editor features need a project; a free chat has none.
         return;
     }
   }

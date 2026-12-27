@@ -5,22 +5,27 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../core/host.dart';
 import '../../core/widgets.dart';
 import '../../core/theme.dart';
 import '../changes/code_view.dart';
+import '../files/file_viewer.dart';
 import 'chat_controller.dart';
 import 'links.dart';
 import 'message_selection.dart';
 import 'message_share.dart';
 import 'message_text.dart';
+import 'preview_sheet.dart';
 import '../../core/app_icons.dart';
 
 /// Source-file extensions that make a word in Claude's text a tappable file name. A fixed list,
 /// so domains (`example.com`) and versions (`v1.2`) don't turn into links.
 const _exts =
     'dart|ts|tsx|mts|cts|js|jsx|mjs|cjs|json|jsonc|yaml|yml|toml|md|mdx|swift|kt|kts|java|gradle|py|rb|go|rs|c|h|cc|cpp|hpp|m|mm|cs|'
-    'css|scss|html|xml|plist|xib|storyboard|sh|zsh|bash|lock|txt|sql|vue|svelte|php|arb|ini|cfg|conf|properties|pbxproj|xcconfig|podspec|lua|ex|exs|proto|graphql|env';
-const _path = r'(?:[\w@.\-]+/)*[\w@\-][\w@.\-]*\.(?:' + _exts + r')(?::\d+(?:-\d+)?)?';
+    'css|scss|html|xml|plist|xib|storyboard|sh|zsh|bash|lock|txt|sql|vue|svelte|php|arb|ini|cfg|conf|properties|pbxproj|xcconfig|podspec|lua|ex|exs|proto|graphql|env|'
+    'png|jpg|jpeg|gif|webp|bmp|heic|svg|pdf|csv|tsv|mp4|mov|webm|mp3|wav|m4a|docx|xlsx|pptx';
+/// Relative, absolute (`/tmp/shot.png`) or under the home folder (`~/notes.md`).
+const _path = r'(?:~?/)?(?:[\w@.\-]+/)*[\w@\-][\w@.\-]*\.(?:' + _exts + r')(?::\d+(?:-\d+)?)?';
 
 md.Element _fileLink(String ref, md.Node child) => md.Element('a', [child])..attributes['href'] = '$fileScheme${Uri.encodeComponent(ref)}';
 
@@ -117,8 +122,74 @@ class RichMarkdown extends StatelessWidget {
       onTapLink: (_, href, _) {
         if (href != null) openLink(context, chat, href);
       },
+      imageBuilder: chat == null ? null : (uri, _, alt) => _image(chat!, uri, alt),
     );
     return ownSelection ? SelectionArea(child: SelectionLines(child: body)) : body;
+  }
+}
+
+/// `![alt](…)`: web and `data:` images as usual, anything else is a file on the computer.
+Widget _image(ChatController chat, Uri uri, String? alt) {
+  Widget label(BuildContext _, Object _, StackTrace? _) => Text(alt ?? '', style: const TextStyle(color: RiftColors.textDim));
+  if (uri.isScheme('http') || uri.isScheme('https')) return Image.network('$uri', semanticLabel: alt, errorBuilder: label);
+  if (uri.isScheme('data')) return Image.memory(uri.data!.contentAsBytes(), semanticLabel: alt, errorBuilder: label);
+  var path = uri.isScheme('file') ? uri.path : '$uri';
+  try {
+    path = Uri.decodeComponent(path);
+  } catch (_) {} // a literal % in the name
+  // file:///C:/x.png
+  if (RegExp(r'^/[A-Za-z]:/').hasMatch(path)) path = path.substring(1);
+  return _FileImage(key: ValueKey(path), chat: chat, path: path, alt: alt);
+}
+
+/// An image file from the computer, shown in the reply; tap to zoom. One that can't be shown
+/// becomes a file link, whose preview says why.
+class _FileImage extends StatefulWidget {
+  const _FileImage({super.key, required this.chat, required this.path, this.alt});
+  final ChatController chat;
+  final String path;
+  final String? alt;
+  @override
+  State<_FileImage> createState() => _FileImageState();
+}
+
+class _FileImageState extends State<_FileImage> with AutomaticKeepAliveClientMixin {
+  late final _raw = FileSource.chat(widget.chat, widget.path).raw();
+
+  /// Not fetched again each time it scrolls into view.
+  @override
+  bool get wantKeepAlive => true;
+
+  Widget _link() => Text(
+    widget.alt?.isNotEmpty == true ? widget.alt! : baseName(widget.path),
+    style: const TextStyle(color: RiftColors.accentText, decoration: TextDecoration.underline),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return GestureDetector(
+      onTap: () => showFilePreview(context, widget.chat, widget.path),
+      child: FutureBuilder<RawFile>(
+        future: _raw,
+        builder: (context, snap) {
+          if (snap.hasError) return _link();
+          if (!snap.hasData) return const SizedBox(height: 120, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+          return ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 360),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image(
+                image: ResizeImage(MemoryImage(snap.data!.bytes), width: 1200, policy: ResizeImagePolicy.fit),
+                gaplessPlayback: true,
+                semanticLabel: widget.alt,
+                errorBuilder: (_, _, _) => _link(),
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 }
 
@@ -136,7 +207,7 @@ class _QuoteBuilder extends MarkdownElementBuilder {
 
 /// Indents every top-level block by [gutter], except quotes.
 class _Body extends MarkdownBody {
-  const _Body({required this.gutter, required super.data, super.styleSheet, super.inlineSyntaxes, super.blockSyntaxes, super.builders, super.onTapLink});
+  const _Body({required this.gutter, required super.data, super.styleSheet, super.inlineSyntaxes, super.blockSyntaxes, super.builders, super.onTapLink, super.imageBuilder});
   final double gutter;
 
   /// Marks the box the Markdown package puts around a quote.

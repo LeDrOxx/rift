@@ -22,6 +22,12 @@ class PlainMessageTest {
     }
 
     @Test
+    fun imagesKeepOnlyTheirName() {
+        assertEquals("See Home screen here", plainMessage("See ![Home screen](/tmp/shot.png) here"))
+        assertEquals("<p>See</p><p>Home screen</p><p>here</p>", htmlMessage("See ![Home screen](/tmp/shot.png) here"))
+    }
+
+    @Test
     fun fileLinksKeepOnlyTheirName() {
         assertEquals("Open main.dart, please", plainMessage(MarkdownHelper.prepareMarkdown("Open `main.dart`, please")))
     }

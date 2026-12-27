@@ -49,7 +49,7 @@ Widget _copyPath(BuildContext context, String path) => IconButton(
       },
     );
 
-/// A project file, read from the Mac, optionally scrolled to [line].
+/// A file on the computer (in the project or not), optionally scrolled to [line].
 Future<void> showFilePreview(BuildContext context, ChatController chat, String path, {int? line, Set<int> changed = const {}}) => _sheet(
       context,
       title: baseName(path),
@@ -154,6 +154,10 @@ class _FilePreviewState extends State<_FilePreview> {
   void initState() {
     super.initState();
     _full = widget.line != null && widget.changed.isEmpty;
+    if (_src.project == null) {
+      _diff = const []; // not in the project: no changes to show
+      return;
+    }
     widget.chat.client.call('changes.diff', {'project': widget.chat.project, 'file': widget.path}).then((r) {
       if (mounted) setState(() => _diff = parseUnifiedDiff((r as Map)['diff'] as String? ?? ''));
     }, onError: (_) {
@@ -161,7 +165,7 @@ class _FilePreviewState extends State<_FilePreview> {
     });
   }
 
-  late final FileSource _src = FileSource.project(widget.chat.client, widget.chat.project, widget.path);
+  late final FileSource _src = FileSource.chat(widget.chat, widget.path);
 
   Widget _fullFile() => FileViewer(source: _src, line: widget.line, changed: widget.changed, chat: widget.chat);
 

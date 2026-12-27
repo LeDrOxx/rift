@@ -40,6 +40,7 @@ import com.intellij.util.Alarm
 import com.intellij.util.ui.TextTransferable
 import java.awt.Component
 import java.awt.datatransfer.StringSelection
+import dev.rift.nativechat.FilePath
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -47,6 +48,9 @@ import java.util.ArrayDeque
 import java.util.Base64
 import javax.swing.DefaultListCellRenderer
 import javax.swing.JList
+
+/** Documents the IDE can't show: they open in the system's app. */
+private val EXTERNAL_FILES = setOf("pdf", "docx", "xlsx", "pptx", "heic", "mov", "mp4", "webm", "mp3", "wav", "m4a")
 
 @Service(Service.Level.PROJECT)
 class RiftProjectService(val project: Project) : Disposable {
@@ -255,17 +259,22 @@ class RiftProjectService(val project: Project) : Disposable {
         })
     }
 
-    fun openFile(path: String) {
+    /** Opens a file of the project, or any other on the computer (`/tmp/shot.png`, `~/notes.md`), at [line] (from 1). */
+    fun openFile(path: String, line: Int = 0) {
         val basePath = project() ?: return
-        val projectDir = LocalFileSystem.getInstance().findFileByPath(basePath) ?: return
-        val vf = if (path.startsWith("/")) {
-            LocalFileSystem.getInstance().findFileByPath(path)
-        } else {
-            projectDir.findFileByRelativePath(path.replace('\\', '/'))
-        }
-        if (vf != null && vf.isValid) {
+        val file = File(FilePath.outside(path, basePath) ?: path).let { if (it.isAbsolute) it else File(basePath, path) }
+        ApplicationManager.getApplication().executeOnPooledThread {
+            // Refreshes: a file Claude has just written may not be known to the IDE yet.
+            val vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file)
             ApplicationManager.getApplication().invokeLater {
-                OpenFileDescriptor(project, vf).navigate(true)
+                if (project.isDisposed) return@invokeLater
+                if (vf == null || !vf.isValid) {
+                    Desktop.notify(project, "Couldn't open $path. It may have been moved or deleted.", NotificationType.INFORMATION)
+                } else if (vf.extension?.lowercase() in EXTERNAL_FILES) {
+                    BrowserUtil.browse(file)
+                } else {
+                    OpenFileDescriptor(project, vf, if (line > 0) line - 1 else 0, 0).navigate(true)
+                }
             }
         }
     }
@@ -289,14 +298,7 @@ class RiftProjectService(val project: Project) : Disposable {
         val projectDir = LocalFileSystem.getInstance().findFileByPath(basePath) ?: return
 
         if (rawPath.contains('/') || rawPath.contains('\\')) {
-            val vf = projectDir.findFileByRelativePath(rawPath.replace('\\', '/'))
-            if (vf != null && vf.isValid) {
-                ApplicationManager.getApplication().invokeLater {
-                    OpenFileDescriptor(project, vf, if (line > 0) line - 1 else 0, 0).navigate(true)
-                }
-            } else {
-                Desktop.notify(project, "Couldn't open $rawPath.", NotificationType.INFORMATION)
-            }
+            openFile(rawPath, line)
         } else {
             ReadAction.run<Throwable> {
                 val scope = GlobalSearchScope.projectScope(project)

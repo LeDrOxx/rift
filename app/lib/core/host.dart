@@ -74,3 +74,18 @@ String baseName(String path) {
 
 /// Path segments for both separators.
 List<String> pathParts(String path) => path.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).toList();
+
+/// The absolute path of a file named in a chat when it isn't in [project] (a temporary image,
+/// another repo), or null for a project file. [home] is the computer's home folder: `~/`
+/// paths always count as outside, and a free chat ([project] == [home]) has no project files at all.
+String? outsidePath(String path, {required String project, String? home}) {
+  if (home != null && path.startsWith('~/')) return '$home${path.substring(1)}';
+  final drive = RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path);
+  final absolute = drive || path.startsWith('/') || path.startsWith(r'\\');
+  if (home != null && project == home) return absolute ? path : '$home/$path';
+  if (!absolute) return null;
+  // Windows paths mix separators and ignore case.
+  String norm(String p) => drive ? p.replaceAll(r'\', '/').toLowerCase() : p;
+  final root = norm(project);
+  return norm(path).startsWith(root.endsWith('/') ? root : '$root/') ? null : path;
+}

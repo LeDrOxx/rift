@@ -2,6 +2,7 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import * as I from '../../shared/icons';
 import { svg } from '../../shared/icons';
+import { imagePath, outsidePath } from '../../shared/filePath';
 import { htmlMessage, plainMessage } from './plainMessage';
 import { activity, workingLine } from './working';
 
@@ -156,6 +157,8 @@ const S = {
   project: undefined as string | undefined,
   /** A free chat in the home folder (Rift Desktop): no project, so no projects.open or file search. */
   general: false,
+  /** The computer's home folder. */
+  home: undefined as string | undefined,
   projectName: '',
   conn: 'connecting',
   connError: undefined as string | undefined,
@@ -405,6 +408,15 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   if (text !== undefined) e.textContent = text;
   return e;
 }
+
+// Images that are files on the computer (`![](/tmp/shot.png)`) come from the agent: see showImages.
+DOMPurify.addHook('beforeSanitizeAttributes', (n) => {
+  if (n.nodeName !== 'IMG') return;
+  const src = n.getAttribute('src') ?? '';
+  if (!src || /^(?:https?|data):/i.test(src)) return;
+  n.setAttribute('data-image', imagePath(src));
+  n.removeAttribute('src');
+});
 
 function md(text: string): string {
   return DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true, breaks: false }) as string);
@@ -1122,7 +1134,56 @@ function uploadChip(a: SentAttachment): HTMLElement {
   return c;
 }
 
-function openLightbox(images: SentAttachment[], start: number): void {
+const replyImages = new WeakMap<Item, Map<string, Promise<string>>>();
+
+/** `data:` URL of an image file on the computer. Kept per message: a later one can reuse the path for another image. */
+function fileImageUrl(it: Item, path: string): Promise<string> {
+  const known = replyImages.get(it) ?? new Map<string, Promise<string>>();
+  replyImages.set(it, known);
+  let p = known.get(path);
+  if (!p) {
+    const outside = outsidePath(path, S.project ?? '', S.home);
+    const raw = outside ? rpc('host.raw', { path: outside }) : rpc('fs.raw', { project: S.project, path });
+    p = raw.then((r: { mediaType: string; data: string }) => {
+      if (!r.mediaType.startsWith('image/')) throw new Error('Not an image');
+      return `data:${r.mediaType};base64,${r.data}`;
+    });
+    p.catch(() => known.delete(path));
+    known.set(path, p);
+  }
+  return p;
+}
+
+/** Shows the image files in a reply; click to enlarge. One that can't be shown becomes a file link. */
+function showImages(root: HTMLElement, it: Item): void {
+  const imgs = [...root.querySelectorAll<HTMLImageElement>('img[data-image]')];
+  const images = imgs.map((img) => {
+    const path = img.dataset.image!;
+    return { name: img.alt || baseName(path), url: () => fileImageUrl(it, path) };
+  });
+  imgs.forEach((img, i) => {
+    const path = img.dataset.image!;
+    img.classList.add('file-image', 'loading');
+    img.title = path;
+    img.onload = () => img.classList.remove('loading');
+    img.onerror = () => {
+      const a = fileLink(path, document.createTextNode(images[i].name));
+      a.onclick = (e) => {
+        e.preventDefault();
+        host.postMessage({ t: 'openFileRef', ref: path });
+      };
+      img.replaceWith(a);
+    };
+    img.onclick = (e) => {
+      e.preventDefault(); // also when the image is inside a link
+      e.stopPropagation();
+      openLightbox(images, i);
+    };
+    images[i].url().then((u) => { img.src = u; }, () => img.onerror?.(new Event('error')));
+  });
+}
+
+function openLightbox(images: { name: string; url: () => Promise<string> }[], start: number): void {
   let i = start;
   const box = el('div', 'lightbox');
   box.tabIndex = -1;
@@ -1136,7 +1197,7 @@ function openLightbox(images: SentAttachment[], start: number): void {
     img.removeAttribute('src');
     cap.textContent = images.length > 1 ? `${images[i].name} · ${i + 1} of ${images.length}` : images[i].name;
     const want = i;
-    sentImageUrl(images[i]).then((u) => { if (want === i) img.src = u; }, () => { cap.textContent = `${images[i].name} (unavailable)`; });
+    images[i].url().then((u) => { if (want === i) img.src = u; }, () => { cap.textContent = `${images[i].name} (unavailable)`; });
     prev.style.visibility = i > 0 ? '' : 'hidden';
     next.style.visibility = i < images.length - 1 ? '' : 'hidden';
   };
@@ -1506,7 +1567,8 @@ function buildItem(it: Item): HTMLElement {
       if (files.length || atts.length) {
         const row = el('div', 'ufiles');
         const images = atts.filter((a) => a.kind === 'image');
-        images.forEach((a, i) => row.append(sentThumb(a, () => openLightbox(images, i))));
+        const boxed = images.map((a) => ({ name: a.name, url: () => sentImageUrl(a) }));
+        images.forEach((a, i) => row.append(sentThumb(a, () => openLightbox(boxed, i))));
         for (const a of atts) if (a.kind !== 'image') row.append(uploadChip(a));
         for (const f of files) {
           const m = /^(.*)#(\d+)-(\d+)$/.exec(f);
@@ -1531,6 +1593,7 @@ function buildItem(it: Item): HTMLElement {
       const quotes = it.streaming ? [] : [...d.querySelectorAll('blockquote')].filter((q) => !q.parentElement?.closest('blockquote'));
       const messages = quotes.map((q) => [plainMessage(q), htmlMessage(q)] as const);
       linkify(d);
+      showImages(d, it);
       quotes.forEach((q, i) => q.append(quoteActions(...messages[i])));
       if (!it.streaming) {
         d.querySelectorAll('pre').forEach((pre) => {
@@ -1587,8 +1650,10 @@ function bulleted(content: HTMLElement, dotCls: string): HTMLElement {
 
 /** Source-file extensions that make a word in Claude's text a file link (same list as the app). */
 const FILE_EXTS = 'dart|ts|tsx|mts|cts|js|jsx|mjs|cjs|json|jsonc|yaml|yml|toml|md|mdx|swift|kt|kts|java|gradle|py|rb|go|rs|c|h|cc|cpp|hpp|m|mm|cs|'
-  + 'css|scss|html|xml|plist|xib|storyboard|sh|zsh|bash|lock|txt|sql|vue|svelte|php|arb|ini|cfg|conf|properties|pbxproj|xcconfig|podspec|lua|ex|exs|proto|graphql|env';
-const FILE_PATH = `(?:[\\w@.\\-]+/)*[\\w@\\-][\\w@.\\-]*\\.(?:${FILE_EXTS})(?::\\d+(?:-\\d+)?)?`;
+  + 'css|scss|html|xml|plist|xib|storyboard|sh|zsh|bash|lock|txt|sql|vue|svelte|php|arb|ini|cfg|conf|properties|pbxproj|xcconfig|podspec|lua|ex|exs|proto|graphql|env|'
+  + 'png|jpg|jpeg|gif|webp|bmp|heic|svg|pdf|csv|tsv|mp4|mov|webm|mp3|wav|m4a|docx|xlsx|pptx';
+/** Relative, absolute (`/tmp/shot.png`) or under the home folder (`~/notes.md`). */
+const FILE_PATH = `(?:~?/)?(?:[\\w@.\\-]+/)*[\\w@\\-][\\w@.\\-]*\\.(?:${FILE_EXTS})(?::\\d+(?:-\\d+)?)?`;
 const FILE_WHOLE = new RegExp(`^${FILE_PATH}$`);
 /** Must start a word, so it never fires inside URLs (after `/`, `.` or `:`). */
 const FILE_IN_TEXT = new RegExp(`(?<![\\w/.:@\\-])${FILE_PATH}(?![\\w/\\-])`, 'g');
@@ -2790,6 +2855,7 @@ window.addEventListener('message', (e) => {
       S.project = m.project;
       S.general = m.general === true;
       S.projectName = m.projectName ?? '';
+      if (m.hello?.host?.home) S.home = m.hello.host.home;
       S.conn = m.state;
       S.connError = m.error;
       if (m.hello?.quota) S.quota = m.hello.quota;

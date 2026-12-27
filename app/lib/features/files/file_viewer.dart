@@ -12,6 +12,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/app_icons.dart';
 import '../../core/errors.dart';
+import '../../core/host.dart';
 import '../../core/rpc_client.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -61,6 +62,12 @@ class RawFile {
 class FileSource {
   FileSource.project(this.client, String this.project, this.path);
   FileSource.host(this.client, this.path) : project = null;
+
+  /// A file named in [chat]: in its project, or anywhere else on the computer.
+  factory FileSource.chat(ChatController chat, String path) {
+    final outside = outsidePath(path, project: chat.project, home: Host.home);
+    return outside == null ? FileSource.project(chat.client, chat.project, path) : FileSource.host(chat.client, outside);
+  }
   final RiftClient client;
   final String? project;
   final String path;
@@ -163,8 +170,8 @@ class _Message extends StatelessWidget {
   );
 }
 
-/// FORBIDDEN on a project read means the path is outside the project (a temp image, another
-/// repo…); on the computer's files it's the agent's own message (no permission…).
+/// FORBIDDEN on a project read means the path leads outside the project (`../x`); on the
+/// computer's files it's the agent's own message (no permission…).
 String _errorText(FileSource src, Object e) => e is RpcException && e.code == 'FORBIDDEN'
     ? (src.project != null ? "This file is outside the project, so it can't be previewed here." : e.message)
     : friendlyError(e);

@@ -2,8 +2,10 @@ package dev.rift.nativechat
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import com.google.gson.JsonObject
 
 class Hunk(
@@ -108,6 +110,8 @@ class Item(
     initialFiles: List<Patch>? = null,
     initialMoreFiles: Int = 0
 ) {
+    /** Image files shown in this reply, by path. A later message can reuse a path for another image. */
+    val images = mutableStateMapOf<String, ImageBitmap>()
     var text: String by mutableStateOf(text)
     var output: String? by mutableStateOf(initialOutput)
     var isError: Boolean by mutableStateOf(initialIsError)

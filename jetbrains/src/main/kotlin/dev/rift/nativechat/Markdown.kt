@@ -3,6 +3,7 @@
 package dev.rift.nativechat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -33,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -46,10 +50,16 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.intellij.openapi.project.Project
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.Tooltip
+import java.io.ByteArrayInputStream
+import java.net.URLDecoder
+import java.util.Base64
 
 @Composable
 fun copyButton(
@@ -87,9 +97,11 @@ fun copyButton(
 
 object MarkdownHelper {
     const val FILE_EXTS = "dart|ts|tsx|mts|cts|js|jsx|mjs|cjs|json|jsonc|yaml|yml|toml|md|mdx|swift|kt|kts|java|gradle|py|rb|go|rs|c|h|cc|cpp|hpp|m|mm|cs|" +
-        "css|scss|html|xml|plist|xib|storyboard|sh|zsh|bash|lock|txt|sql|vue|svelte|php|arb|ini|cfg|conf|properties|pbxproj|xcconfig|podspec|lua|ex|exs|proto|graphql|env"
+        "css|scss|html|xml|plist|xib|storyboard|sh|zsh|bash|lock|txt|sql|vue|svelte|php|arb|ini|cfg|conf|properties|pbxproj|xcconfig|podspec|lua|ex|exs|proto|graphql|env|" +
+        "png|jpg|jpeg|gif|webp|bmp|heic|svg|pdf|csv|tsv|mp4|mov|webm|mp3|wav|m4a|docx|xlsx|pptx"
 
-    private val FILE_PATH = """(?:[\w@.\-]+/)*[\w@\-][\w@.\-]*\.(?:$FILE_EXTS)(?::\d+(?:-\d+)?)?"""
+    /** Relative, absolute (`/tmp/shot.png`) or under the home folder (`~/notes.md`). */
+    private val FILE_PATH = """(?:~?/)?(?:[\w@.\-]+/)*[\w@\-][\w@.\-]*\.(?:$FILE_EXTS)(?::\d+(?:-\d+)?)?"""
     val FILE_WHOLE = Regex("""^$FILE_PATH$""")
     val FILE_IN_TEXT = Regex("""(?<![\w/.:@\-])$FILE_PATH(?![\w/\-])""")
 
@@ -229,6 +241,40 @@ private sealed interface MdBlock {
     data class Item(val marker: String, val text: String, val depth: Int) : MdBlock
     data class Quote(val text: String) : MdBlock
     object Rule : MdBlock
+    /** An image file on the computer; [path] is as Claude wrote it. */
+    data class Image(val alt: String, val path: String) : MdBlock
+}
+
+private val IMAGE = Regex("""!\[([^\]]*)]\(\s*<?([^)>]+?)>?(?:\s+"[^"]*")?\s*\)""")
+
+/** The path in an image's target: percent-encoded, maybe a `file://` URL. */
+internal fun imagePath(target: String): String {
+    val raw = if (target.startsWith("file://", ignoreCase = true)) target.drop(7) else target
+    val path = try {
+        URLDecoder.decode(raw.replace("+", "%2B"), Charsets.UTF_8)
+    } catch (_: IllegalArgumentException) {
+        raw // a literal % in the name
+    }
+    return if (Regex("^/[A-Za-z]:/").containsMatchIn(path)) path.drop(1) else path
+}
+
+/** A paragraph's text and image files, in order. Web images stay in the text, as links. */
+private fun splitImages(text: String): List<MdBlock> {
+    val out = mutableListOf<MdBlock>()
+    var at = 0
+    fun prose(end: Int) {
+        val s = text.substring(at, end).trim()
+        if (s.isNotEmpty()) out.add(MdBlock.Para(s))
+    }
+    for (m in IMAGE.findAll(text)) {
+        val target = m.groupValues[2]
+        if (Regex("^(?:https?|data):", RegexOption.IGNORE_CASE).containsMatchIn(target)) continue
+        prose(m.range.first)
+        out.add(MdBlock.Image(m.groupValues[1], imagePath(target)))
+        at = m.range.last + 1
+    }
+    prose(text.length)
+    return out
 }
 
 private val HEADING = Regex("""^(#{1,6})\s+(.*)$""")
@@ -300,7 +346,7 @@ private fun parseMarkdown(src: String): List<MdBlock> {
                     parts.add(lines[i])
                     i++
                 }
-                out.add(MdBlock.Para(parts.joinToString("\n")))
+                out.addAll(splitImages(parts.joinToString("\n")))
             }
         }
     }
@@ -324,6 +370,11 @@ internal fun inlineText(src: String): AnnotatedString = buildAnnotatedString {
                 i = end + 1
                 continue
             }
+        }
+        // An image inside other text is a link with its name.
+        if (c == '!' && IMAGE.matchesAt(src, i)) {
+            i++
+            continue
         }
         if (c == '[') {
             val close = src.indexOf("](", i)
@@ -447,6 +498,7 @@ internal fun htmlMessage(src: String): String {
             is MdBlock.Heading -> out.append("<h${block.level}>${inlineHtml(block.text)}</h${block.level}>")
             is MdBlock.Code -> out.append("<pre><code>${escapeHtml(block.code)}</code></pre>")
             is MdBlock.Quote -> out.append("<blockquote>${htmlMessage(block.text)}</blockquote>")
+            is MdBlock.Image -> out.append("<p>${escapeHtml(block.alt)}</p>")
             MdBlock.Rule -> out.append("<hr>")
         }
     }
@@ -478,13 +530,57 @@ private fun MdText(src: String, rpc: Rpc, size: TextUnit, color: Color, bold: Bo
     )
 }
 
+/** An image file in a reply; click to enlarge. One that can't be shown becomes a file link. */
+@Composable
+private fun FileImage(image: MdBlock.Image, item: Item, reducer: Reducer, project: Project?, color: Color) {
+    val name = image.alt.ifEmpty { image.path.substringAfterLast('/').substringAfterLast('\\') }
+    var failed by remember(image.path) { mutableStateOf(false) }
+    LaunchedEffect(image.path) {
+        if (item.images[image.path] != null) return@LaunchedEffect
+        try {
+            val bytes = reducer.fileBytes(image.path)
+            item.images[image.path] = withContext(Dispatchers.IO) { loadImageBitmap(ByteArrayInputStream(bytes)) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    val bitmap = item.images[image.path]
+    when {
+        bitmap != null -> Image(
+            bitmap = bitmap,
+            contentDescription = image.alt,
+            modifier = Modifier
+                .heightIn(max = 360.dp)
+                .widthIn(max = bitmap.width.dp)
+                .aspectRatio(bitmap.width.toFloat() / bitmap.height)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable {
+                    val sent = SentAttachment(ref = image.path, kind = "image", name = name, mediaType = "", size = 0L)
+                    openLightbox(project, listOf(sent), 0, reducer.scope) {
+                        "base64," + Base64.getEncoder().encodeToString(reducer.fileBytes(it.ref))
+                    }
+                }
+        )
+        failed -> BasicText(
+            text = name,
+            style = TextStyle(color = color, fontSize = 13.sp, textDecoration = TextDecoration.Underline),
+            modifier = Modifier.clickable { reducer.rpc.postOpenFileRef(image.path) }
+        )
+        else -> Box(Modifier.width(160.dp).height(120.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x18888888)))
+    }
+}
+
 @Composable
 fun MarkdownChat(
-    text: String,
-    rpc: Rpc,
+    item: Item,
+    reducer: Reducer,
     project: Project? = null,
     modifier: Modifier = Modifier
 ) {
+    val text = item.text
+    val rpc = reducer.rpc
     val blocks = remember(text) { parseMarkdown(MarkdownHelper.prepareMarkdown(text)) }
     val textColor = JewelTheme.defaultTextStyle.color
 
@@ -553,6 +649,7 @@ fun MarkdownChat(
                         copyButton(text = { block.code }, onCopy = { rpc.postCopy(it) })
                     }
                 }
+                is MdBlock.Image -> FileImage(block, item, reducer, project, textColor)
                 MdBlock.Rule -> Box(
                     modifier = Modifier
                         .fillMaxWidth()
