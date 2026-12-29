@@ -12,6 +12,7 @@ import '../../core/theme.dart';
 import '../changes/code_view.dart';
 import '../files/file_viewer.dart';
 import 'chat_controller.dart';
+import 'image_copy.dart';
 import 'links.dart';
 import 'message_selection.dart';
 import 'message_share.dart';
@@ -132,8 +133,14 @@ class RichMarkdown extends StatelessWidget {
 /// `![alt](…)`: web and `data:` images as usual, anything else is a file on the computer.
 Widget _image(ChatController chat, Uri uri, String? alt) {
   Widget label(BuildContext _, Object _, StackTrace? _) => Text(alt ?? '', style: const TextStyle(color: RiftColors.textDim));
-  if (uri.isScheme('http') || uri.isScheme('https')) return Image.network('$uri', semanticLabel: alt, errorBuilder: label);
-  if (uri.isScheme('data')) return Image.memory(uri.data!.contentAsBytes(), semanticLabel: alt, errorBuilder: label);
+  if (uri.isScheme('http') || uri.isScheme('https')) {
+    final image = NetworkImage('$uri');
+    return CopyableImage(bytes: () => pngOf(image), child: Image(image: image, semanticLabel: alt, errorBuilder: label));
+  }
+  if (uri.isScheme('data')) {
+    final bytes = uri.data!.contentAsBytes();
+    return CopyableImage(bytes: () => bytes, child: Image.memory(bytes, semanticLabel: alt, errorBuilder: label));
+  }
   var path = uri.isScheme('file') ? uri.path : '$uri';
   try {
     path = Uri.decodeComponent(path);
@@ -180,11 +187,14 @@ class _FileImageState extends State<_FileImage> with AutomaticKeepAliveClientMix
             constraints: const BoxConstraints(maxHeight: 360),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: Image(
-                image: ResizeImage(MemoryImage(snap.data!.bytes), width: 1200, policy: ResizeImagePolicy.fit),
-                gaplessPlayback: true,
-                semanticLabel: widget.alt,
-                errorBuilder: (_, _, _) => _link(),
+              child: CopyableImage(
+                bytes: () => snap.data!.bytes,
+                child: Image(
+                  image: ResizeImage(MemoryImage(snap.data!.bytes), width: 1200, policy: ResizeImagePolicy.fit),
+                  gaplessPlayback: true,
+                  semanticLabel: widget.alt,
+                  errorBuilder: (_, _, _) => _link(),
+                ),
               ),
             ),
           );

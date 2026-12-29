@@ -13,6 +13,7 @@ import '../changes/changes_tab.dart';
 import '../changes/code_view.dart';
 import 'chat_controller.dart';
 import 'composer.dart';
+import 'image_copy.dart';
 import '../../core/app_icons.dart';
 
 /// Previews of what was sent with a prompt: image thumbnails that open full screen, phone files
@@ -128,7 +129,10 @@ class _Thumb extends StatelessWidget {
           builder: (context, snap) {
             if (snap.hasError) return const AppIcon(AppIcons.imageBroken, size: 22, color: RiftColors.textDim);
             if (!snap.hasData) return const Skeleton(child: Bone(radius: 0));
-            return Image.memory(snap.data!, fit: BoxFit.cover, cacheWidth: 216, gaplessPlayback: true, semanticLabel: image.name);
+            return CopyableImage(
+              bytes: () => snap.data!,
+              child: Image.memory(snap.data!, width: size, height: size, fit: BoxFit.cover, cacheWidth: 216, gaplessPlayback: true, semanticLabel: image.name),
+            );
           },
         ),
       ),
@@ -163,6 +167,10 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
       backgroundColor: Colors.black,
       foregroundColor: Colors.white,
       title: Text(widget.images.length > 1 ? '${_index + 1} of ${widget.images.length}' : widget.images[_index].name, style: const TextStyle(fontSize: 15)),
+      actions: [
+        // Keyed, so another page doesn't show this one's check.
+        CopyImageButton(key: ValueKey(_index), bytes: () => widget.chat.attachmentBytes(widget.images[_index].ref)),
+      ],
     ),
     body: PageView.builder(
       controller: _pages,
@@ -173,7 +181,10 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
         builder: (context, snap) {
           if (snap.hasError) return Center(child: Text('${snap.error}', style: const TextStyle(color: Colors.white70)));
           if (!snap.hasData) return const SkeletonImage();
-          return InteractiveViewer(maxScale: 6, child: Center(child: Image.memory(snap.data!, gaplessPlayback: true)));
+          return CopyableImage(
+            bytes: () => snap.data!,
+            child: InteractiveViewer(maxScale: 6, child: Center(child: Image.memory(snap.data!, gaplessPlayback: true))),
+          );
         },
       ),
     ),

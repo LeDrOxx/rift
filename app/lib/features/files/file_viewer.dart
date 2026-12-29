@@ -19,6 +19,7 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../changes/code_view.dart';
 import '../chat/chat_controller.dart';
+import '../chat/image_copy.dart';
 import '../chat/rich_markdown.dart';
 
 /// How a file is shown: rendered where the phone can (images, PDFs, Markdown, HTML, SVG, CSV),
@@ -227,16 +228,23 @@ class _ImageView extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ColoredBox(
     color: Colors.black,
-    child: InteractiveViewer(
-      maxScale: 8,
-      child: Center(
-        child: Image.memory(
-          raw.bytes,
-          gaplessPlayback: true,
-          semanticLabel: raw.name,
-          // A format Flutter can't decode (some HEIC/ICO): hand it to the phone's viewer.
-          errorBuilder: (_, _, _) => _ExternalFile(source: source),
-        ),
+    child: Image.memory(
+      raw.bytes,
+      gaplessPlayback: true,
+      semanticLabel: raw.name,
+      // A format Flutter can't decode (some HEIC/ICO): hand it to the phone's viewer.
+      errorBuilder: (_, _, _) => _ExternalFile(source: source),
+      frameBuilder: (_, image, frame, _) => Stack(
+        fit: StackFit.expand,
+        children: [
+          InteractiveViewer(maxScale: 8, child: Center(child: image)),
+          if (frame != null)
+            Positioned(
+              right: 12,
+              bottom: 12,
+              child: SafeArea(child: CopyImageButton(label: true, bytes: () => raw.bytes)),
+            ),
+        ],
       ),
     ),
   );

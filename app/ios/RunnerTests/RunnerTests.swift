@@ -67,6 +67,15 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(input.pastedText, 1)
   }
 
+  func testCopiedImageKeepsItsBytesAndPastesBack() throws {
+    let png = try XCTUnwrap(picture.pngData())
+    XCTAssertTrue(RiftImages.write(png, type: "image/png", to: board))
+    XCTAssertEqual(board.data(forPasteboardType: "public.png"), png)
+    XCTAssertTrue(board.hasImages)
+    XCTAssertNotNil(board.image)
+    XCTAssertFalse(RiftImages.write(png, type: "text/plain", to: board))
+  }
+
   func testFlutterInputViewStillExists() throws {
     let cls: AnyClass = try XCTUnwrap(NSClassFromString("FlutterTextInputView"))
     XCTAssertTrue(cls.instancesRespond(to: paste))

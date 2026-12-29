@@ -1,5 +1,6 @@
 package com.droxx.rift
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -13,10 +14,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -51,6 +54,20 @@ class MainActivity : FlutterFragmentActivity() {
                     val bytes = call.arguments as? ByteArray ?: return@setMethodCallHandler result.success(null)
                     background(result) { compress(bytes) }
                 }
+                "writeImage" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    val ext = when (call.argument<String>("type")) {
+                        "image/png" -> "png"
+                        "image/jpeg" -> "jpg"
+                        "image/gif" -> "gif"
+                        else -> null
+                    }
+                    if (bytes == null || ext == null) return@setMethodCallHandler result.error("image", "Couldn't copy the image", null)
+                    background(result) {
+                        copyImage(cm, bytes, ext)
+                        null
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
@@ -68,6 +85,21 @@ class MainActivity : FlutterFragmentActivity() {
         val marks = Bundle().apply { putString(Intent.EXTRA_TEXT, chat) }
         val perApp = Bundle().apply { for (app in listOf("com.whatsapp", "com.whatsapp.w4b")) putBundle(app, marks) }
         startActivity(Intent.createChooser(send, null).putExtra(Intent.EXTRA_REPLACEMENT_EXTRAS, perApp))
+    }
+
+    /**
+     * The clipboard holds a link to the image, not the image, so it's kept in a file until the next
+     * copy. The name is new each time: apps may cache what a link pointed to.
+     */
+    private fun copyImage(cm: ClipboardManager, bytes: ByteArray, ext: String) {
+        val dir = File(cacheDir, "clipboard")
+        val old = dir.listFiles().orEmpty()
+        dir.mkdirs()
+        val file = File(dir, "image-${System.currentTimeMillis()}.$ext")
+        file.writeBytes(bytes)
+        val uri = FileProvider.getUriForFile(this, "$packageName.clipboard", file)
+        cm.setPrimaryClip(ClipData.newUri(contentResolver, "Image", uri))
+        for (f in old) if (f != file) f.delete()
     }
 
     /** When the clip was copied, which tells one copy from the next. */
@@ -133,3 +165,6 @@ class MainActivity : FlutterFragmentActivity() {
         private const val MAX_SIDE = 2048f
     }
 }
+
+/** Serves the copied image. Its own class, so it can't clash with a plugin's FileProvider. */
+class ClipboardImageProvider : FileProvider()
