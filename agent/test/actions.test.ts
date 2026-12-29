@@ -274,6 +274,17 @@ describe.runIf(posix)('Actions', () => {
     expect(() => actions.save({ name: 'x', kind: 'script', file: 'relative.sh' })).toThrow();
   });
 
+  it('one call sets the order and what is on Home', () => {
+    const { actions } = setup();
+    const [a, b, c] = ['A', 'B', 'C'].map((name) => actions.save(script('true', { name, pinned: name === 'A' })).id);
+    const d = actions.saveDraft({ name: 'D', script: 'true' }).id;
+    actions.reorder([c, a, b, d], [c, d]);
+    expect(actions.all().slice(0, 4).map((x) => [x.name, x.pinned])).toEqual([['C', true], ['A', false], ['B', false], ['D', false]]);
+    // The order alone leaves Home as it is.
+    actions.reorder([a, c]);
+    expect(actions.all().slice(0, 2).map((x) => [x.name, x.pinned])).toEqual([['A', false], ['C', true]]);
+  });
+
   it('reorders and deletes', async () => {
     const { actions, dir } = setup();
     const a = actions.save(script('true', { name: 'A' }));
@@ -354,6 +365,30 @@ describe.runIf(posix)('actions over the network', () => {
     expect((await post(ok.id, second)).status).toBe(401);
     for (let i = 0; i < 2; i++) await post(ok.id);
     expect((await post(ok.id, second)).status).toBe(429);
+    c.ws.close();
+  });
+
+  it('the widget can follow its own actions, and no others', async () => {
+    const pair = () => server.auth.claim(server.auth.newPairCode(), 'Phone 3')!;
+    const c = await client(pair().token);
+    const { token: widget } = await c.call('actions.widgetToken');
+    const state = (bearer: string | undefined, body: object = {}) =>
+      fetch(`http://127.0.0.1:${PORT}/actions/state`, { method: 'POST', headers: { 'x-forwarded-for': '100.64.0.9', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+    const mine = await c.call('actions.save', script('sleep 1; exit 3', { name: 'Private job', widget: true }));
+    const other = await c.call('actions.save', script('true'));
+    expect((await state(widget)).body.runs[mine.id]).toBeNull();
+    await c.call('actions.run', { id: mine.id });
+    const now = await state(widget);
+    expect(now.body.runs[mine.id]).toBe('running');
+    expect(now.body.runs).not.toHaveProperty(other.id);
+    // Waits for the end, and says only how it went.
+    const end = await state(widget, { id: mine.id, wait: 20 });
+    expect(end.body.runs[mine.id]).toBe('failed');
+    expect(JSON.stringify(end.body)).not.toContain('Private');
+    // It never runs anything, and takes the widget token only.
+    expect((await state(widget, { id: other.id, wait: 20 })).status).toBe(200);
+    expect(server.actions.get(other.id).run).toBeUndefined();
+    expect((await state(undefined)).status).toBe(401);
     c.ws.close();
   });
 

@@ -42,8 +42,8 @@ Future<void> runAction(BuildContext context, WidgetRef ref, RiftAction a) async 
 }
 
 (Color, String) runLabel(ActionRun? r) => switch (r?.state) {
-      'running' => (RiftColors.accentText, 'Running…'),
-      'done' => (RiftColors.added, 'Done${r!.endedAt != null ? ' · ${agoLabel(r.endedAt!)}' : ''}'),
+      'running' => (RiftColors.added, 'Running…'),
+      'done' => (RiftColors.textDim, 'Done${r!.endedAt != null ? ' · ${agoLabel(r.endedAt!)}' : ''}'),
       'failed' => (RiftColors.error, 'Failed${r!.endedAt != null ? ' · ${agoLabel(r.endedAt!)}' : ''}'),
       'stopped' => (RiftColors.textDim, 'Stopped'),
       _ => (RiftColors.textDim, 'Not run yet'),
@@ -183,7 +183,7 @@ class _ActionSheetViewState extends ConsumerState<ActionSheetView> {
       const Divider(height: 1),
       Expanded(
         child: lines.isEmpty
-            ? Center(child: Text(_lines == null ? 'Loading…' : 'No output', style: const TextStyle(color: RiftColors.textDim)))
+            ? Center(child: Text(_lines == null ? 'Loading…' : a.window ? 'Runs in a $terminalWord window on your ${Host.word}.\nIts output is there.' : 'No output', textAlign: TextAlign.center, style: const TextStyle(color: RiftColors.textDim)))
             : Stack(children: [
                 // Newest line in view, like a terminal; short output starts at the top.
                 Align(

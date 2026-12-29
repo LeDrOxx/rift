@@ -5,7 +5,7 @@ import WidgetKit
 
 /// Runs one tile's action on the computer, without opening Rift.
 struct RunActionIntent: AppIntent {
-  static let title: LocalizedStringResource = "Run Rift action"
+  static let title: LocalizedStringResource = "Run on your computer"
   static let isDiscoverable = false
   /// Running things on the computer needs an unlocked phone.
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -17,60 +17,109 @@ struct RunActionIntent: AppIntent {
 
   func perform() async throws -> some IntentResult {
     TileStatus.set(await WidgetClient.run(id), for: id)
+    if TileStatus.all()[id]?.mark == .running {
+      // Show the dot, then stay for as long as iOS lets a tap take: most scripts end within that.
+      WidgetCenter.shared.reloadTimelines(ofKind: WidgetStore.kind)
+      await WidgetClient.update(waitingFor: id, seconds: 15)
+    }
     return .result()
   }
 }
 
-/// The result of a tile's last tap, shown in place of its name for a while.
+/// How a tile's action is doing, and what to say about its last tap for a while.
 struct TileStatus: Codable {
-  var text: String
-  var failed: Bool
-  var at: Date
+  enum Mark: String, Codable { case running, done, failed }
 
-  /// Successes only flash; a failure stays long enough to be noticed.
-  var until: Date { at.addingTimeInterval(failed ? 600 : 5) }
+  /// Shown in place of the name.
+  var text: String?
+  var isProblem = false
+  var mark: Mark?
+  var at = Date.now
+
+  /// Results only flash; a problem stays long enough to be noticed.
+  var flashEnds: Date { at.addingTimeInterval(isProblem ? 600 : 5) }
+
+  /// What is left of it at `date`: running and failed stay until something changes.
+  func shown(at date: Date) -> TileStatus {
+    guard date >= flashEnds else { return self }
+    return TileStatus(mark: mark == .done ? nil : mark, at: at)
+  }
 
   private static let key = "status"
 
+  /// What the widget found out by itself.
   static func all() -> [String: TileStatus] {
     guard let data = UserDefaults.standard.data(forKey: key) else { return [:] }
     return (try? JSONDecoder().decode([String: TileStatus].self, from: data)) ?? [:]
   }
 
-  static func set(_ result: (text: String, failed: Bool), for id: String) {
-    var all = all().filter { $0.value.until > .now }
-    all[id] = TileStatus(text: result.text, failed: result.failed, at: .now)
+  static func set(_ status: TileStatus, for id: String) {
+    var all = all()
+    all[id] = status
     UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: key)
+  }
+
+  /// Each tile's status: the widget's own, or the app's where that is newer.
+  static func current(_ config: WidgetConfig) -> [String: TileStatus] {
+    let own = all()
+    let written = Date(timeIntervalSince1970: (config.at ?? 0) / 1000)
+    return Dictionary(config.tiles.map { tile in
+      if let mine = own[tile.id], mine.at > written { return (tile.id, mine) }
+      return (tile.id, TileStatus(mark: tile.run.flatMap { Mark(rawValue: $0) }, at: written))
+    }, uniquingKeysWith: { $1 })
   }
 }
 
 enum WidgetClient {
-  static func run(_ id: String) async -> (text: String, failed: Bool) {
-    guard let config = WidgetStore.load(), let url = URL(string: config.url) else { return ("Open Rift", true) }
+  static func run(_ id: String) async -> TileStatus {
+    func problem(_ text: String) -> TileStatus { TileStatus(text: text, isProblem: true) }
+    guard let config = WidgetStore.load() else { return problem("Open Rift") }
     do {
-      let body = try JSONSerialization.data(withJSONObject: ["id": id])
       // Sent once, never retried: the computer may have run it even if the answer got lost.
-      let (status, data) = try await post(url, config, body)
+      let (status, reply) = try await post(config, "run", ["id": id], timeout: 12)  // answered within 6 s
       switch status {
       case 200:
-        let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        switch reply?["state"] as? String {
+        switch reply["state"] as? String {
         // Controls say what they left behind ("Muted").
-        case "done": return (reply?["result"] as? String ?? "Done", false)
-        case "running": return ("Started", false)
-        case "stopped": return ("Stopped", false)
-        default: return ("Failed", true)
+        case "done":
+          if let result = reply["result"] as? String { return TileStatus(text: result) }
+          return TileStatus(mark: .done)
+        case "running": return TileStatus(mark: .running)
+        case "stopped": return TileStatus()
+        default: return TileStatus(mark: .failed)
         }
-      case 429: return ("Wait a minute", true)
-      default: return ("Open Rift", true)
+      case 429: return problem("Wait a minute")
+      default: return problem("Open Rift")
       }
     } catch {
-      return ("Offline", true)
+      return problem("Offline")
     }
   }
 
-  private static func post(_ url: URL, _ config: WidgetConfig, _ body: Data) async throws -> (Int, Data) {
-    let timeout: TimeInterval = 12  // the agent answers within 6 s
+  /// Asks the computer how the tiles' actions are doing, once `id` ended or after `seconds`.
+  static func update(waitingFor id: String?, seconds: Int) async {
+    guard let config = WidgetStore.load() else { return }
+    var body: [String: Any] = ["wait": seconds]
+    if let id { body["id"] = id }
+    // Offline: a running action keeps its dot until the computer can be asked.
+    guard let (status, reply) = try? await post(config, "state", body, timeout: TimeInterval(seconds) + 6) else { return }
+    let runs = status == 200 ? reply["runs"] as? [String: Any] ?? [:] : [:]
+    for (id, was) in TileStatus.current(config) where was.mark != .done {
+      var mark = (runs[id] as? String).flatMap { TileStatus.Mark(rawValue: $0) }
+      if mark == .done && was.mark != .running { mark = nil }
+      if mark != was.mark { TileStatus.set(TileStatus(mark: mark), for: id) }
+    }
+  }
+
+  private static func post(_ config: WidgetConfig, _ what: String, _ body: [String: Any], timeout: TimeInterval) async throws -> (Int, [String: Any]) {
+    // The address the app gives ends in /actions/run.
+    guard let url = URL(string: config.url)?.deletingLastPathComponent().appendingPathComponent(what) else { throw URLError(.badURL) }
+    let json = try JSONSerialization.data(withJSONObject: body)
+    let (status, data) = try await send(url, config, json, timeout)
+    return (status, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
+  }
+
+  private static func send(_ url: URL, _ config: WidgetConfig, _ body: Data, _ timeout: TimeInterval) async throws -> (Int, Data) {
     // By Tailscale IP when it's known, like the app: the name may not resolve outside of it.
     if let ip = config.ip, let host = url.host {
       return try await DirectPost.send(host: host, ip: ip, path: url.path, token: config.token, body: body, timeout: timeout)
@@ -154,19 +203,33 @@ struct Provider: TimelineProvider {
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
-    let tiles = WidgetStore.load()?.tiles ?? []
-    let status = TileStatus.all().filter { $0.value.until > .now }
-    // One entry now, and one each time a result has been shown long enough.
-    let dates = [Date.now] + Set(status.values.map(\.until)).sorted()
-    let entries = dates.map { d in Entry(date: d, tiles: tiles, status: status.filter { $0.value.until > d }) }
-    completion(Timeline(entries: entries, policy: .never))
+    Task {
+      var running = Self.running()
+      if !running.isEmpty {
+        await WidgetClient.update(waitingFor: nil, seconds: 0)
+        running = Self.running()
+      }
+      let config = WidgetStore.load()
+      let status = config.map(TileStatus.current) ?? [:]
+      let now = Date.now
+      // One entry now, and one each time a result has been shown long enough.
+      let dates = [now] + Set(status.values.map(\.flashEnds)).filter { $0 > now }.sorted()
+      let entries = dates.map { d in Entry(date: d, tiles: config?.tiles ?? [], status: status.mapValues { $0.shown(at: d) }) }
+      // iOS decides when it really asks again; a long job doesn't need it often.
+      let next = running.map { now.timeIntervalSince($0.at) < 600 ? 60.0 : 900.0 }.min()
+      completion(Timeline(entries: entries, policy: next.map { .after(now.addingTimeInterval($0)) } ?? .never))
+    }
+  }
+
+  private static func running() -> [TileStatus] {
+    WidgetStore.load().map { TileStatus.current($0).values.filter { $0.mark == .running } } ?? []
   }
 
   static let samples = [
-    WidgetConfig.Tile(id: "1", name: "Lock", icon: "lock", open: false),
-    WidgetConfig.Tile(id: "2", name: "Display off", icon: "monitor", open: false),
-    WidgetConfig.Tile(id: "3", name: "Mute", icon: "volume-off", open: false),
-    WidgetConfig.Tile(id: "4", name: "Backup", icon: "cloud-upload", open: false),
+    WidgetConfig.Tile(id: "1", name: "Lock", icon: "lock", open: false, run: nil),
+    WidgetConfig.Tile(id: "2", name: "Display off", icon: "monitor", open: false, run: nil),
+    WidgetConfig.Tile(id: "3", name: "Mute", icon: "volume-off", open: false, run: nil),
+    WidgetConfig.Tile(id: "4", name: "Backup", icon: "cloud-upload", open: false, run: nil),
   ]
 }
 
@@ -189,14 +252,24 @@ struct TileView: View {
       Image(tile.icon).resizable().renderingMode(.template).frame(width: 24, height: 24)
         .foregroundStyle(Palette.icon).widgetAccentable()
       Text(status?.text ?? tile.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-        .foregroundStyle(status.map { $0.failed ? Palette.error : Palette.ok } ?? Palette.text)
+        .foregroundStyle(status?.text == nil ? Palette.text : status?.isProblem == true ? Palette.error : Palette.ok)
         .invalidatableContent()
     }
     .padding(4)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Palette.tile, in: RoundedRectangle(cornerRadius: 14))
+    .overlay(alignment: .topTrailing) { mark.padding(8) }
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(status.map { "\(tile.name), \($0.text)" } ?? tile.name)
+    .accessibilityLabel([tile.name, status?.text ?? status?.mark?.rawValue].compactMap { $0 }.joined(separator: ", "))
+  }
+
+  @ViewBuilder private var mark: some View {
+    switch status?.mark {
+    case .running: Circle().fill(Palette.ok).frame(width: 7, height: 7)
+    case .failed: Circle().fill(Palette.error).frame(width: 7, height: 7)
+    case .done: Image("check").resizable().renderingMode(.template).frame(width: 13, height: 13).foregroundStyle(Palette.ok)
+    case nil: EmptyView()
+    }
   }
 }
 
@@ -247,8 +320,8 @@ struct ActionsView: View {
 struct RiftWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: WidgetStore.kind, provider: Provider()) { ActionsView(entry: $0) }
-      .configurationDisplayName("Actions")
-      .description("Run actions on your computer.")
+      .configurationDisplayName("Run on your computer")
+      .description("One-tap controls and scripts on your Mac or PC.")
       .supportedFamilies([.systemSmall, .systemMedium])
       .contentMarginsDisabled()
   }

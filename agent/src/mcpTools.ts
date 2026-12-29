@@ -130,18 +130,19 @@ export function riftMcpServer(deps: McpDeps) {
         ),
         tool(
           'save_action',
-          `Propose a Rift action: a ${scriptShell()} script the user can run from their phone with one tap. It is saved as a draft they must review before it can run. It runs without a terminal or keyboard input. Pass id only to change a draft.`,
+          `Propose a Rift action: a ${scriptShell()} script the user can run from their phone with one tap. It is saved as a draft they must review before it can run. It runs without a terminal or keyboard input, unless window is set. Pass id only to change a draft.`,
           {
             id: z.string().optional(),
             name: z.string().describe('Short label for a tile'),
             script: z.string(),
             cwd: z.string().optional().describe('Working folder (default: home)'),
             timeout_sec: z.number().int().optional().describe('Stops the script after this long. Leave out for no limit'),
+            window: z.boolean().optional().describe("Run it in a terminal window on the computer's screen, where someone there can watch and type. Its output then isn't shown in Rift"),
             confirm: z.boolean().optional().describe('Ask before each run; set it for anything destructive'),
           },
           async ({ timeout_sec, ...p }) => {
             const a = deps.actions.saveDraft({ ...p, timeoutSec: timeout_sec });
-            return text(`Saved draft "${a.name}" (${a.id}). The user has to review it under Actions in Rift before it can run.`);
+            return text(`Saved draft "${a.name}" (${a.id}). The user has to review it in Rift before it can run.`);
           },
         ),
         tool(

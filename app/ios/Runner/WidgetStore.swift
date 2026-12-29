@@ -9,6 +9,8 @@ struct WidgetConfig: Codable {
     let icon: String
     /// Opens Rift instead of running on its own.
     let open: Bool
+    /// `running` or `failed`, when the app last knew.
+    let run: String?
   }
 
   let url: String
@@ -16,6 +18,8 @@ struct WidgetConfig: Codable {
   let ip: String?
   let token: String
   let tiles: [Tile]
+  /// When the app wrote this, in ms.
+  let at: Double?
 }
 
 /// Shared by the app and the widget (compiled into both) through a keychain access group: it holds

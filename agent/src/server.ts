@@ -49,6 +49,8 @@ export { AGENT_VERSION };
 const MAX_WATCHERS = 5;
 /** How long a widget tap waits for the result before it answers "running" (Android gives it 10 s). */
 const WIDGET_WAIT_MS = 6_000;
+/** The longest it may wait for a running action to end. */
+const WIDGET_MAX_WAIT_S = 25;
 /** Browser "project" key for the preview self-test page; never a real path, never published. */
 const SELF_TEST = '\u0000rift-self-test';
 
@@ -169,8 +171,8 @@ export class RiftServer {
         res.end(JSON.stringify({ ok: true, version: AGENT_VERSION, protocol: PROTOCOL_VERSION }));
         return;
       }
-      if (req.url === '/actions/run' && req.method === 'POST') {
-        void this.widgetRun(req, res);
+      if ((req.url === '/actions/run' || req.url === '/actions/state') && req.method === 'POST') {
+        void this.widgetCall(req.url === '/actions/run' ? 'run' : 'state', req, res);
         return;
       }
       res.writeHead(404).end();
@@ -311,11 +313,12 @@ export class RiftServer {
   }
 
   /**
-   * `POST /actions/run {id}` for the phone's home screen widget, which can't keep a WebSocket open.
-   * Takes the widget token only, and runs only actions marked for the widget that don't ask first.
+   * The phone's home screen widget, which can't keep a WebSocket open: `POST /actions/run {id}`, and
+   * `POST /actions/state {id?,wait?}` to follow what still runs. Takes the widget token only, runs
+   * only actions marked for the widget that don't ask first, and tells nothing about any other.
    * Needing an Authorization header also keeps web pages from calling it (no CORS answer).
    */
-  private async widgetRun(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  private async widgetCall(what: 'run' | 'state', req: IncomingMessage, res: ServerResponse): Promise<void> {
     const reply = (status: number, body: unknown) => {
       if (res.headersSent) return;
       res.writeHead(status, { 'content-type': 'application/json', connection: 'close' });
@@ -336,11 +339,17 @@ export class RiftServer {
         body += chunk;
         if (body.length > 4096) return reply(413, { code: 'TOO_LARGE', message: 'Request too large' });
       }
-      let id: unknown;
+      let id: unknown, wait: unknown;
       try {
-        id = JSON.parse(body)?.id;
+        ({ id, wait } = JSON.parse(body) ?? {});
       } catch {
         return reply(400, { code: 'PARSE', message: 'Bad JSON' });
+      }
+      if (what === 'state') {
+        const shown = () => this.actions.all().filter((a) => a.widget && !a.draft);
+        const followed = shown().find((a) => a.id === id);
+        if (followed && typeof wait === 'number' && wait > 0) await this.actions.settled(followed.id, Math.min(wait, WIDGET_MAX_WAIT_S) * 1000);
+        return reply(200, { runs: Object.fromEntries(shown().map((a) => [a.id, a.run?.state ?? null])) });
       }
       const a = this.actions.run(id, { viaWidget: true });
       const run = await this.actions.settled(a.id, WIDGET_WAIT_MS);
@@ -589,7 +598,7 @@ export class RiftServer {
         return { ok: true };
       },
       'actions.reorder': (p) => {
-        this.actions.reorder(p.ids);
+        this.actions.reorder(p.ids, p.pinned);
         return { ok: true };
       },
       'actions.run': (p) => this.actions.run(p.id, { confirmed: p.confirmed === true, ...(typeof p.on === 'boolean' ? { on: p.on } : {}) }),

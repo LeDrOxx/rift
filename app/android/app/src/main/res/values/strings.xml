@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_name">Rift actions</string>
-    <string name="widget_description">Run actions on your computer</string>
+    <string name="widget_name">Run on your computer</string>
+    <string name="widget_description">One-tap controls and scripts on your Mac or PC</string>
     <string name="widget_empty">Open Rift, edit an action and turn on “Show in the home screen widget”.</string>
 </resources>

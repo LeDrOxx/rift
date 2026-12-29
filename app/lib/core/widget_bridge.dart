@@ -29,11 +29,15 @@ class WidgetBridge {
   /// Issued once per launch, so opening Rift always repairs a widget whose token stopped working.
   ({String host, String token})? _token;
 
-  /// Tiles only open Rift when the app is locked or the action asks first. Pure, for tests.
+  /// Tiles only open Rift when the app is locked or the action asks first. `run` is what the tile marks:
+  /// a script that is running, or anything that failed. Pure, for tests.
   static List<Map<String, Object?>> tiles(List<RiftAction> actions, {required bool locked}) => [
         for (final a in actions.where((a) => a.widget && !a.draft).take(8))
-          {'id': a.id, 'name': a.name, 'icon': actionIcons.containsKey(a.icon) ? a.icon : 'bolt', 'open': locked || a.confirm},
+          {'id': a.id, 'name': a.name, 'icon': actionIcons.containsKey(a.icon) ? a.icon : 'bolt', 'open': locked || a.confirm, 'run': ?_mark(a)},
       ];
+
+  /// Controls are over before a widget could show them running.
+  static String? _mark(RiftAction a) => switch (a.run?.state) { 'failed' => 'failed', 'running' when a.kind != 'control' => 'running', _ => null };
 
   /// Safe to call often: runs one at a time and only sends changes.
   Future<void> sync() => _busy = _busy.then((_) => _sync()).catchError((_) {
@@ -59,9 +63,11 @@ class WidgetBridge {
     }
     // The IP the app itself connects to; a local agent (simulator testing) has no use for it.
     final ip = wsUri(p.host).scheme == 'wss' ? c.ip : null;
-    final json = jsonEncode({'url': _httpUrl(p.host), 'ip': ?ip, 'token': t.token, 'tiles': list});
+    final config = {'url': _httpUrl(p.host), 'ip': ?ip, 'token': t.token, 'tiles': list};
+    final json = jsonEncode(config);
     if (json == _sent) return;
-    await _channel.invokeMethod<void>('save', json);
+    // `at`: the widget keeps what it learned by itself later than this.
+    await _channel.invokeMethod<void>('save', jsonEncode({...config, 'at': DateTime.now().millisecondsSinceEpoch}));
     _sent = json;
   }
 
