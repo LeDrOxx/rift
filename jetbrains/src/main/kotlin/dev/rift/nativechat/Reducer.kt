@@ -218,6 +218,7 @@ class Reducer(
                     it.endedAt = System.currentTimeMillis()
                     it.output = d.get("output")?.asString
                     it.isError = d.get("isError")?.asBoolean ?: false
+                    it.shots = parseSent(d.getAsJsonArray("attachments"))
                     it.done = true
                     if (d.has("patch")) it.patch = d.getAsJsonObject("patch")?.let { parsePatch(it) }
                 }
@@ -327,7 +328,8 @@ class Reducer(
                                     initialDone = true,
                                     initialPatch = m.getAsJsonObject("patch")?.let { parsePatch(it) },
                                     initialFiles = parsePatches(m.getAsJsonArray("changed")),
-                                    initialMoreFiles = m.get("more")?.asInt ?: 0
+                                    initialMoreFiles = m.get("more")?.asInt ?: 0,
+                                    initialShots = parseSent(m.getAsJsonArray("attachments"))
                                 )
                             )
                         } else {
@@ -852,6 +854,19 @@ class Reducer(
             usedPercent = w.get("usedPercent")?.asDouble ?: 0.0,
             resetsAt = w.get("resetsAt")?.asLong
         )
+
+    /** Attachment refs of a tool result; the bytes come from `session.attachment`. */
+    private fun parseSent(arr: JsonArray?): List<SentAttachment> =
+        arr?.mapNotNull { e ->
+            val a = e.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+            SentAttachment(
+                ref = a.get("ref")?.asString ?: return@mapNotNull null,
+                kind = a.get("kind")?.asString ?: "image",
+                name = a.get("name")?.asString ?: "Image",
+                mediaType = a.get("mediaType")?.asString ?: "",
+                size = a.get("size")?.asLong ?: 0L
+            )
+        } ?: emptyList()
 
     private fun parseAttachment(a: JsonObject): Attachment =
         Attachment(

@@ -2,11 +2,15 @@
 
 package dev.rift.nativechat
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +36,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -42,7 +50,12 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.project.Project
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.util.Base64
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.TextStyle
 import com.intellij.icons.AllIcons
@@ -132,13 +145,15 @@ fun sentThumb(
     onOpen: () -> Unit,
     reducer: Reducer
 ) {
-    var loaded by remember { mutableStateOf(false) }
-    var broken by remember { mutableStateOf(false) }
+    var bitmap by remember(a.ref) { mutableStateOf<ImageBitmap?>(null) }
+    var broken by remember(a.ref) { mutableStateOf(false) }
 
     LaunchedEffect(a.ref) {
         try {
-            reducer.sentImageUrl(a)
-            loaded = true
+            val data = reducer.sentImageUrl(a).substringAfter("base64,")
+            bitmap = withContext(Dispatchers.IO) { loadImageBitmap(ByteArrayInputStream(Base64.getDecoder().decode(data))) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             broken = true
         }
@@ -153,16 +168,41 @@ fun sentThumb(
             .clickable { onOpen() },
         contentAlignment = Alignment.Center
     ) {
-        if (broken) {
-            Text("broken", fontSize = 10.sp, color = Color.Gray)
-        } else if (!loaded) {
-            Text("...", fontSize = 10.sp, color = Color.Gray)
+        val shown = bitmap
+        if (shown != null) {
+            Image(
+                bitmap = shown,
+                contentDescription = a.name,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.Medium,
+                modifier = Modifier.size(64.dp)
+            )
+        } else if (broken) {
+            IdeIcon(AllIcons.FileTypes.Image, tint = Color.Gray, size = 16.dp)
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IdeIcon(AllIcons.FileTypes.Image, size = 12.dp)
-                Spacer(Modifier.width(4.dp))
-                Text(a.name.take(6), fontSize = 10.sp)
-            }
+            Text("...", fontSize = 10.sp, color = Color.Gray)
+        }
+    }
+}
+
+/** Small thumbnails of the images a tool returned, under its row; click to enlarge. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun toolShots(item: Item, reducer: Reducer, project: Project?) {
+    if (item.shots.isEmpty()) return
+    val path = item.data.get("file_path")?.takeIf { it.isJsonPrimitive }?.asString
+    val shots = if (item.shots.size == 1 && !path.isNullOrEmpty()) {
+        listOf(item.shots[0].copy(name = path.substringAfterLast('/').substringAfterLast('\\')))
+    } else item.shots
+    FlowRow(
+        modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        shots.forEachIndexed { i, shot ->
+            sentThumb(shot, onOpen = {
+                openLightbox(project, shots, i, reducer.scope) { reducer.sentImageUrl(it) }
+            }, reducer = reducer)
         }
     }
 }
@@ -1036,13 +1076,10 @@ fun buildItem(
             }
         }
         "tool" -> {
-            if (isSubagentTool(item.text) && item.children.isNotEmpty()) {
-                Column {
-                    toolCard(item, reducer.rpc)
-                    SubagentSteps(item)
-                }
-            } else {
+            Column {
                 toolCard(item, reducer.rpc)
+                toolShots(item, reducer, project)
+                if (isSubagentTool(item.text) && item.children.isNotEmpty()) SubagentSteps(item)
             }
         }
         "permission" -> {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.10
+
+- Screenshots and images Claude looks at while working show as small thumbnails under the step. Click one to see it full size.
+
 ## 0.2.9
 
 - Images Claude puts in a reply now show, including temporary screenshots. Click one to enlarge it.

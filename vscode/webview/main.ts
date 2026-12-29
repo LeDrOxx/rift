@@ -136,6 +136,8 @@ interface Item {
   /** Bash: files the command changed (`tool.files`), and how many more weren't sent. */
   files?: Patch[];
   moreFiles?: number;
+  /** Images the tool returned: a screenshot, an image file Claude read. */
+  shots?: SentAttachment[];
   /** Task/Agent: the subagent's own tool calls (live only), and when the call started/ended. */
   children?: Item[];
   startedAt?: number;
@@ -1112,7 +1114,7 @@ function sentThumb(a: SentAttachment, onOpen: () => void): HTMLElement {
   img.alt = a.name;
   t.append(img);
   t.onclick = onOpen;
-  sentImageUrl(a).then(
+  thumbLoads.set(t, () => sentImageUrl(a).then(
     (url) => {
       img.src = url;
       t.classList.remove('loading');
@@ -1121,8 +1123,32 @@ function sentThumb(a: SentAttachment, onOpen: () => void): HTMLElement {
       t.classList.replace('loading', 'broken');
       t.title = `${a.name} (unavailable)`;
     },
-  );
+  ));
+  thumbSeen.observe(t);
   return t;
+}
+
+/** Thumbnails load when they come near the screen: a long chat can hold hundreds of screenshots. */
+const thumbLoads = new WeakMap<Element, () => void>();
+const thumbSeen = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    thumbSeen.unobserve(e.target);
+    thumbLoads.get(e.target)?.();
+  }
+}, { rootMargin: '400px' });
+
+/** A tool row with small thumbnails of the images the tool returned below it; click to enlarge. */
+function withShots(card: HTMLElement, it: Item): HTMLElement {
+  if (!it.shots?.length) return card;
+  const path = it.data?.file_path;
+  const shots = it.shots.map((a) => (it.shots!.length === 1 && typeof path === 'string' && path ? { ...a, name: baseName(path) } : a));
+  const boxed = shots.map((a) => ({ name: a.name, url: () => sentImageUrl(a) }));
+  const wrap = el('div', 'bash-wrap');
+  const row = el('div', 'shots');
+  shots.forEach((a, i) => row.append(sentThumb(a, () => openLightbox(boxed, i))));
+  wrap.append(card, row);
+  return wrap;
 }
 
 /** PDFs and text files from the phone; the extension opens them (editor tab / system viewer). */
@@ -1609,7 +1635,7 @@ function buildItem(it: Item): HTMLElement {
       return row;
     }
     case 'tool':
-      return isSubagentTool(it.text) && it.children?.length ? subagentRow(it) : toolCard(it);
+      return withShots(isSubagentTool(it.text) && it.children?.length ? subagentRow(it) : toolCard(it), it);
     case 'permission':
       return permissionCard(it);
     case 'question':
@@ -2572,6 +2598,7 @@ function apply(ev: any): void {
         it.done = true;
         it.endedAt = Date.now();
         if (d.patch) it.patch = d.patch;
+        it.shots = d.attachments;
         renderItem(sub ? sub.parent : it);
       }
       break;
@@ -2645,7 +2672,7 @@ async function loadSession(summary: any): Promise<void> {
     if (load !== loads) return;
     if (t.length) {
       for (const m of t) {
-        if (m.kind === 'tool') add({ kind: 'tool', id: m.id, text: m.name, data: m.input ?? {}, output: m.output, isError: m.isError, done: true, patch: m.patch, files: m.changed, moreFiles: m.more });
+        if (m.kind === 'tool') add({ kind: 'tool', id: m.id, text: m.name, data: m.input ?? {}, output: m.output, isError: m.isError, done: true, patch: m.patch, files: m.changed, moreFiles: m.more, shots: m.attachments });
         else add({ kind: m.kind, text: m.text ?? '', data: { files: m.files, images: m.images, uploads: m.uploads, attachments: m.attachments } });
       }
     } else {

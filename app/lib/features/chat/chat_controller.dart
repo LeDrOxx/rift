@@ -29,6 +29,8 @@ class ChatItem {
   /// Bash: files the command changed (`tool.files`), and how many more weren't sent.
   List<FilePatch> files = const [];
   int moreFiles = 0;
+  /// Images the tool returned (a screenshot, an image file Claude read), as attachment refs.
+  List images = const [];
   /// Task/Agent: the subagent's own tool calls, live only.
   final children = <ChatItem>[];
   /// When this item arrived live (for a subagent's elapsed time); `endedAt` when its result came.
@@ -286,6 +288,7 @@ class ChatController extends ChangeNotifier {
               ..patch = FilePatch.tryParse(m['patch'])
               ..files = [for (final f in (m['changed'] as List? ?? const [])) ?FilePatch.tryParse(f)]
               ..moreFiles = (m['more'] as num?)?.toInt() ?? 0
+              ..images = m['attachments'] as List? ?? const []
               ..done = true;
             for (final f in it.files) {
               _notePath(f.path);
@@ -388,6 +391,7 @@ class ChatController extends ChangeNotifier {
         if (it != null) {
           it.output = d['output'] as String?;
           it.isError = d['isError'] == true;
+          it.images = d['attachments'] as List? ?? const [];
           it.done = true;
           it.endedAt = DateTime.now();
           final p = FilePatch.tryParse(d['patch']);
