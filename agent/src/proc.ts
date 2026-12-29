@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcess, type ExecFileOptions, type SpawnOptions } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
+import type { Readable } from 'node:stream';
 import { delimiter, dirname, extname, isAbsolute, join } from 'node:path';
 
 export const IS_WIN = process.platform === 'win32';
@@ -84,6 +85,48 @@ export async function stopChild(child: ChildProcess | undefined | null, graceMs 
       resolve();
     });
     killTree(child);
+  });
+}
+
+/** Signals a process started with `detached: true` and everything in its process group. */
+export function killGroup(pid: number, signal: NodeJS.Signals): void {
+  if (IS_WIN) {
+    // No process groups on Windows: taskkill /T walks the tree (npm → node → vite …).
+    execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => undefined);
+    return;
+  }
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+/** Calls `onLine` for each line of a stream (\n, \r\n or \r). Very long unfinished lines are cut at 64 KB. */
+export function readLines(stream: Readable, onLine: (line: string) => void): void {
+  let buf = '';
+  stream.setEncoding('utf8');
+  stream.on('data', (chunk: string) => {
+    buf += chunk;
+    let nl: number;
+    while ((nl = buf.search(/\r?\n|\r/)) >= 0) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + (buf[nl] === '\r' && buf[nl + 1] === '\n' ? 2 : 1));
+      onLine(line);
+    }
+    if (buf.length > 64 * 1024) {
+      onLine(buf);
+      buf = '';
+    }
+  });
+  // Output that didn't end with a newline (`printf done`).
+  stream.on('end', () => {
+    if (buf) onLine(buf);
+    buf = '';
   });
 }
 

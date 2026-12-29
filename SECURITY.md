@@ -25,6 +25,7 @@ Especially useful:
 - opening a project outside the allowed folders, including through symlinks
 - running commands through crafted project files, file names or messages
 - the agent listening on anything other than `127.0.0.1`
+- running an action through the widget route that isn't marked for the widget, asks first, or is an unreviewed draft
 - code, commands or file paths leaking into notifications
 
 Expected behavior, not a vulnerability:

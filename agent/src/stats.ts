@@ -1,9 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { cpus } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { RIFT_DIR } from './config.js';
+import { join } from 'node:path';
+import { buildHelper, helperPath } from './nativeHelper.js';
 import { IS_MAC, IS_WIN, killTree, run } from './proc.js';
 
 export interface BatteryInfo {
@@ -177,24 +176,11 @@ function linuxTemp(): TempInfo | null {
   }
 }
 
-/** The one background build of the helper in a dev checkout (never retried this run). */
-let helperBuild: Promise<unknown> | undefined;
-
-/** Where the macOS sensor helper is: next to the packaged runtime, or built into ~/.rift/bin. */
+/** Where the macOS sensor helper is; undefined while a dev checkout is still building it. */
 function sensorHelper(): string | undefined {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [join(here, '..', 'bin', 'rift-sensors'), join(RIFT_DIR, 'bin', 'rift-sensors')];
-  const found = candidates.find((p) => existsSync(p));
-  if (found) return found;
-  // Dev checkout: compile once with the Swift toolchain (Xcode or its command-line tools).
-  const src = join(here, '..', 'native', 'rift-sensors.swift');
-  if (helperBuild || !existsSync(src) || !existsSync('/usr/bin/swiftc')) return undefined;
-  const out = join(RIFT_DIR, 'bin', 'rift-sensors');
-  const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
-  helperBuild = run('/bin/mkdir', ['-p', join(RIFT_DIR, 'bin')])
-    .then(() => run('/usr/bin/swiftc', ['-O', '-target', `${arch}-apple-macos13`, src, '-o', out], { timeout: 180_000 }))
-    .catch(() => undefined);
-  return undefined;
+  const found = helperPath('rift-sensors');
+  if (!found) void buildHelper('rift-sensors');
+  return found;
 }
 
 let winTempTried = false;

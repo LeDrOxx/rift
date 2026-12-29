@@ -39,7 +39,25 @@
   const conns = fresh ? [] : [{ id: 'c1', client: 'phone', deviceId: 'd1', deviceName: 'Pixel 9', connectedAt: Date.now() - 6e4, viaTailnet: true, rttMs: 38, foreground: true }];
   let frames = 0;
   const preview = { web: { ok: true, target: 'web', device: 'Rift test page', frames: 122, keyframes: 6, rtpPackets: 1487, kb: 1572, width: 592, height: 1280, startMs: 23, inputOk: true, at: Date.now() - 6e5 } };
+  const act = (id, name, icon, extra) => ({ id, name, icon, kind: 'script', timeoutSec: 600, confirm: false, pinned: true, widget: false, ...extra });
+  let actions = fresh ? [] : [
+    act('a1', 'Lock', 'lock', { kind: 'control', control: 'lock', widget: true, run: { state: 'done', startedAt: Date.now() - 6e5, endedAt: Date.now() - 6e5 } }),
+    act('a5', 'Mute', 'volume-off', { kind: 'control', control: 'mute', run: { state: 'done', startedAt: Date.now() - 6e5, endedAt: Date.now() - 6e5 } }),
+    act('a2', 'Clean Docker', 'trash', { script: 'docker system prune -f\necho "Done"', run: { state: 'failed', startedAt: Date.now() - 9e6, endedAt: Date.now() - 9e6, error: 'Exit code 1' } }),
+    act('a3', 'Back up photos', 'cloud-upload', { script: 'rsync -a ~/Pictures /Volumes/Backup', confirm: true, run: { state: 'running', startedAt: Date.now() - 4e3 } }),
+    act('a4', 'Clear caches', 'broom', { script: 'rm -rf ~/Library/Caches/example', pinned: false, draft: true }),
+  ];
+  let muted = true;
   window.rift = {
+    actions: async () => ({ actions, state: { muted, volume: 40, locked: false, displayOff: false }, controls: ['lock', 'displayOff', 'sleep', 'volume', 'mute', 'openApp', 'openUrl', 'restart', 'shutdown'], shell: 'zsh', shortcuts: true }),
+    saveAction: async (a) => { const id = a.id ?? 'a' + Date.now(); const next = { ...act(id, '', 'terminal'), ...actions.find((x) => x.id === id), ...a, id }; if (a.draft === false) delete next.draft; actions = actions.some((x) => x.id === id) ? actions.map((x) => (x.id === id ? next : x)) : [...actions, next]; return next; },
+    deleteAction: async (id) => { actions = actions.filter((a) => a.id !== id); return true; },
+    runAction: async (id, on) => { if (on !== undefined) muted = on; actions = actions.map((a) => (a.id === id ? { ...a, run: { state: 'running', startedAt: Date.now() } } : a)); setTimeout(() => { actions = actions.map((a) => (a.id === id ? { ...a, run: { ...a.run, state: 'done', endedAt: Date.now() } } : a)); }, 2500); return true; },
+    stopAction: async (id) => { actions = actions.map((a) => (a.id === id ? { ...a, run: { ...a.run, state: 'stopped', endedAt: Date.now() } } : a)); },
+    actionLog: async (id) => ({ lines: ['step 1', 'step 2'], run: actions.find((a) => a.id === id)?.run }),
+    installedApps: async () => [{ id: 'com.apple.Safari', name: 'Safari' }, { id: 'com.apple.Music', name: 'Music' }],
+    appleShortcuts: async () => ['Morning', 'Focus on'],
+    pickActionFolder: async () => '/Users/you/project',
     app: async () => ({ version: '0.1.0', platform: 'darwin', computer: 'Mac' }),
     agent: async () => agent,
     agentAction: async (a) => { agent = { ...agent, state: a === 'stop' ? 'stopped' : 'running' }; subs.agent.forEach((f) => f(agent)); return agent; },

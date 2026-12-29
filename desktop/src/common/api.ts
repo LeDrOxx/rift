@@ -140,6 +140,50 @@ export type UpdateState =
   | { state: 'ready'; version: string }
   | { state: 'error'; message: string };
 
+/** A saved action (agent/src/actions.ts). */
+export interface Action {
+  id: string;
+  name: string;
+  icon: string;
+  kind: 'control' | 'script' | 'shortcut';
+  control?: string;
+  arg?: string;
+  script?: string;
+  shortcut?: string;
+  cwd?: string;
+  timeoutSec: number;
+  confirm: boolean;
+  pinned: boolean;
+  widget: boolean;
+  draft?: boolean;
+  run?: ActionRun;
+}
+
+export interface ActionRun {
+  state: 'running' | 'done' | 'failed' | 'stopped';
+  startedAt: number;
+  endedAt?: number;
+  error?: string;
+}
+
+/** Sound, lock and display now; a field is missing when the computer can't tell. */
+export interface ControlState {
+  muted?: boolean;
+  volume?: number;
+  locked?: boolean;
+  displayOff?: boolean;
+}
+
+export interface ActionList {
+  actions: Action[];
+  /** Missing from agents before 0.3.8. */
+  state?: ControlState;
+  /** Built-in controls this computer supports. */
+  controls: string[];
+  shell: 'zsh' | 'bash' | 'powershell';
+  shortcuts: boolean;
+}
+
 export interface Settings {
   launchAtLogin: boolean;
   previewMode?: 'mobile' | 'web' | 'both';
@@ -188,6 +232,18 @@ export interface RiftApi {
   onAgent(cb: (a: AgentInfo) => void): () => void;
   /** Main asks the renderer to show a view (tray menu items). */
   onNavigate(cb: (view: string) => void): () => void;
+  actions(): Promise<ActionList>;
+  saveAction(a: Partial<Action>): Promise<Action>;
+  /** Asks first; false when the user cancels. */
+  deleteAction(id: string): Promise<boolean>;
+  /** Asks first when the action wants that; false when the user cancels. `on`: the state Mute should end up in. */
+  runAction(id: string, on?: boolean): Promise<boolean>;
+  stopAction(id: string): Promise<void>;
+  actionLog(id: string): Promise<{ lines: string[]; run?: ActionRun }>;
+  installedApps(): Promise<{ id: string; name: string }[]>;
+  appleShortcuts(): Promise<string[]>;
+  /** Folder dialog for a script; the folder becomes one of Rift's allowed folders. */
+  pickActionFolder(): Promise<string | undefined>;
   chats(): Promise<FreeChat[]>;
   openChat(sessionId?: string): Promise<void>;
   continueInTerminal(sessionId: string, sdkSessionId: string): Promise<void>;

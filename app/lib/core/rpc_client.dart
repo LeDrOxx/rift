@@ -15,17 +15,16 @@ import 'host.dart';
 const protocolVersion = 1;
 
 /// wss via `tailscale serve` normally; plain ws only for a local agent (simulator testing).
-Uri wsUri(String host) {
-  final local = host.startsWith('127.0.0.1') || host.startsWith('localhost');
-  return Uri.parse('${local ? 'ws' : 'wss'}://$host/ws');
-}
+Uri wsUri(String host) => Uri.parse('${_isLocal(host) ? 'ws' : 'wss'}://$host/ws');
+
+bool _isLocal(String host) => host.startsWith('127.0.0.1') || host.startsWith('localhost');
 
 /// Opens the WebSocket. With [ip] set, TCP goes straight to the Mac's Tailscale IP while TLS still
 /// uses (and verifies) the real hostname. Needed because Dart's resolver on iOS doesn't see
 /// Tailscale's VPN-scoped MagicDNS (Safari does).
 WebSocketChannel openChannel(String host, String? ip) {
   final uri = wsUri(host);
-  if (ip == null || ip.isEmpty) return WebSocketChannel.connect(uri);
+  if (ip == null || ip.isEmpty || _isLocal(host)) return WebSocketChannel.connect(uri);
   final client = HttpClient()
     ..findProxy = ((_) => 'DIRECT')
     ..connectionFactory = (Uri u, String? proxyHost, int? proxyPort) async {

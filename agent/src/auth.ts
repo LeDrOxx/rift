@@ -57,6 +57,22 @@ export class Auth {
     return { id: row.id, name: row.name, created_at: row.created_at, last_seen: row.last_seen, revoked: row.revoked };
   }
 
+  /**
+   * A token for the phone's home screen widget, replacing its earlier one. It is only accepted by
+   * `POST /actions/run` (never by `hello`), and stops working when the phone is revoked.
+   */
+  issueWidgetToken(deviceId: string): string {
+    const token = randomBytes(32).toString('base64url');
+    this.db.prepare('UPDATE devices SET widget_token_hash = ? WHERE id = ?').run(sha256(token), deviceId);
+    return token;
+  }
+
+  verifyWidget(token: unknown): { id: string } | null {
+    if (typeof token !== 'string' || token.length < 20 || token.length > 200) return null;
+    const row = this.db.prepare('SELECT id FROM devices WHERE widget_token_hash = ? AND revoked = 0').get(sha256(token)) as { id: string } | undefined;
+    return row ? { id: row.id } : null;
+  }
+
   list(): PairedDevice[] {
     return this.db.prepare('SELECT id, name, created_at, last_seen, revoked FROM devices ORDER BY created_at').all() as unknown as PairedDevice[];
   }

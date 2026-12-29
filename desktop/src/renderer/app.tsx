@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import * as I from '../../../shared/icons';
 import { svg } from '../../../shared/icons';
 import type {
+  Action,
+  ActionList, ControlState,
   AgentInfo,
   AppInfo,
   Connection,
@@ -27,7 +29,7 @@ declare global {
 }
 const rift = window.rift;
 
-type View = 'setup' | 'dashboard' | 'chats' | 'phone' | 'preview' | 'logs' | 'settings';
+type View = 'setup' | 'dashboard' | 'chats' | 'actions' | 'phone' | 'preview' | 'logs' | 'settings';
 
 // ---------------------------------------------------------------------------------------------
 // shared state
@@ -109,6 +111,7 @@ const NAV_ICON: Record<string, string> = {
   preview: I.browser,
   logs: I.logs,
   chats: I.message,
+  actions: I.bolt,
   settings: I.settings,
 };
 
@@ -645,6 +648,312 @@ function ChatsView({ app }: { app: AppInfo }) {
             ))}
           </div>
         )}
+      </section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// actions
+
+const errorText = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+const CONTROL_NAMES: Record<string, string> = {
+  lock: 'Lock',
+  displayOff: 'Display off',
+  sleep: 'Sleep',
+  volume: 'Set volume',
+  mute: 'Mute or unmute',
+  openApp: 'Open app',
+  openUrl: 'Open web page',
+  restart: 'Restart',
+  shutdown: 'Shut down',
+};
+const CONTROL_ICONS: Record<string, string> = { lock: 'lock', displayOff: 'monitor', sleep: 'power', volume: 'volume', mute: 'volume-off', openApp: 'external-link', openUrl: 'globe', restart: 'refresh', shutdown: 'power' };
+/** The same names as the phone app's icon picker (app/lib/features/actions/actions_model.dart). */
+const ACTION_ICONS: Record<string, string> = {
+  bolt: I.bolt, terminal: I.terminal, play: I.play, refresh: I.refresh, trash: I.trash, wrench: I.wrench, 'cloud-upload': I.cloudUpload, 'cloud-download': I.cloudDownload,
+  archive: I.archive, folder: I.folder, globe: I.globe, 'external-link': I.externalLink, layers: I.layers, shield: I.shield, camera: I.camera, bell: I.bell, home: I.home,
+  lock: I.lock, monitor: I.monitor, power: I.power, volume: I.volume, 'volume-off': I.volumeOff,
+};
+
+function actionSummary(a: Action): string {
+  if (a.kind === 'shortcut') return `Shortcut: ${a.shortcut}`;
+  if (a.kind === 'script') return a.cwd ? `Script in ${a.cwd}` : 'Script';
+  return a.control === 'openUrl' ? (a.arg ?? '') : a.control === 'volume' ? `Set the volume to ${a.arg}%` : (CONTROL_NAMES[a.control ?? ''] ?? 'Control');
+}
+
+/** What a control changes, as it is now (the same words as the phone app). */
+function liveText(a: Action, s: ControlState = {}): string | undefined {
+  if (a.control === 'mute' && s.muted !== undefined) return s.muted ? 'Muted' : 'Sound on';
+  if (a.control === 'lock' && s.locked !== undefined) return s.locked ? 'Locked' : 'Unlocked';
+  if (a.control === 'displayOff' && s.displayOff !== undefined) return s.displayOff ? 'Display off' : 'Display on';
+  if (a.control === 'volume' && s.volume !== undefined) return s.muted ? 'Now muted' : `Now at ${s.volume}%`;
+  return undefined;
+}
+
+function runText(a: Action, s?: ControlState): string {
+  const r = a.run;
+  if (r?.state === 'running') return 'Running…';
+  // A control shows the state it controls, not that it once worked.
+  if (!r || (a.kind === 'control' && r.state !== 'failed')) return liveText(a, s) ?? actionSummary(a);
+  const what = r.state === 'done' ? 'Done' : r.state === 'failed' ? 'Failed' : 'Stopped';
+  return `${what} · ${ago(r.endedAt)}`;
+}
+
+/** The phone's one-tap actions: write scripts here with a real keyboard, and review Claude's drafts. */
+function ActionsView({ app }: { app: AppInfo }) {
+  const [list, setList] = useState<ActionList>();
+  const [error, setError] = useState<string>();
+  const [editing, setEditing] = useState<Partial<Action>>();
+  const [open, setOpen] = useState<string>();
+  const [lines, setLines] = useState<string[]>([]);
+  const load = useCallback(
+    () =>
+      rift.actions().then(
+        (l) => {
+          setList(l);
+          setError(undefined);
+        },
+        (e) => setError(errorText(e)),
+      ),
+    [],
+  );
+  const running = !!list?.actions.some((a) => a.run?.state === 'running');
+  // Often enough to follow a run; slower otherwise, for changes made on the phone.
+  useEffect(() => {
+    void load();
+    const t = setInterval(load, running ? 1000 : 5000);
+    return () => clearInterval(t);
+  }, [running]);
+  const shown = list?.actions.find((a) => a.id === open);
+  useEffect(() => {
+    if (open) rift.actionLog(open).then((r) => setLines(r.lines), () => setLines([]));
+  }, [open, list]);
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  if (editing && list) {
+    return (
+      <ActionForm
+        app={app}
+        list={list}
+        action={editing}
+        done={() => {
+          setEditing(undefined);
+          void load();
+        }}
+      />
+    );
+  }
+  const row = (a: Action) => (
+    <div class="action-item" key={a.id}>
+      <div class="chat-row">
+        <Icon i={ACTION_ICONS[a.icon] ?? I.bolt} size={18} />
+        <div class="chat-main">
+          <div class="chat-title">{a.name}</div>
+          <div class={a.run?.state === 'failed' ? 'error small' : 'muted small'}>{a.draft ? 'Written by Claude. Read it before it can run.' : runText(a, list?.state)}</div>
+        </div>
+        {a.draft ? (
+          <Btn kind="primary" onClick={() => setEditing(a)}>
+            Review
+          </Btn>
+        ) : (
+          <>
+            <Btn kind="link" onClick={() => setOpen(open === a.id ? undefined : a.id)}>
+              {open === a.id ? 'Hide output' : 'Output'}
+            </Btn>
+            <Btn onClick={() => setEditing(a)}>Edit</Btn>
+            {a.run?.state === 'running' ? (
+              <Btn kind="danger" onClick={() => act(() => rift.stopAction(a.id))}>
+                Stop
+              </Btn>
+            ) : (
+              <Btn
+                kind="primary"
+                onClick={() =>
+                  act(async () => {
+                    if (await rift.runAction(a.id, a.control === 'mute' && list?.state?.muted !== undefined ? !list.state.muted : undefined)) setOpen(a.kind === 'control' ? undefined : a.id);
+                  })
+                }
+              >
+                {a.control === 'mute' && list?.state?.muted ? 'Unmute' : a.control === 'mute' && list?.state?.muted === false ? 'Mute' : 'Run'}
+              </Btn>
+            )}
+          </>
+        )}
+      </div>
+      {shown?.id === a.id ? <pre class="action-log">{lines.join('\n') || (a.run?.error ?? 'No output')}</pre> : null}
+    </div>
+  );
+  const drafts = list?.actions.filter((a) => a.draft) ?? [];
+  const saved = list?.actions.filter((a) => !a.draft) ?? [];
+  return (
+    <div class="page">
+      <header class="page-head">
+        <div>
+          <h1>Actions</h1>
+          <p class="muted">Controls and scripts your phone can run on this {app.computer} with one tap.</p>
+        </div>
+        <Btn kind="primary" disabled={!list} onClick={() => setEditing({ kind: 'script', icon: 'terminal', timeoutSec: 600, pinned: true })}>
+          New action
+        </Btn>
+      </header>
+      {error ? <section class="card"><p class="error">{error}</p></section> : null}
+      {drafts.length ? (
+        <section class="card">
+          <h2>To review</h2>
+          {drafts.map(row)}
+        </section>
+      ) : null}
+      <section class="card">{!list ? <p class="muted">Loading…</p> : saved.length ? saved.map(row) : <p class="muted">No actions yet.</p>}</section>
+    </div>
+  );
+}
+
+function ActionForm({ app, list, action, done }: { app: AppInfo; list: ActionList; action: Partial<Action>; done: () => void }) {
+  const [a, setA] = useState<Partial<Action>>(action);
+  const [error, setError] = useState<string>();
+  const [apps, setApps] = useState<{ id: string; name: string }[]>();
+  const [shortcuts, setShortcuts] = useState<string[]>();
+  const set = (p: Partial<Action>) => setA((prev) => ({ ...prev, ...p }));
+  const asks = a.kind === 'control' && ['sleep', 'restart', 'shutdown'].includes(a.control ?? '');
+  useEffect(() => {
+    if (a.control === 'openApp' && !apps) void rift.installedApps().then(setApps, () => setApps([]));
+    if (a.kind === 'shortcut' && !shortcuts) void rift.appleShortcuts().then(setShortcuts, () => setShortcuts([]));
+  }, [a.control, a.kind]);
+  const value = (e: Event) => (e.target as HTMLInputElement).value;
+  const checked = (e: Event) => (e.target as HTMLInputElement).checked;
+  const save = async () => {
+    try {
+      const { run: _run, ...fields } = a;
+      await rift.saveAction({ ...fields, name: a.name ?? '', draft: false });
+      done();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  const controls = [...new Set([...list.controls, ...(action.control ? [action.control] : [])])];
+  return (
+    <div class="page">
+      <header class="page-head">
+        <div>
+          <h1>{action.draft ? 'Review action' : action.id ? 'Edit action' : 'New action'}</h1>
+          {action.draft ? <p class="muted">Claude wrote this. Read the script: once approved, it runs with one tap.</p> : null}
+        </div>
+      </header>
+      <section class="card action-form">
+        {!action.id ? (
+          <label>
+            Type
+            <select value={a.kind} onChange={(e) => {
+              const kind = value(e) as Action['kind'];
+              set({ kind, icon: kind === 'script' ? 'terminal' : 'bolt', control: kind === 'control' ? (a.control ?? controls[0]) : undefined });
+            }}>
+              <option value="script">Script</option>
+              <option value="control">Computer control</option>
+              {list.shortcuts ? <option value="shortcut">Apple Shortcut</option> : null}
+            </select>
+          </label>
+        ) : null}
+        {a.kind === 'control' ? (
+          <label>
+            Control
+            <select value={a.control} onChange={(e) => set({ control: value(e), arg: value(e) === 'volume' ? '30' : '', icon: CONTROL_ICONS[value(e)] ?? 'bolt' })}>
+              {controls.map((c) => <option value={c}>{CONTROL_NAMES[c] ?? c}</option>)}
+            </select>
+          </label>
+        ) : null}
+        {a.kind === 'control' && a.control === 'volume' ? (
+          <label>
+            Volume (0 to 100)
+            <input type="number" min={0} max={100} value={a.arg ?? '30'} onInput={(e) => set({ arg: value(e) })} />
+          </label>
+        ) : null}
+        {a.kind === 'control' && a.control === 'openUrl' ? (
+          <label>
+            Web address
+            <input type="url" placeholder="https://" value={a.arg ?? ''} onInput={(e) => set({ arg: value(e) })} />
+          </label>
+        ) : null}
+        {a.kind === 'control' && a.control === 'openApp' ? (
+          <label>
+            App
+            <select value={a.arg ?? ''} onChange={(e) => set({ arg: value(e), name: a.name || apps?.find((x) => x.id === value(e))?.name })}>
+              <option value="">{apps ? 'Choose an app' : 'Loading…'}</option>
+              {(apps ?? []).map((x) => <option value={x.id}>{x.name}</option>)}
+            </select>
+          </label>
+        ) : null}
+        {a.kind === 'shortcut' ? (
+          <label>
+            Shortcut
+            <select value={a.shortcut ?? ''} onChange={(e) => set({ shortcut: value(e), name: a.name || value(e) })}>
+              <option value="">{shortcuts ? 'Choose a shortcut' : 'Loading…'}</option>
+              {(shortcuts ?? []).map((x) => <option value={x}>{x}</option>)}
+            </select>
+          </label>
+        ) : null}
+        <label>
+          Name
+          <input type="text" maxLength={60} value={a.name ?? ''} onInput={(e) => set({ name: value(e) })} />
+        </label>
+        <div class="icon-pick" role="radiogroup" aria-label="Icon">
+          {Object.entries(ACTION_ICONS).map(([name, i]) => (
+            <button type="button" role="radio" aria-checked={a.icon === name} aria-label={name.replace('-', ' ')} class={a.icon === name ? 'on' : ''} onClick={() => set({ icon: name })}>
+              <Icon i={i} size={18} />
+            </button>
+          ))}
+        </div>
+        {a.kind === 'script' ? (
+          <>
+            <label>
+              {list.shell === 'powershell' ? 'PowerShell script' : `Shell script (${list.shell})`}
+              <textarea rows={14} spellcheck={false} value={a.script ?? ''} onInput={(e) => set({ script: value(e) })} />
+            </label>
+            <div class="folder-line">
+              <span class="muted">Runs in {a.cwd ?? 'the home folder'}</span>
+              <Btn kind="link" onClick={async () => {
+                const cwd = await rift.pickActionFolder();
+                if (cwd) set({ cwd });
+              }}>
+                Change
+              </Btn>
+              {a.cwd ? <Btn kind="link" onClick={() => set({ cwd: '' })}>Use the home folder</Btn> : null}
+            </div>
+            <label>
+              Stop it after (seconds)
+              <input type="number" min={5} max={86400} value={a.timeoutSec ?? 600} onInput={(e) => set({ timeoutSec: Number(value(e)) || 600 })} />
+            </label>
+          </>
+        ) : null}
+        <label class="check-label">
+          <input type="checkbox" checked={asks || !!a.confirm} disabled={asks} onChange={(e) => set({ confirm: checked(e) })} /> Ask before running
+          {asks ? <span class="muted small"> (always on: your phone loses this {app.computer} afterwards)</span> : null}
+        </label>
+        <label class="check-label">
+          <input type="checkbox" checked={!!a.pinned} onChange={(e) => set({ pinned: checked(e) })} /> Show on the phone's Home screen in Rift
+        </label>
+        <label class="check-label">
+          <input type="checkbox" checked={!!a.widget} onChange={(e) => set({ widget: checked(e) })} /> Show in the phone's widget
+        </label>
+        {error ? <p class="error">{error}</p> : null}
+        <div class="actions">
+          <Btn kind="primary" onClick={save}>{action.draft ? 'Approve' : 'Save'}</Btn>
+          <Btn onClick={done}>Cancel</Btn>
+          {action.id ? (
+            <Btn kind="danger" onClick={async () => {
+              if (await rift.deleteAction(action.id!)) done();
+            }}>
+              {action.draft ? 'Discard' : 'Delete'}
+            </Btn>
+          ) : null}
+        </div>
       </section>
     </div>
   );
@@ -1252,6 +1561,7 @@ function App() {
     ['dashboard', 'Overview'],
     ['setup', 'Setup'],
     ['chats', 'Chats'],
+    ['actions', 'Actions'],
     ['phone', 'Phones'],
     ['preview', 'Previews'],
     ['logs', 'Logs'],
@@ -1280,6 +1590,7 @@ function App() {
         {view === 'setup' ? <SetupView app={app} agent={agent} st={st} go={go} /> : null}
         {view === 'dashboard' ? <Dashboard agent={agent} st={st} go={go} /> : null}
         {view === 'chats' ? <ChatsView app={app} /> : null}
+        {view === 'actions' ? <ActionsView app={app} /> : null}
         {view === 'phone' ? <PhoneView /> : null}
         {view === 'preview' ? <PreviewView app={app} st={st} /> : null}
         {view === 'logs' ? <LogsView /> : null}

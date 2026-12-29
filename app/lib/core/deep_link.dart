@@ -14,6 +14,9 @@ String? chatLocation(Uri link) {
   return null;
 }
 
+/// The action a `rift://action/ID` link names, or null for any other link.
+String? linkedAction(Uri link) => link.scheme == 'rift' && link.host == 'action' ? link.pathSegments.firstOrNull : null;
+
 /// Opens [location] on top of the current screen, so Back leads somewhere (home, at least). An open
 /// chat or project is replaced rather than stacked: two would compete for the one video connection.
 void openOnTop(GoRouter router, String location) {
@@ -23,7 +26,8 @@ void openOnTop(GoRouter router, String location) {
   // The launch link can be delivered twice, and the chat may already be on screen.
   final target = Uri.parse(location);
   if (uri.path == target.path && uri.queryParameters['p'] == target.queryParameters['p'] && uri.queryParameters['session'] == target.queryParameters['session']) return;
-  if (top is ImperativeRouteMatch && (uri.path == '/w' || uri.path == '/chat')) {
+  bool streams(Uri u) => u.path == '/w' || u.path == '/chat';
+  if (top is ImperativeRouteMatch && streams(uri) && streams(target)) {
     router.pushReplacement(location);
   } else {
     router.push(location);

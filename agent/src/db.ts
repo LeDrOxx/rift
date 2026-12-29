@@ -47,6 +47,9 @@ export function openDb(path = join(RIFT_DIR, 'agent.db')): DatabaseSync {
   // v2: remember whether a Rift session continues a session started at the desk.
   const cols = db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === 'resumed_from_desk')) db.exec('ALTER TABLE sessions ADD COLUMN resumed_from_desk INTEGER NOT NULL DEFAULT 0');
+  // v3: a second, narrower token per phone for its home screen widget.
+  const dev = db.prepare('PRAGMA table_info(devices)').all() as Array<{ name: string }>;
+  if (!dev.some((c) => c.name === 'widget_token_hash')) db.exec('ALTER TABLE devices ADD COLUMN widget_token_hash TEXT');
   return db;
 }
 

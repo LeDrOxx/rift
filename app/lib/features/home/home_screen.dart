@@ -12,6 +12,7 @@ import '../../core/rpc_client.dart';
 import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../actions/actions_row.dart';
 import '../chat/general_chat_screen.dart' show agoLabel;
 import '../chat/usage_gauge.dart';
 import 'biometric_card.dart';
@@ -189,6 +190,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   child: GridView.count(
                     crossAxisCount: 2,
                     shrinkWrap: true,
+                    padding: EdgeInsets.zero,
                     physics: const NeverScrollableScrollPhysics(),
                     mainAxisSpacing: 10,
                     crossAxisSpacing: 10,
@@ -224,6 +226,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ],
                   ),
                 ),
+                const ActionsRow(),
                 if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Text(_error!, style: const TextStyle(color: RiftColors.error))),
                 // Sessions Claude is working on right now, anywhere on the computer.
                 if (activeNow.isNotEmpty) ...[

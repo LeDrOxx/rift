@@ -1,5 +1,6 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
+import { scriptShell, type Actions } from './actions.js';
 import { AGENT_VERSION } from './config.js';
 import type { Devices } from './devices.js';
 import type { EventBus } from './events.js';
@@ -22,6 +23,7 @@ export interface McpDeps {
   streams: StreamManager;
   bus: EventBus;
   services: ServiceRunner;
+  actions: Actions;
   openBrowser: (project: string, opts: { url?: string; viewport?: unknown }) => Promise<BrowserState>;
   browserPage: (project: string) => BrowserPage | undefined;
 }
@@ -121,6 +123,25 @@ export function riftMcpServer(deps: McpDeps) {
           async ({ name, lines }) => {
             const logs = deps.services.logs(session.project, name, lines ?? 200);
             return text(logs.map((l) => (l.error ? `[err] ${l.line}` : l.line)).join('\n') || 'No output yet.');
+          },
+        ),
+        tool('list_actions', "List the user's saved Rift actions (one-tap jobs they run from their phone).", {}, async () =>
+          text(deps.actions.all().map((a) => `${a.id}\t${a.name}\t${a.kind}${a.draft ? '\tdraft' : ''}${a.run ? `\tlast: ${a.run.state}` : ''}`).join('\n') || 'No actions'),
+        ),
+        tool(
+          'save_action',
+          `Propose a Rift action: a ${scriptShell()} script the user can run from their phone with one tap. It is saved as a draft they must review before it can run. It runs without a terminal or keyboard input. Pass id only to change a draft.`,
+          {
+            id: z.string().optional(),
+            name: z.string().describe('Short label for a tile'),
+            script: z.string(),
+            cwd: z.string().optional().describe('Working folder (default: home)'),
+            timeout_sec: z.number().int().optional().describe('Default 600'),
+            confirm: z.boolean().optional().describe('Ask before each run; set it for anything destructive'),
+          },
+          async ({ timeout_sec, ...p }) => {
+            const a = deps.actions.saveDraft({ ...p, timeoutSec: timeout_sec });
+            return text(`Saved draft "${a.name}" (${a.id}). The user has to review it under Actions in Rift before it can run.`);
           },
         ),
         tool(

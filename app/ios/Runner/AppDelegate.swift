@@ -1,6 +1,7 @@
 import AVFoundation
 import Flutter
 import UIKit
+import WidgetKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -18,6 +19,21 @@ import UIKit
       channel.setMethodCallHandler(RiftImages.handle)
       KeyboardImagePaste.onImage = { channel.invokeMethod("imagePasted", arguments: $0) }
       if let input = NSClassFromString("FlutterTextInputView") { KeyboardImagePaste.install(on: input) }
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftWidget") {
+      FlutterMethodChannel(name: "rift/widget", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler { call, result in
+          switch call.method {
+          case "save":
+            guard let json = call.arguments as? String, WidgetStore.save(json) else {
+              return result(FlutterError(code: "widget", message: "Couldn't update the widget", details: nil))
+            }
+          case "clear": WidgetStore.clear()
+          default: return result(FlutterMethodNotImplemented)
+          }
+          WidgetCenter.shared.reloadTimelines(ofKind: WidgetStore.kind)
+          result(nil)
+        }
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftShare") {
       FlutterMethodChannel(name: "rift/share", binaryMessenger: registrar.messenger())

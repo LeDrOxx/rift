@@ -29,6 +29,13 @@ class MainActivity : FlutterFragmentActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Android restores an app it closed in the background with the link that first opened it: an
+        // old pairing link would open again, and hide the link (a widget's tile) being opened now.
+        if (savedInstanceState != null) intent = Intent(Intent.ACTION_MAIN)
+        super.onCreate(savedInstanceState)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/share").setMethodCallHandler { call, result ->
@@ -38,6 +45,20 @@ class MainActivity : FlutterFragmentActivity() {
                 result.success(null)
             } catch (e: Exception) {
                 result.error("share", "Couldn't open the share sheet", null)
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/widget").setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "save" -> WidgetStore.save(applicationContext, call.arguments as String)
+                    "clear" -> WidgetStore.clear(applicationContext)
+                    else -> return@setMethodCallHandler result.notImplemented()
+                }
+                ActionsWidget.status.clear()
+                ActionsWidget.refresh(applicationContext)
+                result.success(null)
+            } catch (e: Exception) {
+                result.error("widget", "Couldn't update the widget", null)
             }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/clipboard").setMethodCallHandler { call, result ->

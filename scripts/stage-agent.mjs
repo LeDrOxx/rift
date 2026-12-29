@@ -121,11 +121,16 @@ if (os !== 'linux') {
   if (os === 'darwin') chmodSync(join(pre, 'spawn-helper'), 0o755);
 }
 
-// macOS temperature helper (agent/native/rift-sensors.swift), built for the target arch.
+// macOS helpers (temperature, computer controls), built for the target arch; Windows gets a script.
 if (os === 'darwin') {
   mkdirSync(join(out, 'agent', 'bin'), { recursive: true });
   const arch = cpu === 'arm64' ? 'arm64' : 'x86_64';
-  sh('/usr/bin/swiftc', ['-O', '-target', `${arch}-apple-macos13`, join(agentSrc, 'native', 'rift-sensors.swift'), '-o', join(out, 'agent', 'bin', 'rift-sensors')]);
+  for (const name of ['rift-sensors', 'rift-control'])
+    sh('/usr/bin/swiftc', ['-O', '-target', `${arch}-apple-macos13`, join(agentSrc, 'native', `${name}.swift`), '-o', join(out, 'agent', 'bin', name)]);
+}
+if (os === 'win32') {
+  mkdirSync(join(out, 'agent', 'native'), { recursive: true });
+  cpSync(join(agentSrc, 'native', 'rift-control.ps1'), join(out, 'agent', 'native', 'rift-control.ps1'));
 }
 
 // 4. Node.js runtime, verified against the release's SHASUMS256.txt.
