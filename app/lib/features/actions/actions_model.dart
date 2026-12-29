@@ -36,6 +36,7 @@ class RiftAction {
     this.shortcut,
     this.cwd,
     this.timeoutSec,
+    this.window = false,
     this.confirm = false,
     this.pinned = false,
     this.widget = false,
@@ -59,6 +60,9 @@ class RiftAction {
 
   /// Scripts only; null for no limit.
   final int? timeoutSec;
+
+  /// Scripts only: runs in a terminal window on the computer's screen, and its output is there.
+  final bool window;
   final bool confirm;
   final bool pinned;
   final bool widget;
@@ -95,6 +99,7 @@ class RiftAction {
         shortcut: j['shortcut'] as String?,
         cwd: j['cwd'] as String?,
         timeoutSec: (j['timeoutSec'] as num?)?.toInt(),
+        window: j['window'] == true,
         confirm: j['confirm'] == true,
         pinned: j['pinned'] == true,
         widget: j['widget'] == true,
@@ -102,9 +107,12 @@ class RiftAction {
         run: ActionRun.fromJson(j['run']),
       );
 
-  RiftAction withRun(ActionRun? run) => RiftAction(
+  RiftAction withRun(ActionRun? run) => _copy(run: run, pinned: pinned);
+  RiftAction onHome(bool pinned) => _copy(run: run, pinned: pinned);
+
+  RiftAction _copy({required ActionRun? run, required bool pinned}) => RiftAction(
         id: id, name: name, icon: icon, kind: kind, control: control, arg: arg, script: script, file: file, shortcut: shortcut, cwd: cwd,
-        timeoutSec: timeoutSec, confirm: confirm, pinned: pinned, widget: widget, draft: draft, run: run,
+        timeoutSec: timeoutSec, window: window, confirm: confirm, pinned: pinned, widget: widget, draft: draft, run: run,
       );
 
   /// What it does, in a few words.
@@ -153,6 +161,12 @@ ControlInfo controlInfo(String? control) => switch (control) {
       _ => (label: 'Control', icon: 'bolt'),
     };
 
+/// The controls to choose from, by what they are about. Opening apps and websites is asked separately.
+const controlGroups = <String, List<String>>{
+  'Sound': ['mute', 'volumeUp', 'volumeDown', 'volume'],
+  'Screen and power': ['lock', 'displayOff', 'sleep', 'restart', 'shutdown'],
+};
+
 /// The agent always asks before these: Rift loses the computer until someone goes to it.
 bool cutsConnection(String? control) => const {'sleep', 'restart', 'shutdown'}.contains(control);
 
@@ -194,7 +208,7 @@ const actionIconNames = <String, String>{
 AppIconData actionIcon(String name) => actionIcons[name] ?? AppIcons.bolt;
 
 class ActionsState {
-  const ActionsState({this.actions, this.live = const ControlState(), this.controls = const [], this.shell = 'zsh', this.shortcuts = false, this.error});
+  const ActionsState({this.actions, this.live = const ControlState(), this.controls = const [], this.shell = 'zsh', this.shortcuts = false, this.window = false, this.error});
 
   /// Null until loaded.
   final List<RiftAction>? actions;
@@ -202,12 +216,15 @@ class ActionsState {
   final List<String> controls;
   final String shell;
   final bool shortcuts;
+
+  /// Whether the computer can run a script in a terminal window.
+  final bool window;
   final Object? error;
 
   RiftAction? byId(String? id) => actions?.where((a) => a.id == id).firstOrNull;
 
   ActionsState _with({List<RiftAction>? actions, ControlState? live, Object? error}) =>
-      ActionsState(actions: actions ?? this.actions, live: live ?? this.live, controls: controls, shell: shell, shortcuts: shortcuts, error: error);
+      ActionsState(actions: actions ?? this.actions, live: live ?? this.live, controls: controls, shell: shell, shortcuts: shortcuts, window: window, error: error);
 }
 
 /// The computer's actions, kept current by `actions.changed`, `action.state` and `controls.state`.
@@ -255,6 +272,7 @@ class ActionsNotifier extends Notifier<ActionsState> {
         controls: [for (final x in (r['controls'] as List?) ?? const []) '$x'],
         shell: r['shell'] as String? ?? 'zsh',
         shortcuts: r['shortcuts'] == true,
+        window: r['window'] == true,
       );
     } catch (e) {
       if (ref.mounted) state = state._with(error: e);
@@ -287,9 +305,18 @@ class ActionsNotifier extends Notifier<ActionsState> {
     await refresh();
   }
 
-  Future<void> reorder(List<RiftAction> next) async {
+  /// Puts the actions in this order: first the ones on Home, then the others.
+  Future<void> arrange(List<RiftAction> home, List<RiftAction> others) async {
+    final drafts = [...?state.actions?.where((a) => a.draft)];
+    final next = [for (final a in home) a.onHome(true), for (final a in others) a.onHome(false), ...drafts];
     state = state._with(actions: next);
-    await _c.call('actions.reorder', {'ids': [for (final a in next) a.id]});
+    try {
+      await _c.call('actions.reorder', {'ids': [for (final a in next) a.id], 'pinned': [for (final a in home) a.id]});
+    } catch (_) {
+      // Back to what the computer has.
+      unawaited(refresh());
+      rethrow;
+    }
   }
 }
 
@@ -304,3 +331,6 @@ class LinkedAction extends Notifier<String?> {
 }
 
 final linkedActionProvider = NotifierProvider<LinkedAction, String?>(LinkedAction.new);
+
+/// The terminal scripts open in on the computer.
+String get terminalWord => Host.os == 'win32' ? 'PowerShell' : 'Terminal';

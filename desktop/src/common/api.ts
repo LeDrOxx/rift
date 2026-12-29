@@ -155,6 +155,8 @@ export interface Action {
   cwd?: string;
   /** Scripts only; no limit when absent or null. */
   timeoutSec?: number | null;
+  /** Scripts only: runs in a terminal window, and its output is there. */
+  window?: boolean;
   confirm: boolean;
   pinned: boolean;
   widget: boolean;
@@ -191,6 +193,8 @@ export interface ActionList {
   controls: string[];
   shell: 'zsh' | 'bash' | 'powershell';
   shortcuts: boolean;
+  /** Whether scripts can run in a terminal window. */
+  window?: boolean;
 }
 
 export interface Settings {

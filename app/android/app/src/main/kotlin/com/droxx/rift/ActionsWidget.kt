@@ -1,6 +1,10 @@
 package com.droxx.rift
 
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.BroadcastReceiver
@@ -9,6 +13,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.PersistableBundle
+import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -26,11 +32,22 @@ class ActionsWidget : AppWidgetProvider() {
 
     override fun onAppWidgetOptionsChanged(c: Context, m: AppWidgetManager, id: Int, options: Bundle) = draw(c, m, id)
 
+    /** What a tile says about its last tap for a while: [text] instead of its name, or a check mark. */
+    data class Flash(val text: String?, val problem: Boolean = false)
+
     companion object {
         private const val COLUMNS = 4
 
-        /** What a tile says instead of its name, while and shortly after it runs. */
-        val status = ConcurrentHashMap<String, String>()
+        val flashes = ConcurrentHashMap<String, Flash>()
+
+        /** Shows how a run ended, for a moment unless it is a problem. Blocks meanwhile. */
+        fun flash(c: Context, id: String, f: Flash) {
+            flashes[id] = f
+            refresh(c)
+            if (f.problem) return
+            Thread.sleep(2000)
+            if (flashes.remove(id, f)) refresh(c)
+        }
 
         fun refresh(c: Context) {
             val m = AppWidgetManager.getInstance(c)
@@ -49,12 +66,13 @@ class ActionsWidget : AppWidgetProvider() {
             val root = RemoteViews(c.packageName, R.layout.actions_widget)
             root.removeAllViews(R.id.rows)
             val tiles = config?.tiles.orEmpty().take(columns * rows)
+            val marks = WidgetStore.marks(c)
             root.setViewVisibility(R.id.empty, if (tiles.isEmpty()) View.VISIBLE else View.GONE)
             root.setViewVisibility(R.id.rows, if (tiles.isEmpty()) View.GONE else View.VISIBLE)
             root.setOnClickPendingIntent(R.id.empty, open(c, "rift://actions"))
             for (line in tiles.chunked(columns)) {
                 val row = RemoteViews(c.packageName, R.layout.actions_widget_row)
-                for (t in line) row.addView(R.id.row, tile(c, t))
+                for (t in line) row.addView(R.id.row, tile(c, t, marks[t.id]))
                 // Keep tiles the same width in a row that isn't full.
                 if (tiles.size > columns) repeat(columns - line.size) { row.addView(R.id.row, RemoteViews(c.packageName, R.layout.actions_widget_gap)) }
                 root.addView(R.id.rows, row)
@@ -62,11 +80,16 @@ class ActionsWidget : AppWidgetProvider() {
             m.updateAppWidget(id, root)
         }
 
-        private fun tile(c: Context, t: WidgetTile) = RemoteViews(c.packageName, R.layout.actions_widget_tile).apply {
-            val note = status[t.id]
+        private fun tile(c: Context, t: WidgetTile, mark: String?) = RemoteViews(c.packageName, R.layout.actions_widget_tile).apply {
+            val flash = flashes[t.id]
+            val note = flash?.text
+            val worked = flash != null && note == null
             setImageViewResource(R.id.icon, icon(t.icon))
             setTextViewText(R.id.name, note ?: t.name)
-            setContentDescription(R.id.tile, if (note == null) t.name else "${t.name}, $note")
+            setContentDescription(R.id.tile, listOfNotNull(t.name, note ?: if (worked) "done" else mark).joinToString())
+            setViewVisibility(R.id.mark, if (worked || mark != null) View.VISIBLE else View.GONE)
+            setImageViewResource(R.id.mark, if (worked) R.drawable.ic_action_check else R.drawable.widget_dot)
+            setInt(R.id.mark, "setColorFilter", if (mark == "failed" && !worked) 0xFFEF6B6B.toInt() else 0xFF7FC89A.toInt())
             setOnClickPendingIntent(
                 R.id.tile,
                 if (t.open) {
@@ -119,77 +142,148 @@ class RunActionReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         val id = intent.getStringExtra("id") ?: return
         // A second tap while the first is still on its way.
-        if (ActionsWidget.status.putIfAbsent(id, "Running…") == "Running…") return
-        ActionsWidget.status[id] = "Running…"
+        if (!sending.add(id)) return
         val app = c.applicationContext
+        val before = WidgetStore.marks(app)[id]
+        ActionsWidget.flashes.remove(id)
+        WidgetStore.mark(app, id, "running")
         ActionsWidget.refresh(app)
         val pending = goAsync()
         thread {
             try {
-                // Sent once, never retried: the computer may have run it even if the answer got lost.
-                val (text, ok) = post(app, id)
-                ActionsWidget.status[id] = text
-                ActionsWidget.refresh(app)
-                if (ok) {
-                    Thread.sleep(2000)
-                    ActionsWidget.status.remove(id, text)
-                    ActionsWidget.refresh(app)
-                }
+                run(app, id, before)
             } finally {
+                sending.remove(id)
                 pending.finish()
             }
         }
     }
 
-    /** What to show, and whether it went well. */
-    private fun post(c: Context, id: String): Pair<String, Boolean> {
-        val config = WidgetStore.load(c) ?: return "Open Rift" to false
-        return try {
-            val (code, reply) = send(config, JSONObject().put("id", id).toString().toByteArray())
-            when (code) {
-                200 -> {
-                    val r = JSONObject(reply)
-                    when (r.optString("state")) {
-                        // Controls say what they left behind ("Muted").
-                        "done" -> r.optString("result").ifEmpty { "Done" } to true
-                        "running" -> "Started" to true
-                        "stopped" -> "Stopped" to true
-                        else -> "Failed" to false
-                    }
-                }
-                429 -> "Wait a minute" to false
-                else -> "Open Rift" to false
-            }
+    private fun run(c: Context, id: String, before: String?) {
+        // Sent once, never retried: the computer may have run it even if the answer got lost.
+        val (code, r) = try {
+            WidgetClient.post(c, "run", JSONObject().put("id", id), 8000) // answered within 6 s
         } catch (_: Exception) {
-            "Offline" to false // a tile is too narrow for more
+            WidgetStore.mark(c, id, before)
+            return ActionsWidget.flash(c, id, ActionsWidget.Flash("Offline", problem = true)) // a tile is too narrow for more
         }
+        val state = if (code == 200) r.optString("state") else null
+        WidgetStore.mark(c, id, if (state == "running" || state == "failed") state else if (state == null) before else null)
+        when (state) {
+            // Controls say what they left behind ("Muted").
+            "done" -> ActionsWidget.flash(c, id, ActionsWidget.Flash(r.optString("result").ifEmpty { null }))
+            null -> ActionsWidget.flash(c, id, ActionsWidget.Flash(if (code == 429) "Wait a minute" else "Open Rift", problem = true))
+            else -> ActionsWidget.refresh(c)
+        }
+        if (state == "running") FollowRuns.schedule(c)
     }
 
+    companion object {
+        private val sending: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    }
+}
+
+/**
+ * Follows scripts that outlast a tap (a receiver only gets 10 s), so their dot goes away when they
+ * end. Closely for the first minutes, then with a look every quarter of an hour.
+ */
+class FollowRuns : JobService() {
+    @Volatile
+    private var stopped = false
+
+    override fun onStartJob(p: JobParameters): Boolean {
+        thread {
+            val closely = p.extras.getInt("closely") == 1
+            val until = SystemClock.elapsedRealtime() + 8 * 60_000
+            var failures = 0
+            while (!stopped) {
+                try {
+                    if (!check(applicationContext, if (closely) 25 else 0)) break
+                    failures = 0
+                } catch (_: Exception) {
+                    // Offline: the dots stay until the computer can be asked.
+                    failures++
+                    if (closely && failures < 3) Thread.sleep(5000)
+                }
+                if (!closely || failures >= 3 || SystemClock.elapsedRealtime() > until) {
+                    if (!stopped) schedule(applicationContext, closely = false)
+                    break
+                }
+            }
+            if (!stopped) jobFinished(p, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(p: JobParameters): Boolean {
+        stopped = true
+        return true
+    }
+
+    companion object {
+        private const val ID = 7878
+
+        fun schedule(c: Context, closely: Boolean = true) {
+            if (WidgetStore.marks(c).none { it.value == "running" }) return
+            val job = JobInfo.Builder(ID, ComponentName(c, FollowRuns::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setExtras(PersistableBundle().apply { putInt("closely", if (closely) 1 else 0) })
+                .setMinimumLatency(if (closely) 0 else 15 * 60_000L)
+                .build()
+            c.getSystemService(JobScheduler::class.java).schedule(job)
+        }
+
+        /** Waits up to [seconds] for a running action to end, and marks what changed. False: none runs any more. */
+        private fun check(c: Context, seconds: Int): Boolean {
+            val running = WidgetStore.marks(c).filterValues { it == "running" }.keys
+            if (running.isEmpty()) return false
+            val (code, r) = WidgetClient.post(c, "state", JSONObject().put("id", running.first()).put("wait", seconds), (seconds + 6) * 1000)
+            val runs = if (code == 200) r.optJSONObject("runs") else null
+            var worked = emptyList<String>()
+            for (id in running) {
+                val state = runs?.optString(id)
+                if (state == "running") continue
+                WidgetStore.mark(c, id, if (state == "failed") "failed" else null)
+                if (state == "done") worked = worked + id
+            }
+            ActionsWidget.refresh(c)
+            worked.forEach { ActionsWidget.flash(c, it, ActionsWidget.Flash(null)) }
+            return WidgetStore.marks(c).any { it.value == "running" }
+        }
+    }
+}
+
+object WidgetClient {
     /**
      * POSTs over a socket of its own, to the Tailscale IP when it's known (like the app: the name may
      * not resolve). TLS still asks for, and checks, the certificate of the real host name.
      */
-    private fun send(config: WidgetConfig, body: ByteArray): Pair<Int, String> {
+    fun post(c: Context, what: String, json: JSONObject, timeout: Int): Pair<Int, JSONObject> {
+        val config = WidgetStore.load(c) ?: return 401 to JSONObject()
+        val body = json.toString().toByteArray()
         val url = URL(config.url)
+        // The address the app gives ends in /actions/run.
+        val path = url.path.substringBeforeLast('/') + "/$what"
         val secure = url.protocol == "https"
         val port = if (url.port != -1) url.port else url.defaultPort
         val plain = Socket()
         plain.use {
             plain.connect(InetSocketAddress(config.ip ?: url.host, port), 4000)
-            plain.soTimeout = 8000 // the agent answers within 6 s
+            plain.soTimeout = timeout
             val socket = if (!secure) plain else (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(plain, url.host, port, true).also {
                 (it as SSLSocket).sslParameters = it.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
                 it.startHandshake()
             }
             socket.use {
                 // HTTP/1.0: the reply ends with the connection and is never chunked.
-                val head = "POST ${url.path} HTTP/1.0\r\nHost: ${url.authority}\r\nAuthorization: Bearer ${config.token}\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\n\r\n"
+                val head = "POST $path HTTP/1.0\r\nHost: ${url.authority}\r\nAuthorization: Bearer ${config.token}\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\n\r\n"
                 socket.getOutputStream().apply {
                     write(head.toByteArray() + body)
                     flush()
                 }
                 val reply = socket.getInputStream().readBytes().decodeToString()
-                return reply.substringBefore("\r\n").split(" ")[1].toInt() to reply.substringAfter("\r\n\r\n", "")
+                val code = reply.substringBefore("\r\n").split(" ")[1].toInt()
+                return code to if (code == 200) JSONObject(reply.substringAfter("\r\n\r\n")) else JSONObject()
             }
         }
     }

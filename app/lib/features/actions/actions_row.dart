@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,7 +28,7 @@ class ActionsRow extends ConsumerWidget {
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 14, 8, 0),
         child: Row(children: [
-          const Expanded(child: Text('Actions', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: RiftColors.textDim, letterSpacing: 0.3))),
+          Expanded(child: Text('Run on your ${Host.word}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: RiftColors.textDim, letterSpacing: 0.3))),
           TextButton(
             onPressed: () => context.push('/actions'),
             child: Text(drafts > 0 ? '$drafts to review' : 'All', style: TextStyle(color: drafts > 0 ? RiftColors.warning : RiftColors.accentText)),
@@ -34,11 +36,10 @@ class ActionsRow extends ConsumerWidget {
         ]),
       ),
       SizedBox(
-        // Room for the icon and a two-line name, at the user's text size.
-        height: 54 + MediaQuery.textScalerOf(context).scale(12.5) * 1.2 * 2,
+        height: ActionTileView.height(context),
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
           for (final a in pinned) ActionTile(action: a, live: state.live, enabled: online),
-          _Tile(icon: AppIcons.plus, label: 'New', onTap: online ? () => context.push('/actions?new=1') : null),
+          ActionTileView(icon: AppIcons.plus, label: 'New', onTap: online ? () => context.push('/actions?new=1') : null),
         ]),
       ),
     ]);
@@ -58,37 +59,43 @@ class ActionTile extends ConsumerWidget {
     // A control shows what the computer is doing now, not that it once worked.
     final on = enabled && a.live(live)?.on == true;
     final label = on && a.control != 'volume' ? a.live(live)!.label : a.name;
-    return _Tile(
+    return ActionTileView(
       icon: actionIcon(a.icon),
       label: label,
-      busy: a.running && !a.stepped,
-      corner: a.stepped && live.volume != null ? '${live.volume}%' : null,
+      // Controls with a state of their own show that instead of a check mark.
+      mark: RunMark(run: a.stepped && a.running ? null : a.run, celebrate: a.live(live) == null),
+      corner: a.stepped && live.volume != null && !failed ? '${live.volume}%' : null,
       on: on,
-      status: failed ? RiftColors.error : (a.kind != 'control' && a.run?.state == 'done' ? RiftColors.added : null),
-      semantics: failed ? '${a.name}, failed' : (label != a.name ? '${a.name}, $label' : a.stepped && live.volume != null ? '${a.name}, ${a.live(live)!.label}' : a.name),
+      semantics: failed ? '${a.name}, failed' : a.running && !a.stepped ? '${a.name}, running' : (label != a.name ? '${a.name}, $label' : a.stepped && live.volume != null ? '${a.name}, ${a.live(live)!.label}' : a.name),
       onTap: !enabled ? null : () => (a.running && !a.stepped) || failed ? showActionSheet(context, a.id!) : runAction(context, ref, a),
       onLongPress: enabled ? () => showActionSheet(context, a.id!) : null,
     );
   }
 }
 
-class _Tile extends StatelessWidget {
-  const _Tile({required this.icon, required this.label, required this.onTap, this.onLongPress, this.busy = false, this.on = false, this.corner, this.status, this.semantics});
+/// How an action looks on Home.
+class ActionTileView extends StatelessWidget {
+  const ActionTileView({super.key, required this.icon, required this.label, required this.onTap, this.onLongPress, this.on = false, this.corner, this.mark, this.semantics, this.margin = const EdgeInsets.only(right: 10)});
   final AppIconData icon;
   final String label;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
-  final bool busy;
   final bool on;
 
   /// A few characters next to the icon, like the volume.
   final String? corner;
-  final Color? status;
+
+  /// How the last run went ([RunMark]), in the corner.
+  final Widget? mark;
   final String? semantics;
+  final EdgeInsets margin;
+
+  /// Room for the icon and a two-line name, at the user's text size.
+  static double height(BuildContext context) => 54 + MediaQuery.textScalerOf(context).scale(12.5) * 1.2 * 2;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(right: 10),
+        padding: margin,
         child: Semantics(
           button: true,
           label: semantics ?? label,
@@ -105,18 +112,18 @@ class _Tile extends StatelessWidget {
                 child: Container(
                   width: 88,
                   padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: busy || on ? RiftColors.accent.withValues(alpha: 0.6) : RiftColors.border)),
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: on ? RiftColors.accent.withValues(alpha: 0.6) : RiftColors.border)),
                   child: Stack(clipBehavior: Clip.none, children: [
                     Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       SizedBox(
                         height: 28,
-                        child: Center(child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : AppIcon(icon, size: 24, color: RiftColors.accentText)),
+                        child: Center(child: AppIcon(icon, size: 24, color: RiftColors.accentText)),
                       ),
                       const SizedBox(height: 5),
                       Flexible(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12.5, height: 1.2, fontWeight: FontWeight.w500))),
                     ]),
-                    if (corner != null && status == null) Positioned(top: -4, right: -3, child: Text(corner!, textScaler: TextScaler.noScaling, style: const TextStyle(fontSize: 9.5, color: RiftColors.textDim))),
-                    if (status != null && !busy) Positioned(top: 0, right: 0, child: AppIcon(AppIcons.dot, size: 8, color: status)),
+                    if (corner != null) Positioned(top: -4, right: -3, child: Text(corner!, textScaler: TextScaler.noScaling, style: const TextStyle(fontSize: 9.5, color: RiftColors.textDim))),
+                    if (mark != null) Positioned(top: -4, right: -4, child: mark!),
                   ]),
                 ),
               ),
@@ -124,4 +131,67 @@ class _Tile extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// A green dot while an action runs, a check mark for a moment once it worked, and a red dot that
+/// stays when it failed.
+class RunMark extends StatefulWidget {
+  const RunMark({super.key, required this.run, this.celebrate = true});
+  final ActionRun? run;
+
+  /// Whether to show the check mark.
+  final bool celebrate;
+  @override
+  State<RunMark> createState() => _RunMarkState();
+}
+
+class _RunMarkState extends State<RunMark> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+  Timer? _done;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _animate();
+  }
+
+  @override
+  void didUpdateWidget(RunMark old) {
+    super.didUpdateWidget(old);
+    final now = widget.run, was = old.run;
+    if (now?.state != 'done') {
+      _done?.cancel();
+      _done = null;
+    } else if (widget.celebrate && was != null && (was.state == 'running' || was.startedAt != now!.startedAt)) {
+      _done?.cancel();
+      _done = Timer(const Duration(seconds: 2), () => setState(() => _done = null));
+    }
+    _animate();
+  }
+
+  void _animate() {
+    if (widget.run?.state != 'running' || MediaQuery.disableAnimationsOf(context)) {
+      _pulse.stop();
+      _pulse.value = 1;
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _done?.cancel();
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  Widget _dot(Color c) => Container(width: 8, height: 8, margin: const EdgeInsets.all(4), decoration: BoxDecoration(shape: BoxShape.circle, color: c));
+
+  @override
+  Widget build(BuildContext context) => switch (widget.run?.state) {
+        'running' => FadeTransition(opacity: _pulse.drive(Tween(begin: 0.3, end: 1)), child: _dot(RiftColors.added)),
+        'failed' => _dot(RiftColors.error),
+        _ when _done != null => const AppIcon(AppIcons.check, size: 16, color: RiftColors.added),
+        _ => const SizedBox.shrink(),
+      };
 }

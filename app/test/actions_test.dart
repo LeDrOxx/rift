@@ -4,11 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rift/core/app_icons.dart';
 import 'package:rift/core/deep_link.dart';
 import 'package:rift/core/host.dart';
 import 'package:rift/core/models.dart';
 import 'package:rift/core/providers.dart';
 import 'package:rift/core/rpc_client.dart';
+import 'package:rift/core/theme.dart';
 import 'package:rift/core/widget_bridge.dart';
 import 'package:rift/features/actions/action_sheet.dart';
 import 'package:rift/features/actions/actions_model.dart';
@@ -24,6 +26,9 @@ class _Client extends RiftClient {
   final feed = StreamController<RiftEvent>.broadcast();
   List<Map<String, dynamic>> actions = [];
   Map<String, dynamic>? state0;
+
+  /// Whether the agent can open a terminal window.
+  bool window = true;
   @override
   Stream<RiftEvent> get events => feed.stream;
 
@@ -31,8 +36,9 @@ class _Client extends RiftClient {
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}, Duration timeout = const Duration(seconds: 60)]) async {
     calls.add((method, params));
     return switch (method) {
-      'actions.list' => {'actions': actions, 'state': ?state0, 'controls': ['lock', 'sleep'], 'shell': 'zsh', 'shortcuts': true},
+      'actions.list' => {'actions': actions, 'state': ?state0, 'controls': ['lock', 'sleep', 'volume', 'volumeUp', 'openApp', 'openUrl'], 'shell': 'zsh', 'shortcuts': true, 'window': window},
       'actions.file' => {'path': '/Users/me/clean.sh', 'content': 'docker prune', 'truncated': false},
+      'actions.apps' => [{'id': 'Music', 'name': 'Music'}, {'id': 'Safari', 'name': 'Safari'}],
       'actions.log' => {'lines': ['hello from the Mac']},
       'actions.run' => {...actions.firstWhere((a) => a['id'] == params['id']), 'run': {'state': 'running', 'startedAt': 5}},
       'actions.save' => {'id': 'new', ...params},
@@ -243,13 +249,189 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('docker prune'), findsOneWidget);
     // Icons say what they stand for.
-    await t.tap(find.byTooltip('Change icon'));
+    await t.tap(find.text('Name and icon'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Clean up'));
     await t.pumpAndSettle();
     await t.tap(find.text('Clean up'));
+    await t.tap(find.text('Done'));
     await t.pumpAndSettle();
     await t.tap(find.text('Save'));
     await t.pumpAndSettle();
     expect(client.sent('actions.save').single, allOf(containsPair('file', '/Users/me/clean.sh'), containsPair('icon', 'trash'), containsPair('timeoutSec', null)));
+  });
+
+  group('adding an action asks one question at a time', () {
+    Future<void> tap(WidgetTester t, Finder f) async {
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    Future<void> start(WidgetTester t) async {
+      await show(t);
+      await tap(t, find.byTooltip('New action'));
+      expect(find.text('What should your Mac do?'), findsOneWidget);
+    }
+
+    testWidgets('a control takes a few taps, and going back keeps or replaces the answers', (t) async {
+      await start(t);
+      await tap(t, find.text('Control my Mac'));
+      await tap(t, find.text('Volume up'));
+      expect(find.text('How should it look?'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Volume up'), findsOneWidget);
+      await tap(t, find.byTooltip('Back'));
+      // The suggested name follows another choice; one the user typed stays.
+      await tap(t, find.text('Lock'));
+      await t.enterText(find.byType(TextField), 'Bye');
+      await tap(t, find.byTooltip('Back'));
+      await tap(t, find.text('Sleep'));
+      expect(find.widgetWithText(TextField, 'Bye'), findsOneWidget);
+      await tap(t, find.text('Continue'));
+      expect(find.textContaining('Always on'), findsOneWidget);
+      await tap(t, find.text('Add action'));
+      expect(client.sent('actions.save').single, allOf(containsPair('control', 'sleep'), containsPair('name', 'Bye'), containsPair('icon', 'power'), containsPair('pinned', true), isNot(contains('id'))));
+      expect(find.text('What should your Mac do?'), findsNothing);
+    });
+
+    testWidgets('an agent that cannot open a terminal window does not offer it', (t) async {
+      client.window = false;
+      await start(t);
+      await tap(t, find.text('Run a script'));
+      await t.enterText(find.byType(TextField), 'echo hi');
+      await t.pump();
+      await tap(t, find.text('Continue'));
+      await t.enterText(find.byType(TextField), 'Say hi');
+      await t.pump();
+      await tap(t, find.text('Continue'));
+      expect(find.text('Folder'), findsOneWidget);
+      expect(find.text('Open a Terminal window'), findsNothing);
+    });
+
+    testWidgets('a double tap answers one question, not two', (t) async {
+      await start(t);
+      final at = t.getCenter(find.text('Open an app or website'));
+      await t.tapAt(at);
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tapAt(at);
+      await t.pumpAndSettle();
+      expect(find.text('What should it open?'), findsOneWidget);
+    });
+
+    testWidgets('an app, or a website typed the way people do', (t) async {
+      await start(t);
+      await tap(t, find.text('Open an app or website'));
+      await t.enterText(find.byType(TextField), 'mus');
+      await t.pump();
+      expect(find.text('Safari'), findsNothing);
+      await tap(t, find.text('Music'));
+      expect(find.widgetWithText(TextField, 'Music'), findsOneWidget);
+      await tap(t, find.byTooltip('Back'));
+      await tap(t, find.text('Website'));
+      await t.enterText(find.byType(TextField), 'not a site');
+      await tap(t, find.text('Continue'));
+      expect(find.text('What should it open?'), findsOneWidget);
+      await t.enterText(find.byType(TextField), 'www.example.com');
+      await t.pump();
+      await tap(t, find.text('Continue'));
+      await tap(t, find.text('Continue'));
+      await tap(t, find.text('Add action'));
+      expect(client.sent('actions.save').single, allOf(containsPair('arg', 'https://www.example.com'), containsPair('name', 'example.com'), containsPair('control', 'openUrl')));
+    });
+
+    testWidgets('a script needs text and a name, and is not thrown away without asking', (t) async {
+      await start(t);
+      await tap(t, find.text('Run a script'));
+      await tap(t, find.text('Continue'));
+      expect(find.text('What should it run?'), findsOneWidget);
+      await t.enterText(find.byType(TextField), 'echo hi');
+      await t.pump();
+      await tap(t, find.byTooltip('Close'));
+      expect(find.text('Discard this action?'), findsOneWidget);
+      await tap(t, find.text('Cancel'));
+      await tap(t, find.text('Continue'));
+      await tap(t, find.text('Continue'));
+      expect(find.text('How should it look?'), findsOneWidget);
+      await t.enterText(find.byType(TextField), 'Say hi');
+      await t.pump();
+      await tap(t, find.text('Continue'));
+      // The system's back goes one step back too.
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text('How should it look?'), findsOneWidget);
+      await tap(t, find.text('Continue'));
+      await tap(t, find.text('Open a Terminal window'));
+      expect(find.text('Watch it and type on your Mac'), findsOneWidget);
+      await tap(t, find.text('Add action'));
+      expect(client.sent('actions.save').single, allOf(containsPair('window', true), containsPair('kind', 'script'), containsPair('script', 'echo hi'), containsPair('name', 'Say hi'), containsPair('timeoutSec', null)));
+    });
+  });
+
+  testWidgets('dragging across "Not on Home" adds to Home or takes off it', (t) async {
+    client.actions = [_action('a', name: 'One'), _action('b', name: 'Two'), _action('c', name: 'Three')..['pinned'] = false];
+    final c = container();
+    addTearDown(c.dispose);
+    await t.pumpWidget(UncontrolledProviderScope(
+      container: c,
+      child: const MaterialApp(home: Scaffold(body: Column(children: [ActionsRow(), Expanded(child: ActionsScreen())]))),
+    ));
+    await t.pumpAndSettle();
+    final row = find.byType(ActionsRow), list = find.byType(ActionsScreen);
+    Finder inRow(String s) => find.descendant(of: row, matching: find.text(s));
+    Finder inList(String s) => find.descendant(of: list, matching: find.text(s));
+    Future<void> drag(Finder what, double to) async {
+      final from = t.getCenter(what);
+      final g = await t.startGesture(from);
+      await t.pump(const Duration(milliseconds: 700));
+      for (var i = 1; i <= 10; i++) {
+        await g.moveTo(Offset(from.dx, from.dy + (to - from.dy) * i / 10));
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      await t.pump(const Duration(milliseconds: 400));
+      await g.up();
+      await t.pumpAndSettle();
+    }
+
+    expect(inRow('Three'), findsNothing);
+    // The section title stays put.
+    await drag(inList('NOT ON HOME'), t.getCenter(inList('One')).dy);
+    expect(client.sent('actions.reorder'), isEmpty);
+
+    await drag(inList('Three'), t.getTopLeft(inList('One')).dy - 20);
+    expect(client.sent('actions.reorder').single, {'ids': ['c', 'a', 'b'], 'pinned': ['c', 'a', 'b']});
+    expect(t.getCenter(inRow('Three')).dx, lessThan(t.getCenter(inRow('One')).dx));
+    expect(find.textContaining('take it off Home'), findsOneWidget);
+
+    await drag(inList('One'), t.getCenter(inList('NOT ON HOME')).dy + 40);
+    expect(client.sent('actions.reorder').last, {'ids': ['c', 'b', 'a'], 'pinned': ['c', 'b']});
+    expect(inRow('One'), findsNothing);
+  });
+
+  testWidgets('leaving changed settings asks; unchanged ones just close', (t) async {
+    client.actions = [_action('a', name: 'Backup')];
+    final c = await show(t);
+    Future<void> edit() async {
+      c.read(linkedActionProvider.notifier).open('a');
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Edit'));
+      await t.pumpAndSettle();
+    }
+
+    await edit();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('Edit action'), findsNothing);
+    await t.tap(find.byTooltip('Edit'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Ask before running'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Ask before running'));
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('Discard your changes?'), findsOneWidget);
+    expect(client.sent('actions.save'), isEmpty);
   });
 
   test('every icon has a name', () => expect(actionIconNames.keys, actionIcons.keys));
@@ -258,6 +440,44 @@ void main() {
     expect(linkedAction(Uri.parse('rift://action/abc-1')), 'abc-1');
     expect(linkedAction(Uri.parse('rift://action')), isNull);
     expect(linkedAction(Uri.parse('rift://chat?session=a')), isNull);
+  });
+
+  testWidgets('a tile shows a dot while it runs, a check for a moment, and a red dot that stays', (t) async {
+    client.actions = [_action('a', name: 'Backup')];
+    final c = container();
+    addTearDown(c.dispose);
+    await t.pumpWidget(UncontrolledProviderScope(container: c, child: const MaterialApp(home: Scaffold(body: ActionsRow()))));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+    Future<void> run(String state, int startedAt) async {
+      client.feed.add(RiftEvent.fromJson({'seq': 0, 'ts': 1, 'type': 'action.state', 'data': {'id': 'a', 'run': {'state': state, 'startedAt': startedAt}}}));
+      await t.pump();
+      await t.pump();
+    }
+
+    Color? dot() => t.widgetList<Container>(find.descendant(of: find.byType(RunMark), matching: find.byType(Container))).map((w) => (w.decoration as BoxDecoration?)?.color).firstOrNull;
+    final check = find.descendant(of: find.byType(RunMark), matching: find.byType(AppIcon));
+    expect(dot(), isNull);
+    await run('running', 5);
+    expect(dot(), RiftColors.added);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.bySemanticsLabel('Backup, running'), findsOneWidget);
+    await run('done', 5);
+    expect(dot(), isNull);
+    expect(check, findsOneWidget);
+    await t.pump(const Duration(seconds: 3));
+    expect(check, findsNothing);
+    await run('running', 6);
+    await run('failed', 6);
+    await t.pump(const Duration(seconds: 30));
+    expect(dot(), RiftColors.error);
+    expect(check, findsNothing);
+  });
+
+  test('widget tiles mark running scripts and anything that failed', () {
+    RiftAction a(String state, {String? control}) => RiftAction.fromJson({..._action('a', widget: true, control: control), 'run': {'state': state, 'startedAt': 1}});
+    Object? mark(RiftAction x) => WidgetBridge.tiles([x], locked: false).single['run'];
+    expect([mark(a('running')), mark(a('failed')), mark(a('done')), mark(a('running', control: 'mute')), mark(a('failed', control: 'mute'))], ['running', 'failed', null, null, 'failed']);
   });
 
   test('widget tiles open Rift when the app is locked or the action asks', () {

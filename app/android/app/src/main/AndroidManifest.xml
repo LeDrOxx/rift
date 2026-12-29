@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" tools:node="remove"/>
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" tools:node="remove"/>
     <application
-        android:label="rift"
+        android:label="Rift"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
@@ -66,6 +66,11 @@
         <receiver
             android:name=".RunActionReceiver"
             android:exported="false"/>
+        <!-- Follows a widget's running scripts until they end. -->
+        <service
+            android:name=".FollowRuns"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

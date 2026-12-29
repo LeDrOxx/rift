@@ -54,8 +54,10 @@ class MainActivity : FlutterFragmentActivity() {
                     "clear" -> WidgetStore.clear(applicationContext)
                     else -> return@setMethodCallHandler result.notImplemented()
                 }
-                ActionsWidget.status.clear()
+                ActionsWidget.flashes.clear()
                 ActionsWidget.refresh(applicationContext)
+                // It may outlast the app being open.
+                FollowRuns.schedule(applicationContext)
                 result.success(null)
             } catch (e: Exception) {
                 result.error("widget", "Couldn't update the widget", null)

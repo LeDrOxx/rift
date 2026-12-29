@@ -44,6 +44,8 @@ console.log(`shared/icons.ts: ${out.length - 14} icons`);
 
 const model = readFileSync(join(root, 'app/lib/features/actions/actions_model.dart'), 'utf8');
 const names = [.../const actionIcons = [^{]*\{([\s\S]*?)\n\};/.exec(model)[1].matchAll(/'([a-z-]+)':/g)].map((m) => m[1]);
+// What a widget tile shows once its action worked.
+names.push('check');
 
 /** An SVG shape as path data (Android's vector drawables only know paths). */
 function pathData(tag, a) {

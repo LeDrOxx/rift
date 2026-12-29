@@ -42,10 +42,26 @@ object WidgetStore {
     }
 
     fun save(c: Context, json: String) {
+        val tiles = JSONObject(json).getJSONArray("tiles")
         parse(json) // refuse anything the widget couldn't read back
+        val marks = (0 until tiles.length()).map { tiles.getJSONObject(it) }.filter { it.has("run") }.associate { it.getString("id") to it.getString("run") }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val data = cipher.iv + cipher.doFinal(json.toByteArray())
-        prefs(c).edit().putString("config", Base64.encodeToString(data, Base64.NO_WRAP)).apply()
+        prefs(c).edit().putString("config", Base64.encodeToString(data, Base64.NO_WRAP)).putString("marks", JSONObject(marks).toString()).apply()
+    }
+
+    /** Actions that are `running` or `failed`, by id: from the app, then from what the widget finds out. */
+    @Synchronized
+    fun marks(c: Context): Map<String, String> = try {
+        JSONObject(prefs(c).getString("marks", null) ?: "{}").let { j -> j.keys().asSequence().associateWith { j.getString(it) } }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    @Synchronized
+    fun mark(c: Context, id: String, mark: String?) {
+        val next = if (mark == null) marks(c) - id else marks(c) + (id to mark)
+        prefs(c).edit().putString("marks", JSONObject(next).toString()).apply()
     }
 
     fun clear(c: Context) = prefs(c).edit().clear().apply()

@@ -12,6 +12,7 @@ import '../../core/widgets.dart';
 import 'action_editor.dart';
 import 'action_sheet.dart';
 import 'actions_model.dart';
+import 'actions_row.dart';
 
 /// Every action on the computer: run, review Claude's drafts, reorder, add and edit.
 class ActionsScreen extends ConsumerStatefulWidget {
@@ -53,8 +54,11 @@ class _ActionsScreenState extends ConsumerState<ActionsScreen> {
     final supported = !online || Host.supports('actions');
     final drafts = s.actions?.where((a) => a.draft).toList() ?? const <RiftAction>[];
     final saved = s.actions?.where((a) => !a.draft).toList() ?? const <RiftAction>[];
+    final home = saved.where((a) => a.pinned).toList();
+    // One list to drag in, with the start of "Not on Home" (null) as one of its rows.
+    final rows = [...home, null, ...saved.where((a) => !a.pinned)];
     return Scaffold(
-      appBar: AppBar(title: const Text('Actions'), actions: [
+      appBar: AppBar(title: Text('Run on your ${Host.word}'), actions: [
         IconButton(tooltip: 'New action', icon: const AppIcon(AppIcons.plus), onPressed: online && supported ? () => openActionEditor(context) : null),
       ]),
       body: Column(children: [
@@ -77,42 +81,54 @@ class _ActionsScreenState extends ConsumerState<ActionsScreen> {
                               onTap: () => openActionEditor(context, action: a),
                             ),
                         ],
-                        SectionHeader('On your ${Host.word}'),
-                        if (saved.isEmpty) const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text('No actions yet. Tap + to add one.', style: TextStyle(color: RiftColors.textDim))),
+                        if (saved.isEmpty) const _Hint('No actions yet. Tap + to add one.') else const SectionHeader('On Home'),
+                        if (saved.isNotEmpty && home.isEmpty) const _Hint('Drag an action here to show it on Home.'),
                       ]),
                       footer: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                         child: Text(
-                          '${saved.length > 1 ? 'Hold and drag to reorder. ' : ''}You can also ask Claude in a chat: "make me an action that…"',
+                          '${saved.isNotEmpty ? 'Hold and drag to reorder, or to move an action on or off Home. ' : ''}You can also ask Claude in a chat: "make me an action that…"',
                           style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim),
                         ),
                       ),
-                      itemCount: saved.length,
+                      itemCount: saved.isEmpty ? 0 : rows.length,
+                      // Rows start their own drags: the section title can't be dragged.
+                      buildDefaultDragHandles: false,
                       onReorderItem: (from, to) {
-                        final next = [...saved];
+                        final next = [...rows];
                         next.insert(to, next.removeAt(from));
-                        ref.read(actionsProvider.notifier).reorder([...next, ...drafts]).catchError((Object e) {
+                        final split = next.indexOf(null);
+                        ref.read(actionsProvider.notifier).arrange(next.sublist(0, split).nonNulls.toList(), next.sublist(split).nonNulls.toList()).catchError((Object e) {
                           if (context.mounted) showError(context, e);
                         });
                       },
                       itemBuilder: (context, i) {
-                        final a = saved[i];
+                        final a = rows[i];
+                        if (a == null) {
+                          return Column(key: const ValueKey('not-on-home'), crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            const SectionHeader('Not on Home'),
+                            if (home.length == saved.length) const _Hint('Drag an action here to take it off Home.'),
+                          ]);
+                        }
                         final (color, label) = actionStatus(a, s.live);
                         final live = a.live(s.live);
                         final run = online ? () => runAction(context, ref, a) : null;
-                        return _Row(
+                        return ReorderableDelayedDragStartListener(
                           key: ValueKey(a.id),
+                          index: i,
+                          child: _Row(
                           action: a,
                           subtitle: label,
                           subtitleColor: color,
                           onTap: () => showActionSheet(context, a.id!),
                           trailing: a.running && !a.stepped
-                              ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
+                              ? Padding(padding: const EdgeInsets.all(16), child: RunMark(run: a.run))
                               : a.control == 'mute' && live != null
                                   ? Semantics(label: a.name, child: Switch(value: live.on, onChanged: run == null ? null : (_) => run()))
                                   : a.oneWay && live?.on == true
                                       ? const Padding(padding: EdgeInsets.all(12), child: AppIcon(AppIcons.check, size: 22, color: RiftColors.accentText))
                                       : IconButton(tooltip: 'Run ${a.name}', icon: const AppIcon(AppIcons.play, color: RiftColors.accentText), onPressed: run),
+                          ),
                         );
                       },
                     ),
@@ -129,8 +145,15 @@ class _Note extends StatelessWidget {
   Widget build(BuildContext context) => Center(child: Padding(padding: const EdgeInsets.all(32), child: Text(text, textAlign: TextAlign.center, style: const TextStyle(color: RiftColors.textDim))));
 }
 
+class _Hint extends StatelessWidget {
+  const _Hint(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text(text, style: const TextStyle(fontSize: 13, color: RiftColors.textDim)));
+}
+
 class _Row extends StatelessWidget {
-  const _Row({super.key, required this.action, required this.subtitle, required this.trailing, required this.onTap, this.subtitleColor});
+  const _Row({required this.action, required this.subtitle, required this.trailing, required this.onTap, this.subtitleColor});
   final RiftAction action;
   final String subtitle;
   final Color? subtitleColor;

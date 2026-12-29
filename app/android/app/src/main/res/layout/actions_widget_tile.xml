@@ -28,4 +28,12 @@
             android:textColor="#ECEAF2"
             android:textSize="12sp" />
     </LinearLayout>
+    <ImageView
+        android:id="@+id/mark"
+        android:layout_width="12dp"
+        android:layout_height="12dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="6dp"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
 </FrameLayout>

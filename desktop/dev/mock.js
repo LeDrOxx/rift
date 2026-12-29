@@ -50,7 +50,7 @@
   ];
   let muted = true;
   window.rift = {
-    actions: async () => ({ actions, state: { muted, volume: 40, locked: false, displayOff: false }, controls: ['lock', 'displayOff', 'sleep', 'volume', 'volumeUp', 'volumeDown', 'mute', 'openApp', 'openUrl', 'restart', 'shutdown'], shell: 'zsh', shortcuts: true }),
+    actions: async () => ({ actions, state: { muted, volume: 40, locked: false, displayOff: false }, controls: ['lock', 'displayOff', 'sleep', 'volume', 'volumeUp', 'volumeDown', 'mute', 'openApp', 'openUrl', 'restart', 'shutdown'], shell: 'zsh', shortcuts: true, window: true }),
     saveAction: async (a) => { const id = a.id ?? 'a' + Date.now(); const next = { ...act(id, '', 'terminal'), ...actions.find((x) => x.id === id), ...a, id }; if (a.draft === false) delete next.draft; actions = actions.some((x) => x.id === id) ? actions.map((x) => (x.id === id ? next : x)) : [...actions, next]; return next; },
     deleteAction: async (id) => { actions = actions.filter((a) => a.id !== id); return true; },
     runAction: async (id, on) => { if (on !== undefined) muted = on; actions = actions.map((a) => (a.id === id ? { ...a, run: { state: 'running', startedAt: Date.now() } } : a)); setTimeout(() => { actions = actions.map((a) => (a.id === id ? { ...a, run: { ...a.run, state: 'done', endedAt: Date.now() } } : a)); }, 2500); return true; },

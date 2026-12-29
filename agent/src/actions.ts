@@ -15,6 +15,7 @@ import { RpcError } from './rpcError.js';
 import { fileCommand, normalizeScriptPath, readScriptFile, type ScriptFile } from './scriptFile.js';
 import { stripAnsi } from './services.js';
 import { defaultShell, shellEnv } from './terminal.js';
+import { canOpenWindow, clearWindowRuns, WindowRun, type WindowJob } from './windowRun.js';
 
 /** A saved one-tap job: a computer control, the user's own script, or an Apple Shortcut. */
 export interface ActionDef {
@@ -35,6 +36,8 @@ export interface ActionDef {
   cwd?: string;
   /** Ends a script that runs longer. None unless the user sets one: long jobs are fine, and there's Stop. */
   timeoutSec?: number;
+  /** Run the script in a terminal window on the computer's screen, where someone can watch and type. */
+  window?: boolean;
   /** Ask before every run. Enforced here, not only in the apps. */
   confirm: boolean;
   pinned: boolean;
@@ -105,6 +108,7 @@ export function normalizeAction(p: any, resolveCwd: (cwd: string) => string): Ac
       const opts = {
         ...(str(p.cwd).trim() ? { cwd: resolveCwd(p.cwd.trim()) } : {}),
         ...(Number.isInteger(p.timeoutSec) && p.timeoutSec > 0 ? { timeoutSec: Math.min(86_400, Math.max(5, p.timeoutSec)) } : {}),
+        ...(p.window === true ? { window: true } : {}),
       };
       if (str(p.file)) return { ...base, kind: 'script', file: normalizeScriptPath(p.file), ...opts };
       const script = str(p.script).replace(/\r\n/g, '\n');
@@ -143,6 +147,8 @@ interface Live {
   pending: string[];
   flush?: NodeJS.Timeout;
   proc?: ChildProcess;
+  /** The terminal window it runs in, instead of `proc`. */
+  window?: WindowRun;
   /** `mute`: the state asked for; switches when absent. */
   on?: boolean;
   /** `volumeUp`, `volumeDown`: taps not carried out yet. */
@@ -160,6 +166,8 @@ export interface ActionsOptions {
   dir?: string;
   /** Whether a client is looking at the actions, so the controls' state is worth following. */
   watched?: () => boolean;
+  /** Opens a terminal window (tests replace it). */
+  openWindow?: WindowJob['open'];
 }
 
 /**
@@ -181,6 +189,7 @@ export class Actions {
     this.file = join(dir, 'actions.json');
     this.scripts = join(dir, 'actions');
     this.items = this.load();
+    clearWindowRuns(this.scripts);
     this.controlState = new ControlWatch({ wanted: o.watched ?? (() => false), onChange: (s) => o.bus.publish('controls.state', s) });
     this.last = kvGet<Record<string, ActionRun>>(o.db, 'actions.last') ?? {};
   }
@@ -239,7 +248,7 @@ export class Actions {
   /** Everything a client needs to show and edit actions on this computer. */
   async list() {
     const controls = await availableControls();
-    return { actions: this.all(), controls, state: await this.controlState.current(), shell: scriptShell(), shortcuts: IS_MAC };
+    return { actions: this.all(), controls, state: await this.controlState.current(), shell: scriptShell(), shortcuts: IS_MAC, window: canOpenWindow() };
   }
 
   /** Creates an action, or changes the given fields of one. A draft stays one until `draft: false`. */
@@ -253,7 +262,7 @@ export class Actions {
   }
 
   /** Claude's way in: a script the user has to review. Only ever touches drafts, never an approved action. */
-  saveDraft(p: { id?: string; name: string; script: string; icon?: string; cwd?: string; timeoutSec?: number; confirm?: boolean }): ActionInfo {
+  saveDraft(p: { id?: string; name: string; script: string; icon?: string; cwd?: string; timeoutSec?: number; window?: boolean; confirm?: boolean }): ActionInfo {
     const old = this.items.find((x) => x.id === p.id);
     if (p.id && !old?.draft) throw new RpcError('NOT_A_DRAFT', 'Only drafts can be changed. Leave out the id to propose a new action.');
     const fields = Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined));
@@ -278,10 +287,14 @@ export class Actions {
     this.store();
   }
 
-  /** Puts the listed actions first, in that order; any others keep theirs. */
-  reorder(ids: unknown): void {
+  /**
+   * Puts the listed actions first, in that order; any others keep theirs. With `pinned`, those are
+   * the listed ones on Home and the rest of the list isn't.
+   */
+  reorder(ids: unknown, pinned?: unknown): void {
     const order = Array.isArray(ids) ? ids : [];
     const at = (a: ActionDef) => (order.includes(a.id) ? order.indexOf(a.id) : order.length);
+    if (Array.isArray(pinned)) this.items = this.items.map((a) => (order.includes(a.id) && !a.draft ? { ...a, pinned: pinned.includes(a.id) } : a));
     this.items = [...this.items].sort((a, b) => at(a) - at(b));
     this.store();
   }
@@ -348,6 +361,10 @@ export class Actions {
         cmd = await this.command(a, live.on, steps);
         // Stopped while the command was being prepared.
         if (live.stopReason) return this.finish(a, live, null);
+        if (a.window) {
+          if (a.timeoutSec) timer = setTimeout(() => void this.end(live, 'timeout'), a.timeoutSec * 1000);
+          return this.finish(a, live, await this.inWindow(a, live, cmd));
+        }
         code = await new Promise<number | null>((resolve, reject) => {
           const proc = spawnTool(cmd.file, cmd.args, { cwd: cmd.cwd, env: cmd.env, detached: !IS_WIN, stdio: ['ignore', 'pipe', 'pipe'] });
           live.proc = proc;
@@ -376,6 +393,20 @@ export class Actions {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** Runs a script in a terminal window. Its output is there, not in Rift. */
+  private async inWindow(a: ActionDef, live: Live, cmd: Awaited<ReturnType<Actions['command']>>): Promise<number | null> {
+    if (!canOpenWindow() && !this.o.openWindow) throw new RpcError('UNSUPPORTED', "Rift can't open a terminal window on this computer");
+    // Someone is looking: keep the terminal's own colours.
+    const { NO_COLOR: _, TERM: _term, RIFT_SCRIPT, ...env } = cmd.env;
+    // The window's own PowerShell starts a .ps1; the hidden one's wrapper isn't needed.
+    const argv = IS_WIN && RIFT_SCRIPT ? [RIFT_SCRIPT] : [cmd.file, ...cmd.args];
+    live.window = new WindowRun({ root: this.scripts, title: a.name, cwd: cmd.cwd, argv, env, open: this.o.openWindow });
+    const code = await live.window.ended;
+    // Ctrl-C in the window, or the window closed: someone at the computer stopped it.
+    if (code === null || code === 130) live.stopReason ??= 'user';
+    return code;
   }
 
   private finish(a: ActionDef, live: Live, code: number | null, error?: string): ActionRun {
@@ -426,6 +457,11 @@ export class Actions {
   private async end(live: Live, reason: 'user' | 'timeout'): Promise<void> {
     if (live.run.state !== 'running') return;
     live.stopReason ??= reason;
+    if (live.window) {
+      live.window.stop();
+      await live.ended;
+      return;
+    }
     const pid = live.proc?.pid;
     if (!pid) return;
     killGroup(pid, 'SIGTERM');
@@ -459,6 +495,10 @@ export class Actions {
     this.controlState.stop();
     for (const l of this.live.values()) {
       if (l.run.state !== 'running') continue;
+      if (l.window) {
+        l.window.leave();
+        continue;
+      }
       l.stopReason ??= 'user';
       if (l.proc?.pid) killGroup(l.proc.pid, 'SIGTERM');
     }
