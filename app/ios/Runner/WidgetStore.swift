@@ -27,10 +27,13 @@ struct WidgetConfig: Codable {
 enum WidgetStore {
   static let kind = "RiftActions"
 
+  private static let shared = "com.droxx.rift.shared"
+
   /// `<team>.com.droxx.rift.shared`. The build fills in its own team, but an IPA signed again with
-  /// someone else's Apple ID gets theirs, so the team is read from where the keychain puts an item.
+  /// someone else's Apple ID gets theirs, and an unsigned build has none, so the team is read from
+  /// where the keychain puts an item.
   private static let group: String? = {
-    guard let built = Bundle.main.object(forInfoDictionaryKey: "RiftKeychainGroup") as? String, let dot = built.firstIndex(of: ".") else { return nil }
+    guard let built = Bundle.main.object(forInfoDictionaryKey: "RiftKeychainGroup") as? String, built.hasSuffix(shared) else { return nil }
     let probe: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "rift-team",
@@ -42,7 +45,7 @@ enum WidgetStore {
       SecItemAdd(probe.merging([kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 } as CFDictionary, &out)
     }
     guard let own = (out as? [String: Any])?[kSecAttrAccessGroup as String] as? String, let team = own.split(separator: ".").first else { return built }
-    return String(team) + String(built[dot...])
+    return "\(team).\(shared)"
   }()
 
   private static var item: [String: Any]? {
