@@ -119,9 +119,22 @@ enum RiftImages {
         return result(nil)
       }
       compress(image, result)
+    case "writeImage":
+      guard let args = call.arguments as? [String: Any], let data = (args["bytes"] as? FlutterStandardTypedData)?.data,
+        let type = args["type"] as? String, write(data, type: type, to: .general)
+      else { return result(FlutterError(code: "image", message: "Couldn't copy the image", details: nil)) }
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  /// Copies the original file, so nothing is lost and GIFs keep moving.
+  static func write(_ data: Data, type: String, to pasteboard: UIPasteboard) -> Bool {
+    let types = ["image/png": "public.png", "image/jpeg": "public.jpeg", "image/gif": "com.compuserve.gif"]
+    guard let uti = types[type] else { return false }
+    pasteboard.setData(data, forPasteboardType: uti)
+    return true
   }
 
   static func compress(_ image: UIImage, _ result: @escaping FlutterResult) {

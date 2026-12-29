@@ -123,7 +123,7 @@ String? _extOf(String mime) => switch (mime) {
 };
 
 /// Image type from the file's first bytes; names lie and pasted data has none.
-String? _sniffImage(Uint8List b) {
+String? sniffImage(Uint8List b) {
   bool at(int i, List<int> sig) => b.length >= i + sig.length && [for (var k = 0; k < sig.length; k++) b[i + k] == sig[k]].every((x) => x);
   if (at(0, [0x89, 0x50, 0x4E, 0x47])) return 'image/png';
   if (at(0, [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
@@ -141,7 +141,7 @@ bool _looksLikeImage(String name) {
 
 Future<Upload> _fromBytes(String name, Uint8List bytes) async {
   final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-  final image = _sniffImage(bytes);
+  final image = sniffImage(bytes);
   if (image != null || _otherImageExts.contains(ext)) {
     if (bytes.length > _maxRawImageBytes) throw UploadError('$name is too large (max 80 MB)');
     if (image != null && bytes.length <= _maxImageBytes) return Upload(name, image, bytes);
