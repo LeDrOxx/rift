@@ -106,7 +106,7 @@ class _ActionsScreenState extends ConsumerState<ActionsScreen> {
                           subtitle: label,
                           subtitleColor: color,
                           onTap: () => showActionSheet(context, a.id!),
-                          trailing: a.running
+                          trailing: a.running && !a.stepped
                               ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
                               : a.control == 'mute' && live != null
                                   ? Semantics(label: a.name, child: Switch(value: live.on, onChanged: run == null ? null : (_) => run()))

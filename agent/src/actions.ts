@@ -1,17 +1,18 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { RIFT_DIR } from './config.js';
 import { ControlWatch } from './controlState.js';
-import { ALWAYS_CONFIRM, availableControls, CONTROLS, controlCommand, MUTED, normalizeControlArg, resolveControl, UNMUTED, type ControlCommand, type ControlId } from './controls.js';
+import { ALWAYS_CONFIRM, availableControls, CONTROLS, controlCommand, MUTED, normalizeControlArg, resolveControl, STEPPED, UNMUTED, VOLUME_STEP, type ControlCommand, type ControlId } from './controls.js';
 import { kvGet, kvSet } from './db.js';
 import type { EventBus } from './events.js';
 import type { Notifier } from './notify.js';
 import { homeDir } from './paths.js';
 import { IS_MAC, IS_WIN, killGroup, readLines, spawnTool, toolEnv } from './proc.js';
 import { RpcError } from './rpcError.js';
+import { fileCommand, normalizeScriptPath, readScriptFile, type ScriptFile } from './scriptFile.js';
 import { stripAnsi } from './services.js';
 import { defaultShell, shellEnv } from './terminal.js';
 
@@ -26,11 +27,14 @@ export interface ActionDef {
   /** What the control acts on: a volume, an app or a web address. */
   arg?: string;
   script?: string;
+  /** The user's own script file, run instead of `script` as it is at that moment. */
+  file?: string;
   /** Apple Shortcut name. */
   shortcut?: string;
-  /** Script working folder; the home folder when absent. */
+  /** Script working folder; when absent, the home folder, or the folder `file` is in. */
   cwd?: string;
-  timeoutSec: number;
+  /** Ends a script that runs longer. None unless the user sets one: long jobs are fine, and there's Stop. */
+  timeoutSec?: number;
   /** Ask before every run. Enforced here, not only in the apps. */
   confirm: boolean;
   pinned: boolean;
@@ -55,7 +59,8 @@ export type ActionInfo = ActionDef & { run?: ActionRun };
 const MAX_ACTIONS = 100;
 const MAX_SCRIPT = 64 * 1024;
 const LOG_LINES = 500;
-const DEFAULT_TIMEOUT_SEC = 600;
+/** Controls are over in a moment; one that hangs mustn't block its tile. */
+const CONTROL_TIMEOUT_SEC = 60;
 /** Output goes to clients at most this often, so a chatty script can't flood the phone. */
 const FLUSH_MS = 100;
 const KILL_GRACE_MS = 3000;
@@ -75,6 +80,11 @@ export function scriptCommand(platform: NodeJS.Platform, file: string, winShell 
 
 export const scriptShell = (platform: NodeJS.Platform = process.platform) => (platform === 'win32' ? 'powershell' : platform === 'darwin' ? 'zsh' : 'bash');
 
+const limitText = (sec: number) => (sec < 60 ? `${sec} seconds` : sec < 120 ? '1 minute' : `${Math.round(sec / 60)} minutes`);
+
+/** The last line of output, without the wrapping osascript puts around a message. */
+const errorLine = (lines: string[]) => lines.findLast((l) => l.trim())?.replace(/^\d+:\d+: execution error: (.*) \(-?\d+\)$/, '$1').slice(0, 200);
+
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
 /** Validates and completes an action; unknown fields are dropped. */
@@ -83,8 +93,7 @@ export function normalizeAction(p: any, resolveCwd: (cwd: string) => string): Ac
   const name = str(p.name).replace(/\s+/g, ' ').trim();
   if (!name || name.length > 60) throw bad('Give the action a name (up to 60 characters)');
   const icon = /^[a-z0-9-]{1,40}$/.test(str(p.icon)) ? p.icon : 'bolt';
-  const timeoutSec = Number.isInteger(p.timeoutSec) ? Math.min(86_400, Math.max(5, p.timeoutSec)) : DEFAULT_TIMEOUT_SEC;
-  const base = { id: ID.test(str(p.id)) ? p.id : randomUUID(), name, icon, timeoutSec, confirm: p.confirm === true, pinned: p.pinned === true, widget: p.widget === true, ...(p.draft === true ? { draft: true } : {}) };
+  const base = { id: ID.test(str(p.id)) ? p.id : randomUUID(), name, icon, confirm: p.confirm === true, pinned: p.pinned === true, widget: p.widget === true, ...(p.draft === true ? { draft: true } : {}) };
   switch (p.kind) {
     case 'control': {
       if (!CONTROLS.includes(p.control)) throw bad('Unknown control');
@@ -93,10 +102,15 @@ export function normalizeAction(p: any, resolveCwd: (cwd: string) => string): Ac
       return { ...base, kind: 'control', control, ...(arg ? { arg } : {}), confirm: base.confirm || ALWAYS_CONFIRM.has(control) };
     }
     case 'script': {
+      const opts = {
+        ...(str(p.cwd).trim() ? { cwd: resolveCwd(p.cwd.trim()) } : {}),
+        ...(Number.isInteger(p.timeoutSec) && p.timeoutSec > 0 ? { timeoutSec: Math.min(86_400, Math.max(5, p.timeoutSec)) } : {}),
+      };
+      if (str(p.file)) return { ...base, kind: 'script', file: normalizeScriptPath(p.file), ...opts };
       const script = str(p.script).replace(/\r\n/g, '\n');
       if (!script.trim()) throw bad('Write the script first');
       if (script.length > MAX_SCRIPT) throw bad('The script is too long (64 KB at most)');
-      return { ...base, kind: 'script', script, ...(str(p.cwd).trim() ? { cwd: resolveCwd(p.cwd.trim()) } : {}) };
+      return { ...base, kind: 'script', script, ...opts };
     }
     case 'shortcut': {
       const shortcut = str(p.shortcut).trim();
@@ -111,12 +125,14 @@ export function normalizeAction(p: any, resolveCwd: (cwd: string) => string): Ac
 /** What a new install starts with (only what this system can do). */
 function starters(): ActionDef[] {
   const make = (id: string, name: string, icon: string, control: ControlId, pinned: boolean): ActionDef => ({
-    id, name, icon, kind: 'control', control, timeoutSec: DEFAULT_TIMEOUT_SEC, confirm: ALWAYS_CONFIRM.has(control), pinned, widget: pinned,
+    id, name, icon, kind: 'control', control, confirm: ALWAYS_CONFIRM.has(control), pinned, widget: pinned,
   });
   return [
     make('lock', 'Lock', 'lock', 'lock', true),
     make('display-off', 'Display off', 'monitor', 'displayOff', true),
     make('mute', 'Mute', 'volume-off', 'mute', true),
+    make('volume-down', 'Volume down', 'volume-minus', 'volumeDown', false),
+    make('volume-up', 'Volume up', 'volume-plus', 'volumeUp', false),
     make('sleep', 'Sleep', 'power', 'sleep', false),
   ].filter((a) => controlCommand(process.platform, a.control!, '', { helper: 'x', script: 'x', systemRoot: 'x' }));
 }
@@ -129,6 +145,8 @@ interface Live {
   proc?: ChildProcess;
   /** `mute`: the state asked for; switches when absent. */
   on?: boolean;
+  /** `volumeUp`, `volumeDown`: taps not carried out yet. */
+  steps?: number;
   /** Why Rift ended it: the user, or the time limit. */
   stopReason?: 'user' | 'timeout';
   ended: Promise<ActionRun>;
@@ -239,7 +257,14 @@ export class Actions {
     const old = this.items.find((x) => x.id === p.id);
     if (p.id && !old?.draft) throw new RpcError('NOT_A_DRAFT', 'Only drafts can be changed. Leave out the id to propose a new action.');
     const fields = Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined));
-    return this.save({ ...fields, kind: 'script', draft: true, pinned: false, widget: false });
+    return this.save({ ...fields, kind: 'script', file: '', draft: true, pinned: false, widget: false });
+  }
+
+  /** What an action's script file says right now. */
+  async source(id: unknown): Promise<ScriptFile> {
+    const a = this.find(id);
+    if (!a.file) throw new RpcError('NOT_FOUND', "This action doesn't use a script file");
+    return readScriptFile(a.file);
   }
 
   async delete(id: unknown): Promise<void> {
@@ -263,16 +288,25 @@ export class Actions {
 
   private scriptFile = (id: string) => join(this.scripts, `${id}.${IS_WIN ? 'ps1' : 'sh'}`);
 
-  private async command(a: ActionDef, on?: boolean): Promise<ControlCommand & { cwd: string; env: NodeJS.ProcessEnv }> {
+  private async command(a: ActionDef, on?: boolean, steps?: number): Promise<ControlCommand & { cwd: string; env: NodeJS.ProcessEnv }> {
     // Minus Anthropic credentials, like the phone's Terminal, plus the usual developer folders on PATH.
     const env: NodeJS.ProcessEnv = { ...shellEnv(toolEnv()), TERM: 'dumb', NO_COLOR: '1' };
-    if (a.kind === 'control') return { ...(await resolveControl(a.control!, a.control === 'mute' && on !== undefined ? (on ? 'on' : 'off') : (a.arg ?? ''))), cwd: homeDir(), env };
+    if (a.kind === 'control') {
+      const arg = a.control === 'mute' && on !== undefined ? (on ? 'on' : 'off') : steps ? String(steps * VOLUME_STEP) : (a.arg ?? '');
+      return { ...(await resolveControl(a.control!, arg)), cwd: homeDir(), env };
+    }
     if (a.kind === 'shortcut') {
       if (!IS_MAC) throw new RpcError('UNSUPPORTED', 'Apple Shortcuts only run on a Mac');
       return { file: '/usr/bin/shortcuts', args: ['run', '--', a.shortcut!], cwd: homeDir(), env };
     }
-    const cwd = a.cwd ? this.o.resolveCwd(a.cwd) : homeDir();
-    if (!existsSync(cwd)) throw new RpcError('BAD_PATH', "The script's folder no longer exists");
+    const cwd = a.cwd ? this.o.resolveCwd(a.cwd) : a.file ? dirname(a.file) : homeDir();
+    if ((a.cwd || !a.file) && !existsSync(cwd)) throw new RpcError('BAD_PATH', "The script's folder no longer exists");
+    if (a.file) {
+      const { content } = await readScriptFile(a.file);
+      const own = fileCommand(process.platform, a.file, content);
+      if (own) return { ...own, cwd, env };
+      return { ...scriptCommand(process.platform, a.file, defaultShell().file), cwd, env: { ...env, RIFT_SCRIPT: a.file } };
+    }
     mkdirSync(this.scripts, { recursive: true, mode: 0o700 });
     const file = this.scriptFile(a.id);
     // Windows PowerShell 5.1 reads scripts as ANSI unless they start with a byte order mark.
@@ -281,7 +315,8 @@ export class Actions {
   }
 
   /**
-   * Starts an action. While it runs, starting it again just returns the current run. `on` is the
+   * Starts an action. While it runs, starting it again just returns the current run (and adds a step
+   * to it for the volume). `on` is the
    * state `mute` should end up in, so a tap based on an old picture can't do the opposite.
    */
   run(id: unknown, o: { confirmed?: boolean; viaWidget?: boolean; on?: boolean } = {}): ActionInfo {
@@ -289,8 +324,13 @@ export class Actions {
     if (a.draft) throw new RpcError('DRAFT', 'Review and save this action before running it');
     if (o.viaWidget && !a.widget) throw new RpcError('NOT_ALLOWED', "This action isn't in the widget");
     if (a.confirm && (o.viaWidget || !o.confirmed)) throw new RpcError('CONFIRM_REQUIRED', 'This action asks before it runs');
-    if (this.live.get(a.id)?.run.state === 'running') return this.info(a);
-    const live: Live = { run: { state: 'running', startedAt: Date.now() }, lines: [], pending: [], on: o.on, ended: undefined as never };
+    const stepped = a.kind === 'control' && STEPPED.has(a.control!);
+    const current = this.live.get(a.id);
+    if (current?.run.state === 'running') {
+      if (stepped) current.steps = Math.min(100 / VOLUME_STEP, (current.steps ?? 0) + 1);
+      return this.info(a);
+    }
+    const live: Live = { run: { state: 'running', startedAt: Date.now() }, lines: [], pending: [], on: o.on, ...(stepped ? { steps: 1 } : {}), ended: undefined as never };
     live.ended = this.execute(a, live);
     this.live.set(a.id, live);
     this.emitState(a.id, live.run);
@@ -300,26 +340,36 @@ export class Actions {
   private async execute(a: ActionDef, live: Live): Promise<ActionRun> {
     let timer: NodeJS.Timeout | undefined;
     try {
-      const cmd = await this.command(a, live.on);
-      // Stopped while the command was being prepared.
-      if (live.stopReason) return this.finish(a, live, null);
-      const code = await new Promise<number | null>((resolve, reject) => {
-        const proc = spawnTool(cmd.file, cmd.args, { cwd: cmd.cwd, env: cmd.env, detached: !IS_WIN, stdio: ['ignore', 'pipe', 'pipe'] });
-        live.proc = proc;
-        readLines(proc.stdout!, (l) => this.log(a.id, live, l));
-        readLines(proc.stderr!, (l) => this.log(a.id, live, l));
-        proc.on('error', reject);
-        // `exit`, not `close`: something the script left running in the background may keep the pipes
-        // open. Give the last output a moment to arrive.
-        proc.on('exit', (c) => {
-          const end = setTimeout(() => resolve(c), 500);
-          proc.once('close', () => {
-            clearTimeout(end);
-            resolve(c);
+      let cmd: Awaited<ReturnType<Actions['command']>>;
+      let code: number | null;
+      do {
+        const steps = live.steps;
+        if (steps) live.steps = 0;
+        cmd = await this.command(a, live.on, steps);
+        // Stopped while the command was being prepared.
+        if (live.stopReason) return this.finish(a, live, null);
+        code = await new Promise<number | null>((resolve, reject) => {
+          const proc = spawnTool(cmd.file, cmd.args, { cwd: cmd.cwd, env: cmd.env, detached: !IS_WIN, stdio: ['ignore', 'pipe', 'pipe'] });
+          live.proc = proc;
+          readLines(proc.stdout!, (l) => this.log(a.id, live, l));
+          readLines(proc.stderr!, (l) => this.log(a.id, live, l));
+          proc.on('error', reject);
+          // `exit`, not `close`: something the script left running in the background may keep the pipes
+          // open. Give the last output a moment to arrive.
+          proc.on('exit', (c) => {
+            const end = setTimeout(() => resolve(c), 500);
+            proc.once('close', () => {
+              clearTimeout(end);
+              resolve(c);
+            });
           });
+          // `sleep` may only return once the computer wakes up again.
+          const limit = a.kind === 'control' ? (a.control === 'sleep' ? undefined : CONTROL_TIMEOUT_SEC) : a.timeoutSec;
+          clearTimeout(timer);
+          if (limit) timer = setTimeout(() => void this.end(live, 'timeout'), limit * 1000);
         });
-        timer = setTimeout(() => void this.end(live, 'timeout'), a.timeoutSec * 1000);
-      });
+        // Taps that came in meanwhile, all in one go.
+      } while (code === 0 && live.steps && !live.stopReason);
       return this.finish(a, live, cmd.ignoreExit && code !== null ? 0 : code);
     } catch (e) {
       return this.finish(a, live, null, (e as Error).message);
@@ -333,9 +383,9 @@ export class Actions {
     r.endedAt = Date.now();
     r.exitCode = code;
     r.state = live.stopReason === 'user' ? 'stopped' : code === 0 && !live.stopReason ? 'done' : 'failed';
-    if (live.stopReason === 'timeout') r.error = `Stopped after ${a.timeoutSec < 120 ? `${a.timeoutSec} seconds` : `${Math.round(a.timeoutSec / 60)} minutes`} (its time limit)`;
+    if (live.stopReason === 'timeout') r.error = `Stopped after ${limitText(a.timeoutSec ?? CONTROL_TIMEOUT_SEC)} (its time limit)`;
     else if (error) r.error = error;
-    else if (r.state === 'failed') r.error = live.lines.findLast((l) => l.trim())?.slice(0, 200) ?? `Exited with code ${code}`;
+    else if (r.state === 'failed') r.error = errorLine(live.lines) ?? `Exited with code ${code}`;
     if (r.state === 'done' && a.kind === 'control') this.controlDone(a.control!, live);
     this.flush(a.id, live);
     // Deleted while it ran: nothing to remember or announce.
@@ -352,8 +402,12 @@ export class Actions {
 
   private controlDone(control: ControlId, live: Live): void {
     if (control === 'lock') live.run.result = 'Locked';
-    if (control !== 'mute') return;
     const said = live.lines.findLast((l) => l.trim())?.trim();
+    if (STEPPED.has(control) && /^\d{1,3}$/.test(said ?? '')) {
+      live.run.result = `${said}%`;
+      this.controlState.learned({ volume: Number(said), ...(control === 'volumeUp' ? { muted: false } : {}) });
+    }
+    if (control !== 'mute') return;
     if (said !== MUTED && said !== UNMUTED) return;
     live.run.result = said;
     this.controlState.learned({ muted: said === MUTED });

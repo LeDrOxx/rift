@@ -1,9 +1,9 @@
 # Computer controls Windows has no command for. Works in Windows PowerShell 5.1 and PowerShell 7.
-#   rift-control.ps1 -Action display-off | sleep | volume [-Value 0-100] | mute [-Set on|off|toggle]
+#   rift-control.ps1 -Action display-off | sleep | volume [-Value 0-100] | volume-up | volume-down [-Value 0-100] | mute [-Set on|off|toggle]
 #   rift-control.ps1 -Action watch -ParentId <pid>   prints the state of the controls as a JSON line,
 #                                                   now and on every change, until that process ends
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('display-off', 'sleep', 'mute', 'volume', 'watch')][string]$Action,
+  [Parameter(Mandatory = $true)][ValidateSet('display-off', 'sleep', 'mute', 'volume', 'volume-up', 'volume-down', 'watch')][string]$Action,
   [ValidateRange(0, 100)][int]$Value = 50,
   [ValidateSet('on', 'off', 'toggle')][string]$Set = 'toggle',
   [int]$ParentId = 0
@@ -67,10 +67,11 @@ namespace Rift {
       Marshal.ThrowExceptionForHR(dev.Activate(ref iid, 23, IntPtr.Zero, out o));
       return (IAudioEndpointVolume)o;
     }
+    // Leaves mute as it is.
+    public static void SetLevel(int percent) { Marshal.ThrowExceptionForHR(Endpoint().SetMasterVolumeLevelScalar(percent / 100f, IntPtr.Zero)); }
     public static void SetVolume(int percent) {
-      IAudioEndpointVolume v = Endpoint();
-      Marshal.ThrowExceptionForHR(v.SetMasterVolumeLevelScalar(percent / 100f, IntPtr.Zero));
-      if (percent > 0) Marshal.ThrowExceptionForHR(v.SetMute(false, IntPtr.Zero));
+      SetLevel(percent);
+      if (percent > 0) SetMuted(false);
     }
     public static bool Muted() {
       bool muted;
@@ -112,6 +113,15 @@ namespace Rift {
 '@
 if ($Action -eq 'volume') {
   [Rift.Audio]::SetVolume($Value)
+  exit 0
+}
+
+if ($Action -eq 'volume-up' -or $Action -eq 'volume-down') {
+  $now = [Rift.Audio]::Volume()
+  if ($Action -eq 'volume-up') { [Rift.Audio]::SetVolume([Math]::Min(100, $now + $Value)) }
+  else { [Rift.Audio]::SetLevel([Math]::Max(0, $now - $Value)) }
+  # The agent reads this line (actions.ts).
+  [Rift.Audio]::Volume()
   exit 0
 }
 

@@ -436,6 +436,12 @@ function registerIpc(): void {
     await adminRequest('/roots/add', { path: r.filePaths[0] });
     return r.filePaths[0];
   });
+  handle('actions:pick-file', async () => {
+    const r = await dialog.showOpenDialog(win!, { message: 'Pick the script to run', properties: ['openFile'] });
+    return r.canceled ? undefined : r.filePaths[0];
+  });
+  // macOS may first ask whether Rift Agent can read that folder: give the user time to answer.
+  handle('actions:file', (path: unknown) => adminRequest('/actions/file', { path: String(path) }, 120_000));
   handle('chats', () => chat.list());
   handle('chats:open', (id: unknown) => chat.open(typeof id === 'string' && id ? id : undefined));
   handle('chats:terminal', (id: unknown, sdk: unknown) => chat.continueInTerminal(String(id), String(sdk)));

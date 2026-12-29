@@ -106,6 +106,8 @@ class ActionsWidget : AppWidgetProvider() {
             "monitor" -> R.drawable.ic_action_monitor
             "power" -> R.drawable.ic_action_power
             "volume" -> R.drawable.ic_action_volume
+            "volume-minus" -> R.drawable.ic_action_volume_minus
+            "volume-plus" -> R.drawable.ic_action_volume_plus
             "volume-off" -> R.drawable.ic_action_volume_off
             else -> R.drawable.ic_action_bolt
         }

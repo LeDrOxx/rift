@@ -149,14 +149,23 @@ export interface Action {
   control?: string;
   arg?: string;
   script?: string;
+  /** The user's own script file; it runs instead of `script`. */
+  file?: string;
   shortcut?: string;
   cwd?: string;
-  timeoutSec: number;
+  /** Scripts only; no limit when absent or null. */
+  timeoutSec?: number | null;
   confirm: boolean;
   pinned: boolean;
   widget: boolean;
   draft?: boolean;
   run?: ActionRun;
+}
+
+export interface ScriptFile {
+  path: string;
+  content: string;
+  truncated: boolean;
 }
 
 export interface ActionRun {
@@ -244,6 +253,11 @@ export interface RiftApi {
   appleShortcuts(): Promise<string[]>;
   /** Folder dialog for a script; the folder becomes one of Rift's allowed folders. */
   pickActionFolder(): Promise<string | undefined>;
+  pickScriptFile(): Promise<string | undefined>;
+  /** What a script file says now, read by the agent: it's the one that needs permission to. */
+  scriptFile(path: string): Promise<ScriptFile>;
+  /** Where a file dropped on the window is. */
+  droppedPath(file: File): string;
   chats(): Promise<FreeChat[]>;
   openChat(sessionId?: string): Promise<void>;
   continueInTerminal(sessionId: string, sdkSessionId: string): Promise<void>;
