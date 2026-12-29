@@ -600,6 +600,7 @@ class _ToolRowState extends State<_ToolRow> {
             padding: const EdgeInsets.only(top: 6),
             child: InlineDiff(patch: patch, maxLines: 8, onMore: () => showDiffPreview(context, chat, patch)),
           ),
+        if (it.images.isNotEmpty) ToolImages(chat: chat, images: attachmentRefs(it.images)),
         if (changed.isNotEmpty) _ChangedFiles(item: it, chat: chat),
         if (files.isNotEmpty && !bashEdit) _FileChips(chat: chat, files: files, title: summary),
         if (it.children.isNotEmpty) SubagentSteps(item: it, chat: chat),

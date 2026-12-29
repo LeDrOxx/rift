@@ -661,12 +661,15 @@ export class Session {
         const patch = results.length === 1 && !results[0].is_error ? patchFromResult((msg as any).tool_use_result, this.project) : undefined;
         for (const b of results) {
           const out = Array.isArray(b.content) ? b.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n') : String(b.content ?? '');
+          const images = resultImages(b.content);
+          for (const a of images) this.mgr.attachments.put(a);
           this.publish('tool.result', {
             id: b.tool_use_id,
             isError: !!b.is_error,
             output: out.slice(0, MAX_TOOL_OUTPUT),
             truncated: out.length > MAX_TOOL_OUTPUT,
             patch,
+            attachments: images.length ? images.map(attachmentRef) : undefined,
             parentId: msg.parent_tool_use_id ?? undefined,
           });
         }
@@ -876,20 +879,27 @@ export class SessionManager {
    * The conversation so far, read from Claude Code's transcript (so turns typed in VS Code or the
    * terminal show up too), flattened into chat items for the phone.
    */
-  async transcript(id: string): Promise<TranscriptItem[]> {
+  async transcript(id: string, onAttachment?: (a: AttachmentData) => void): Promise<TranscriptItem[]> {
     const row = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as any;
     const sdkId: string | undefined = id.startsWith('desk:') ? id.slice(5) : (row?.sdk_session_id ?? this.live.get(id)?.sdkSessionId);
     if (!sdkId) return [];
     const msgs = await getSessionMessages(sdkId, { dir: row?.project }).catch(() => []);
-    const items = transcriptItems(msgs as any[], (a) => this.attachments.put(a), row?.project);
+    const items = transcriptItems(msgs as any[], onAttachment ?? ((a) => this.attachments.put(a)), row?.project);
     // Files Bash commands changed are Rift's own data (`tool.files`), not in Claude Code's transcript.
     const changed = this.db.prepare("SELECT data FROM events WHERE session_id = ? AND type = 'tool.files'").all(id) as Array<{ data: string }>;
     return withBashFiles(items, changed.map((r) => JSON.parse(r.data)));
   }
 
-  /** An image or file sent with a prompt in this session (for previews). */
+  /** An image or file sent with a prompt in this session, or an image a tool returned (for previews). */
   async attachment(id: string, ref: string): Promise<AttachmentData> {
-    const hit = this.attachments.get(ref) ?? (await this.transcript(id), this.attachments.get(ref));
+    let hit = this.attachments.get(ref);
+    if (!hit) {
+      // Kept as it goes by: a chat with many screenshots can hold more than the store does.
+      await this.transcript(id, (a) => {
+        if (a.ref === ref) hit = a;
+      });
+      if (hit) this.attachments.put(hit);
+    }
     if (!hit) throw new RpcError('NOT_FOUND', 'Attachment not found');
     return hit;
   }
@@ -917,7 +927,7 @@ export interface TranscriptItem {
   uploads?: string[];
   /** Number of images sent with a user message. */
   images?: number;
-  /** Images and phone files sent with a user message, fetched with `session.attachment`. */
+  /** Images and phone files sent with a user message, or images a tool returned. Fetched with `session.attachment`. */
   attachments?: AttachmentRef[];
   id?: string;
   name?: string;
@@ -995,6 +1005,9 @@ export function transcriptItems(
           const out = Array.isArray(b.content) ? b.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n') : String(b.content ?? '');
           tool.output = out.slice(0, MAX_TOOL_OUTPUT);
           tool.isError = !!b.is_error;
+          const shown = resultImages(b.content);
+          for (const a of shown) onAttachment?.(a);
+          if (shown.length) tool.attachments = shown.map(attachmentRef);
         }
       }
       // A message with attachments but no text.
@@ -1160,6 +1173,11 @@ export function blockAttachments(blocks: any[]): AttachmentData[] {
     }
   }
   return out;
+}
+
+/** Images a tool returned (a screenshot, an image file Claude read), from its result's content. */
+export function resultImages(content: unknown): AttachmentData[] {
+  return Array.isArray(content) ? blockAttachments(content.filter((b: any) => b?.type === 'image')) : [];
 }
 
 /** Bounded by total size; least recently used entries go first. */

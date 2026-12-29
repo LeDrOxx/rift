@@ -108,7 +108,8 @@ class Item(
     initialStreaming: Boolean = false,
     initialPatch: Patch? = null,
     initialFiles: List<Patch>? = null,
-    initialMoreFiles: Int = 0
+    initialMoreFiles: Int = 0,
+    initialShots: List<SentAttachment> = emptyList()
 ) {
     /** Image files shown in this reply, by path. A later message can reuse a path for another image. */
     val images = mutableStateMapOf<String, ImageBitmap>()
@@ -121,6 +122,8 @@ class Item(
     var patch: Patch? by mutableStateOf(initialPatch)
     var files: List<Patch>? by mutableStateOf(initialFiles)
     var moreFiles: Int by mutableStateOf(initialMoreFiles)
+    /** Images the tool returned: a screenshot, an image file Claude read. */
+    var shots: List<SentAttachment> by mutableStateOf(initialShots)
     /** Task/Agent: the subagent's own tool calls (live only), and when the call started/ended. */
     val children = mutableStateListOf<Item>()
     val startedAt: Long = System.currentTimeMillis()

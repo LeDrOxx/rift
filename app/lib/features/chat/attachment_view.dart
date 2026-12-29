@@ -83,8 +83,34 @@ class SentAttachments extends StatelessWidget {
   }
 }
 
+/// Small thumbnails of the images a tool returned, under its row; tap for full screen.
+class ToolImages extends StatelessWidget {
+  const ToolImages({super.key, required this.chat, required this.images});
+  final ChatController chat;
+  final List<AttachmentRef> images;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4, bottom: 4),
+    child: Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final (i, r) in images.indexed)
+          _Thumb(
+            chat: chat,
+            image: r,
+            size: 60,
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => ImageViewerScreen(chat: chat, images: images, initial: i))),
+          ),
+      ],
+    ),
+  );
+}
+
 class _Thumb extends StatelessWidget {
-  const _Thumb({required this.chat, required this.image, required this.onTap});
+  const _Thumb({required this.chat, required this.image, required this.onTap, this.size = 72});
+  final double size;
   final ChatController chat;
   final AttachmentRef image;
   final VoidCallback onTap;
@@ -94,8 +120,8 @@ class _Thumb extends StatelessWidget {
     child: ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: Container(
-        width: 72,
-        height: 72,
+        width: size,
+        height: size,
         color: RiftColors.border.withValues(alpha: 0.5),
         child: FutureBuilder<Uint8List>(
           future: chat.attachmentBytes(image.ref),

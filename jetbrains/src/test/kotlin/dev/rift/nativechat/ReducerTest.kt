@@ -40,6 +40,17 @@ class ReducerTest {
     }
 
     @Test
+    fun testToolResultImages() {
+        postEvent("tool.start", "sess-1", """{"id": "t1", "name": "Read", "input": {"file_path": "/tmp/shot.png"}}""")
+        postEvent("tool.result", "sess-1", """{"id": "t1", "output": "", "attachments": [{"ref": "abc", "kind": "image", "name": "Image 1", "mediaType": "image/png", "size": 4}]}""")
+        assertEquals(listOf("abc"), state.items[0].shots.map { it.ref })
+
+        postEvent("tool.start", "sess-1", """{"id": "t2", "name": "Bash", "input": {}}""")
+        postEvent("tool.result", "sess-1", """{"id": "t2", "output": "ok"}""")
+        assertTrue(state.items[1].shots.isEmpty())
+    }
+
+    @Test
     fun testAssistantDeltaAndMessage() {
         // assistant.delta x3
         postEvent("assistant.delta", "sess-1", """{"text": "Hello "}""")

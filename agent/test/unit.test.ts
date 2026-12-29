@@ -12,7 +12,7 @@ import { QuotaGuard, parseResetFromText, looksLikeLimit, toPercent } from '../sr
 import { NullNotifier } from '../src/notify.js';
 import { ConnectorCache } from '../src/connectors.js';
 import { bashMayWrite, patchFromInput, patchFromResult, patchFromUnified } from '../src/patch.js';
-import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems, truncateInput, withBashFiles, uploadBlocks, blockAttachments, AttachmentStore } from '../src/sessions.js';
+import { costSummary, pinnedModelList, sessionGuardrails, subscriptionEnv, transcriptItems, truncateInput, withBashFiles, uploadBlocks, blockAttachments, resultImages, AttachmentStore } from '../src/sessions.js';
 import { reconcileUsage, type UsageSnapshot } from '../src/usage.js';
 import { AnnexBSplitter, nalTypes } from '../src/stream/h264.js';
 import { KEYCODES } from '../src/stream/scrcpySource.js';
@@ -299,6 +299,31 @@ describe('phone uploads', () => {
     expect(items[0].attachments?.map((a) => a.ref)).toEqual(live.map((a) => a.ref));
     expect(seen).toEqual(live.map((a) => a.ref));
     expect(JSON.stringify(items)).not.toContain(live[0].data); // refs only, no bytes
+  });
+
+  it('lists the images a tool returned, without their bytes', () => {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: b64('shot') } };
+    const content = [{ type: 'text', text: 'Took a screenshot' }, image];
+    const live = resultImages(content);
+    expect(live.map((a) => [a.kind, a.name, a.size])).toEqual([['image', 'Image 1', 4]]);
+    expect(resultImages('plain output')).toEqual([]);
+    const seen: string[] = [];
+    const items = transcriptItems([
+      { type: 'assistant', parent_tool_use_id: null, message: { content: [
+        { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/tmp/shot.png' } },
+        { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'ls' } },
+      ] } },
+      { type: 'user', parent_tool_use_id: null, message: { content: [
+        { type: 'tool_result', tool_use_id: 't1', content },
+        { type: 'tool_result', tool_use_id: 't2', content: 'a.txt' },
+      ] } },
+    ], (a) => seen.push(a.ref));
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ kind: 'tool', output: 'Took a screenshot' });
+    expect(items[0].attachments?.map((a) => a.ref)).toEqual(live.map((a) => a.ref));
+    expect(items[1].attachments).toBeUndefined();
+    expect(seen).toEqual(live.map((a) => a.ref));
+    expect(JSON.stringify(items)).not.toContain(live[0].data);
   });
 
   it('evicts least recently used attachments past its size budget', () => {
