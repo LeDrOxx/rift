@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import qrcode from 'qrcode-generator';
 import { adminRequest } from '../../../shared/agentLocal';
-import type { AgentInfo, AppInfo, PairLink, PreviewCheckResult, PreviewTarget, SetupStep, Settings } from '../common/api';
+import type { Action, ActionList, AgentInfo, AppInfo, PairLink, PreviewCheckResult, PreviewTarget, SetupStep, Settings } from '../common/api';
 import { AgentController } from './agent';
 import { DesktopChat, registerChatIpc } from './chat';
 import { diagnosticsReport, redact } from './diagnostics';
@@ -404,6 +404,37 @@ function registerIpc(): void {
     }
     if (typeof s.subagents === 'boolean') await adminRequest('/settings', { subagents: s.subagents }, 5000);
     return settings();
+  });
+  handle('actions', () => adminRequest<ActionList>('/actions/list'));
+  handle('actions:save', (a: Partial<Action>) => adminRequest('/actions/save', a));
+  const action = async (id: unknown) => (await adminRequest<ActionList>('/actions/list')).actions.find((a) => a.id === id);
+  handle('actions:delete', async (id: unknown) => {
+    const a = await action(id);
+    if (!a) return true;
+    const r = await dialog.showMessageBox(win!, { type: 'warning', message: a.draft ? `Discard "${a.name}"?` : `Delete "${a.name}"?`, detail: 'It is removed from this computer and every phone.', buttons: [a.draft ? 'Discard' : 'Delete', 'Cancel'], defaultId: 1, cancelId: 1 });
+    if (r.response !== 0) return false;
+    await adminRequest('/actions/delete', { id: a.id });
+    return true;
+  });
+  handle('actions:run', async (id: unknown, on?: unknown) => {
+    const a = await action(id);
+    if (a?.confirm) {
+      const r = await dialog.showMessageBox(win!, { type: 'question', message: `Run "${a.name}"?`, detail: a.control && ['sleep', 'restart', 'shutdown'].includes(a.control) ? "Your phone can't reach this computer again until someone wakes it or signs in." : 'This runs on this computer right away.', buttons: ['Run', 'Cancel'], defaultId: 0, cancelId: 1 });
+      if (r.response !== 0) return false;
+    }
+    await adminRequest('/actions/run', { id: String(id), confirmed: !!a?.confirm, ...(typeof on === 'boolean' ? { on } : {}) });
+    return true;
+  });
+  handle('actions:stop', (id: unknown) => adminRequest('/actions/stop', { id: String(id) }));
+  handle('actions:log', (id: unknown) => adminRequest('/actions/log', { id: String(id) }));
+  handle('actions:apps', () => adminRequest('/actions/apps'));
+  handle('actions:shortcuts', () => adminRequest('/actions/shortcuts'));
+  handle('actions:folder', async () => {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return undefined;
+    // Scripts only run in the home folder or an allowed one (same rule as projects).
+    await adminRequest('/roots/add', { path: r.filePaths[0] });
+    return r.filePaths[0];
   });
   handle('chats', () => chat.list());
   handle('chats:open', (id: unknown) => chat.open(typeof id === 'string' && id ? id : undefined));

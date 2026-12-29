@@ -8,10 +8,13 @@ import 'package:local_auth/local_auth.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'core/deep_link.dart';
+import 'core/widget_bridge.dart';
 import 'core/speech.dart';
 import 'core/providers.dart';
 import 'core/storage.dart';
 import 'core/theme.dart';
+import 'features/actions/actions_model.dart';
+import 'features/actions/actions_screen.dart';
 import 'features/chat/general_chat_screen.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/role_screen.dart';
@@ -54,6 +57,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/onboarding', pageBuilder: (_, s) => routePage(s, const RoleScreen())),
       GoRoute(path: '/settings', pageBuilder: (_, s) => routePage(s, const SettingsScreen())),
       GoRoute(path: '/terminal', pageBuilder: (_, s) => routePage(s, const TerminalScreen())),
+      GoRoute(path: '/actions', pageBuilder: (_, s) => routePage(s, ActionsScreen(startNew: s.uri.queryParameters['new'] == '1'))),
       // Free chat in the computer's home folder; `extra` is a first message to send.
       GoRoute(
         path: '/chat',
@@ -98,8 +102,10 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // Keep the iPhone from dimming/locking while Rift is open (iOS only honours this in the foreground).
     WakelockPlus.enable();
+    ref.read(widgetBridgeProvider);
     _unlock();
-    _links.getInitialLink().then((u) => u != null ? _openLink(u) : null);
+    // The latest one: Android can start Rift with an old link, then deliver the one just tapped.
+    _links.getLatestLink().then((u) => u != null ? _openLink(u) : null);
     _linkSub = _links.uriLinkStream.listen(_openLink);
   }
 
@@ -111,7 +117,8 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
   }
 
   /// Handles `rift://pair?host=…&code=…`, `rift://w/PROJECT/chat?session=…` and
-  /// `rift://chat?session=…` (free chats; both from notifications).
+  /// `rift://chat?session=…` (free chats; both from notifications), `rift://action/ID` (an
+  /// action's sheet, from the home screen widget or a notification) and `rift://actions`.
   Future<void> _openLink(Uri u) async {
     if (u.scheme != 'rift') return;
     // Launched by the link: wait until home is there to open the chat on top of it.
@@ -119,10 +126,24 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
     if (!mounted) return;
     final router = ref.read(routerProvider);
     if (u.host == 'pair') {
+      // Already paired: this is an old link Android replayed (its code is used), or nothing to do.
+      if (await ref.read(pairingProvider.future) != null || !mounted) return;
       router.go('/pair?link=${Uri.encodeComponent(u.toString())}');
       return;
     }
     final pairing = ref.read(pairingProvider);
+    if (u.host == 'actions') {
+      if (pairing.isLoading || pairing.value != null) openOnTop(router, '/actions');
+      return;
+    }
+    final action = linkedAction(u);
+    if (action != null) {
+      if (!pairing.isLoading && pairing.value == null) return;
+      // The Actions screen shows it (never runs it); open that screen unless it's already there.
+      ref.read(linkedActionProvider.notifier).open(action);
+      openOnTop(router, '/actions');
+      return;
+    }
     final location = chatLocation(u);
     if (location == null || (!pairing.isLoading && pairing.value == null)) return;
     openOnTop(router, location);

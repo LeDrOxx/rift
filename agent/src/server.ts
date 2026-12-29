@@ -1,12 +1,14 @@
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync, rmSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { DatabaseSync } from 'node:sqlite';
+import { Actions } from './actions.js';
 import { Auth } from './auth.js';
 import { hostname as osHostname } from 'node:os';
 import { addAllowedRoot, adminEndpoint, AGENT_VERSION, MAX_TURNS_LIMIT, PERMISSION_MODES, PREVIEW_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
+import { listApps, listShortcuts } from './controls.js';
 import { Devices } from './devices.js';
 import { EventBus, type RiftEvent } from './events.js';
 import { AppRunners } from './runners/index.js';
@@ -44,6 +46,8 @@ import { loadPty, Terminals, type TerminalSink } from './terminal.js';
 
 export { AGENT_VERSION };
 const MAX_WATCHERS = 5;
+/** How long a widget tap waits for the result before it answers "running" (Android gives it 10 s). */
+const WIDGET_WAIT_MS = 6_000;
 /** Browser "project" key for the preview self-test page; never a real path, never published. */
 const SELF_TEST = '\u0000rift-self-test';
 
@@ -75,6 +79,7 @@ export class RiftServer {
   readonly devices = new Devices();
   readonly runner: AppRunners;
   readonly services: ServiceRunner;
+  readonly actions: Actions;
   readonly browser = new ChromeBrowser();
   readonly streams: StreamManager;
   readonly usage: UsageTracker;
@@ -102,6 +107,7 @@ export class RiftServer {
     this.sessions = new SessionManager(db, cfg, this.bus, this.quota, notifier);
     this.runner = new AppRunners([new FlutterRunner(this.bus), new ReactNativeRunner(this.bus), new IosRunner(this.bus), new AndroidRunner(this.bus)]);
     this.services = new ServiceRunner(this.bus);
+    this.actions = new Actions({ db, bus: this.bus, notifier, resolveCwd: (cwd) => this.projects.assertSessionDir(cwd), watched: () => this.phoneLooking() });
     // A dev server came up: load it if the project's page is blank, shows an error, or shows a
     // lower-ranked service (e.g. the API's JSON before the frontend finished starting).
     this.services.onUrl = (project, svc) => {
@@ -127,6 +133,7 @@ export class RiftServer {
       streams: this.streams,
       bus: this.bus,
       services: this.services,
+      actions: this.actions,
       openBrowser: (project, opts) => this.openBrowser(project, opts),
       browserPage: (project) => this.browser.get(project),
     });
@@ -134,7 +141,7 @@ export class RiftServer {
     this.devices.on('change', () => void this.publishDevices(true));
     // Pushes are for when you're away from the desk: only an iPhone with Rift on screen suppresses
     // them (VS Code being open on the Mac says nothing about where you are).
-    notifier.phoneActive = () => [...this.conns.values()].some((c) => c.deviceId && c.client === 'phone' && !c.deviceName?.startsWith('VS Code') && c.foreground);
+    notifier.phoneActive = () => this.phoneLooking();
     this.bus.on('event', (ev: RiftEvent) => this.fanout(ev));
     this.handlers = this.buildHandlers();
   }
@@ -159,6 +166,10 @@ export class RiftServer {
       if (req.url === '/healthz') {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ ok: true, version: AGENT_VERSION, protocol: PROTOCOL_VERSION }));
+        return;
+      }
+      if (req.url === '/actions/run' && req.method === 'POST') {
+        void this.widgetRun(req, res);
         return;
       }
       res.writeHead(404).end();
@@ -221,6 +232,11 @@ export class RiftServer {
     return isLocal || login === this.cfg.tailscaleLogin;
   }
 
+  /** A phone has Rift open right now. */
+  private phoneLooking(): boolean {
+    return [...this.conns.values()].some((c) => c.deviceId && c.client === 'phone' && !c.deviceName?.startsWith('VS Code') && c.foreground);
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     this.terminals.closeAll();
@@ -228,6 +244,7 @@ export class RiftServer {
     this.sessions.closeAll();
     this.runner.stopAll();
     this.services.stopAll();
+    this.actions.stopAll();
     await this.streams.shutdown();
     await this.browser.shutdown();
     for (const w of this.watchers.values()) w.stop();
@@ -290,6 +307,47 @@ export class RiftServer {
     const h = this.handlers[method];
     if (!h) throw new RpcError('NO_METHOD', `Unknown method ${method}`);
     return h(params, conn);
+  }
+
+  /**
+   * `POST /actions/run {id}` for the phone's home screen widget, which can't keep a WebSocket open.
+   * Takes the widget token only, and runs only actions marked for the widget that don't ask first.
+   * Needing an Authorization header also keeps web pages from calling it (no CORS answer).
+   */
+  private async widgetRun(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const reply = (status: number, body: unknown) => {
+      if (res.headersSent) return;
+      res.writeHead(status, { 'content-type': 'application/json', connection: 'close' });
+      res.end(JSON.stringify(body));
+    };
+    // Counted apart from the app's own attempts: a widget left over from an old pairing must not
+    // lock its phone out of pairing again.
+    const ip = `widget:${String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? 'local')}`;
+    try {
+      if (!this.tailnetIdentityOk(req)) return reply(403, { code: 'FORBIDDEN', message: 'Not allowed' });
+      this.throttle(ip);
+      if (!this.auth.verifyWidget(/^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1])) {
+        this.failed(ip);
+        return reply(401, { code: 'BAD_TOKEN', message: 'Open Rift to reconnect the widget' });
+      }
+      let body = '';
+      for await (const chunk of req) {
+        body += chunk;
+        if (body.length > 4096) return reply(413, { code: 'TOO_LARGE', message: 'Request too large' });
+      }
+      let id: unknown;
+      try {
+        id = JSON.parse(body)?.id;
+      } catch {
+        return reply(400, { code: 'PARSE', message: 'Bad JSON' });
+      }
+      const a = this.actions.run(id, { viaWidget: true });
+      const run = await this.actions.settled(a.id, WIDGET_WAIT_MS);
+      reply(200, { state: run?.state ?? 'running', ...(run?.state === 'done' && run.result ? { result: run.result } : {}) });
+    } catch (e) {
+      const status = e instanceof RpcError ? ({ RATE_LIMITED: 429, NOT_FOUND: 404 }[e.code] ?? 403) : 500;
+      reply(status, { code: e instanceof RpcError ? e.code : 'INTERNAL', message: e instanceof RpcError ? e.message : 'Something went wrong' });
+    }
   }
 
   private async hello(conn: Conn, ip: string, p: any) {
@@ -493,6 +551,7 @@ export class RiftServer {
       'fileIcons.get': (p) => this.fileIcons.get(p.names, p.haveFonts),
       'app.visibility': (p, conn) => {
         conn.foreground = !!p.foreground;
+        if (this.phoneLooking()) this.actions.controlState.touch();
         return { ok: true };
       },
 
@@ -515,6 +574,24 @@ export class RiftServer {
         this.terminals.close(String(p.id));
         return { ok: true };
       },
+
+      // actions: computer controls and the user's own scripts
+      'actions.list': () => this.actions.list(),
+      'actions.save': (p) => this.actions.save(p),
+      'actions.delete': async (p) => {
+        await this.actions.delete(p.id);
+        return { ok: true };
+      },
+      'actions.reorder': (p) => {
+        this.actions.reorder(p.ids);
+        return { ok: true };
+      },
+      'actions.run': (p) => this.actions.run(p.id, { confirmed: p.confirmed === true, ...(typeof p.on === 'boolean' ? { on: p.on } : {}) }),
+      'actions.stop': (p) => this.actions.stop(p.id),
+      'actions.log': (p) => this.actions.output(p.id),
+      'actions.apps': () => listApps(),
+      'actions.shortcuts': () => listShortcuts(),
+      'actions.widgetToken': (_p, conn) => ({ token: this.auth.issueWidgetToken(conn.deviceId!) }),
 
       // projects
       'projects.list': () => this.projects.list(),
@@ -983,6 +1060,16 @@ export class RiftServer {
           case '/settings':
             // Desktop app: read settings, or change them the same way the phone does (one source of truth).
             return ok(Object.keys(p).length ? await this.handlers['settings.set'](p, undefined as unknown as Conn) : this.publicSettings());
+          case '/actions/list':
+          case '/actions/save':
+          case '/actions/delete':
+          case '/actions/run':
+          case '/actions/stop':
+          case '/actions/log':
+          case '/actions/apps':
+          case '/actions/shortcuts':
+            // Desktop's Actions page: the same handlers the phone uses.
+            return ok(await this.handlers[req.url.slice(1).replace('/', '.')](p, undefined as unknown as Conn));
           case '/preview-check':
             return ok(await this.previewCheck(p));
           case '/status':
@@ -1023,7 +1110,7 @@ function hostInfo(paired = false): { os: NodeJS.Platform; name: string; home?: s
 let terminalAvailable = false;
 
 function capabilities(): string[] {
-  const caps = ['android-emu', 'web-preview', 'services', 'attachments', 'launch-configs', 'system-stats', 'home-chat'];
+  const caps = ['android-emu', 'web-preview', 'services', 'attachments', 'launch-configs', 'system-stats', 'home-chat', 'actions'];
   if (terminalAvailable) caps.push('terminal');
   if (process.platform === 'darwin') caps.push('ios-sim');
   return caps;

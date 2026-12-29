@@ -1,11 +1,11 @@
-import { execFile, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import type { EventBus } from './events.js';
 import { detectFramework } from './frameworks.js';
 import { safeRel } from './git.js';
 import { readNodeLaunchConfigs } from './launchConfigs.js';
-import { IS_WIN, spawnTool, toolEnv } from './proc.js';
+import { IS_WIN, killGroup, readLines, spawnTool, toolEnv } from './proc.js';
 import { RpcError } from './rpcError.js';
 
 /** A long-running dev process (frontend dev server, backend API, worker…). */
@@ -268,21 +268,7 @@ export class ServiceRunner {
     this.emitState(project, info);
 
     for (const [stream, error] of [[proc.stdout!, false], [proc.stderr!, true]] as const) {
-      let buf = '';
-      stream.setEncoding('utf8');
-      stream.on('data', (chunk: string) => {
-        buf += chunk;
-        let nl: number;
-        while ((nl = buf.search(/\r?\n|\r/)) >= 0) {
-          const line = buf.slice(0, nl);
-          buf = buf.slice(nl + (buf[nl] === '\r' && buf[nl + 1] === '\n' ? 2 : 1));
-          this.onLine(project, run, line, error);
-        }
-        if (buf.length > 64 * 1024) {
-          this.onLine(project, run, buf, error);
-          buf = '';
-        }
-      });
+      readLines(stream, (line) => this.onLine(project, run, line, error));
     }
     proc.on('error', (e) => {
       this.log(project, run, `Could not start ${d.command[0]}: ${e.message}`, true);
@@ -377,22 +363,5 @@ function originOf(url: string): string | undefined {
     return new URL(url.replace('//127.0.0.1', '//localhost')).origin;
   } catch {
     return undefined;
-  }
-}
-
-function killGroup(pid: number, signal: NodeJS.Signals): void {
-  if (IS_WIN) {
-    // No process groups on Windows: taskkill /T walks the tree (npm → node → vite …).
-    execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => undefined);
-    return;
-  }
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    try {
-      process.kill(pid, signal);
-    } catch {
-      /* already gone */
-    }
   }
 }

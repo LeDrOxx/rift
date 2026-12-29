@@ -49,6 +49,8 @@
 	<string>Rift can run code on your Mac, so it locks with Face ID.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Rift lets you attach photos and screenshots to your messages to Claude.</string>
+	<key>RiftKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)com.droxx.rift.shared</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

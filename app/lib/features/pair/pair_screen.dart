@@ -33,6 +33,14 @@ class _PairScreenState extends ConsumerState<PairScreen> {
     if (widget.initialLink != null) WidgetsBinding.instance.addPostFrameCallback((_) => _handle(widget.initialLink!));
   }
 
+  /// A pairing link opened while this screen was already showing.
+  @override
+  void didUpdateWidget(PairScreen old) {
+    super.didUpdateWidget(old);
+    final link = widget.initialLink;
+    if (link != null && link != old.initialLink) WidgetsBinding.instance.addPostFrameCallback((_) => _handle(link));
+  }
+
   @override
   void dispose() {
     _scanner.dispose();
@@ -67,6 +75,7 @@ class _PairScreenState extends ConsumerState<PairScreen> {
               : e is RpcException
                   ? friendlyError(e)
                   : null;
+      if (!mounted) return;
       // Always show the underlying error too, so problems are diagnosable from the phone.
       setState(() => _error = hint == null ? msg : e is RpcException ? hint : '$hint\n\nDetails: $msg');
       await _scanner.start();

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,7 +47,13 @@ class Prefs {
   }
 
   static Future<bool?> faceIdLock() async => (await SharedPreferences.getInstance()).getBool('faceIdLock');
-  static Future<void> setFaceIdLock(bool v) async => (await SharedPreferences.getInstance()).setBool('faceIdLock', v);
+  static Future<void> setFaceIdLock(bool v) async {
+    await (await SharedPreferences.getInstance()).setBool('faceIdLock', v);
+    lockChanged.value++;
+  }
+
+  /// Bumped when the app lock is turned on or off (the home screen widget follows it).
+  static final lockChanged = ValueNotifier(0);
 
   /// Read Claude's replies aloud in the visible chat (on-device speech, off by default).
   static Future<bool> speakReplies() async => (await SharedPreferences.getInstance()).getBool('speakReplies') ?? false;

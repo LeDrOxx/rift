@@ -67,6 +67,7 @@
 - **Preview web projects.** Start your dev servers and see the page at phone, tablet, laptop or desktop size.
 - **Do real git work.** Review diffs, commit, push, branch, merge, rebase and stash from a live graph.
 - **Open a terminal.** It's your own shell, and it keeps running when you close the app.
+- **Run actions with one tap.** Lock your computer, change the volume, open an app, or run your own scripts, from Rift or a home screen widget. Claude can write a script for you; it runs only after you approve it.
 - **Switch screens mid-chat.** VS Code, JetBrains IDEs and Rift Desktop share the same live session as your phone.
 
 It works with your computer's screen locked: video comes from the simulator or emulator itself.

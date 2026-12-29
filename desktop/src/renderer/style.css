@@ -677,3 +677,23 @@ dd {
 .open-with .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 200px; padding: 6px; background: #2a1f3a; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgba(8, 4, 16, 0.5); display: flex; flex-direction: column; }
 .menu-item { display: flex; flex-direction: column; align-items: flex-start; gap: 0; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .menu-item:hover, .menu-item:focus-visible { background: var(--glass-hi); outline: none; }
+
+/* ---- actions ---- */
+.action-item { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.action-item:first-of-type { border-top: 0; }
+.action-item .chat-row { border-top: 0; }
+.action-log { max-height: 260px; overflow: auto; margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.action-form { display: flex; flex-direction: column; gap: 14px; }
+.action-form > label:not(.check-label) { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 12.5px; }
+.action-form input:not([type='checkbox']), .action-form select, .action-form textarea {
+  width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--glass); color: var(--text); font: inherit; font-size: 13.5px;
+}
+.action-form option { background: var(--bg); color: var(--text); }
+.action-form textarea { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.5; resize: vertical; tab-size: 2; }
+.action-form :is(input, select, textarea, .icon-pick button):focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 1px; }
+.icon-pick { display: flex; flex-wrap: wrap; gap: 4px; }
+.icon-pick button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.icon-pick button:hover { background: var(--glass); }
+.icon-pick button.on { border-color: var(--accent); background: var(--glass-hi); color: var(--text); }
+.folder-line { display: flex; align-items: center; gap: 10px; font-size: 13px; }
