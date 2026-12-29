@@ -11,6 +11,7 @@ process.env.RIFT_HOME = home;
 const { Actions, normalizeAction, scriptCommand } = await import('../src/actions.js');
 const { ALWAYS_CONFIRM, CONTROLS, controlCommand, normalizeControlArg, parseStartApps } = await import('../src/controls.js');
 const { ControlWatch, parseControlState } = await import('../src/controlState.js');
+const { fileCommand } = await import('../src/scriptFile.js');
 const { EventBus } = await import('../src/events.js');
 const { NullNotifier } = await import('../src/notify.js');
 const { openDb } = await import('../src/db.js');
@@ -58,6 +59,15 @@ describe('controls', () => {
     expect(controlCommand('darwin', 'mute', 'off', paths)!.args[1]).toBe('set volume output muted false');
     expect(controlCommand('darwin', 'mute', '', paths)!.args[1]).toContain('not (output muted');
     for (const [arg, set] of [['on', 'on'], ['off', 'off'], ['', 'toggle']]) expect(controlCommand('win32', 'mute', arg!, paths)!.args.slice(-3)).toEqual(['mute', '-Set', set]);
+  });
+  it('volume up and down go by a step, or as many as asked for', () => {
+    const mac = (c: 'volumeUp' | 'volumeDown', arg = '') => controlCommand('darwin', c, arg, paths)!.args.filter((a) => a !== '-e');
+    expect(mac('volumeUp')).toEqual(expect.arrayContaining(['set v to v + 10', 'set volume output volume v without output muted']));
+    // Quieter never turns the sound back on.
+    expect(mac('volumeDown', '30')).toEqual(expect.arrayContaining(['set v to v - 30', 'set volume output volume v output muted (output muted of s)']));
+    expect(controlCommand('win32', 'volumeUp', '', paths)!.args.slice(-3)).toEqual(['volume-up', '-Value', '10']);
+    expect(controlCommand('win32', 'volumeDown', '20', paths)!.args.slice(-3)).toEqual(['volume-down', '-Value', '20']);
+    expect(controlCommand('linux', 'volumeUp', '', paths)).toBeUndefined();
   });
   it('reads only what it knows from the state helper', () => {
     expect(parseControlState('{"muted":true,"volume":25,"locked":false,"displayOff":false,"x":1}')).toEqual({ muted: true, volume: 25, locked: false, displayOff: false });
@@ -117,6 +127,21 @@ describe('normalizeAction', () => {
     expect(scriptCommand('darwin', '/s/a.sh')).toEqual({ file: '/bin/zsh', args: ['-l', '/s/a.sh'] });
     expect(scriptCommand('win32', 'C:\\s\\a.ps1').args.join(' ')).not.toContain('a.ps1');
   });
+  it('picks what runs a script file, with its path as an argument of its own', () => {
+    const mac = (f: string, first = '') => fileCommand('darwin', f, first)!.args.slice(4);
+    expect(fileCommand('darwin', '/s/a b.sh', '')).toEqual({ file: '/bin/zsh', args: ['-l', '-c', 'exec "$@"', 'rift', 'bash', '/s/a b.sh'] });
+    expect(mac('/s/x; rm -rf.py', '#!/usr/bin/env python3 -u\n')).toEqual(['/usr/bin/env', 'python3', '-u', '/s/x; rm -rf.py']);
+    expect(mac('/s/a.py')).toEqual(['python3', '/s/a.py']);
+    expect(mac('/s/a.command')).toEqual(['/bin/zsh', '/s/a.command']);
+    expect(fileCommand('win32', 'C:\\a.ps1', '')).toBeUndefined();
+    expect(fileCommand('win32', 'C:\\a.py', '')).toEqual({ file: 'python', args: ['C:\\a.py'] });
+    expect(() => fileCommand('win32', 'C:\\a.txt', '')).toThrow();
+  });
+  it('has a time limit only when asked for one', () => {
+    expect(normalizeAction(script('x'), same)).not.toHaveProperty('timeoutSec');
+    expect(normalizeAction(script('x', { timeoutSec: 1800 }), same).timeoutSec).toBe(1800);
+    for (const timeoutSec of [null, 0, -5, '60']) expect(normalizeAction(script('x', { timeoutSec }), same)).not.toHaveProperty('timeoutSec');
+  });
   it('refuses incomplete actions', () => {
     for (const a of [script(' '), { name: '', kind: 'control', control: 'lock' }, { name: 'x', kind: 'control', control: 'explode' }, { name: 'x', kind: 'nope' }, { name: 'x', kind: 'shortcut' }]) expect(() => normalizeAction(a, same)).toThrow();
   });
@@ -158,6 +183,29 @@ describe.runIf(posix)('Actions', () => {
     await expect.poll(() => alive(child), { timeout: 5000 }).toBe(false);
   });
 
+  it('every tap on volume up counts, also while the last one is at work', async () => {
+    const { actions, events } = setup();
+    const a = actions.save({ name: 'Up', kind: 'control', control: 'volumeUp' });
+    const steps: number[] = [];
+    // Stands in for the real command: tests must not change this computer's volume.
+    (actions as any).command = async (_a: unknown, _on: unknown, n: number) => (steps.push(n), { file: '/bin/sh', args: ['-c', `sleep 0.3; echo ${steps.length * 20}`], cwd: '/', env: process.env });
+    for (let i = 0; i < 4; i++) actions.run(a.id);
+    expect(await actions.settled(a.id, 10_000)).toMatchObject({ state: 'done', result: '40%' });
+    expect(steps).toEqual([1, 3]);
+    expect(events.filter((e) => e.type === 'action.state').map((e) => e.data.run.state)).toEqual(['running', 'done']);
+    actions.run(a.id);
+    await actions.settled(a.id, 10_000);
+    expect(steps).toEqual([1, 3, 1]);
+  });
+
+  it('shows the message of a failed control, not how osascript wraps it', async () => {
+    const { actions } = setup();
+    const a = actions.save({ name: 'Up', kind: 'control', control: 'volumeUp' });
+    (actions as any).command = async () => ({ file: '/bin/sh', args: ['-c', 'echo "12:34: execution error: No volume here (-2700)" >&2; exit 1'], cwd: '/', env: process.env });
+    actions.run(a.id);
+    expect(await actions.settled(a.id, 10_000)).toMatchObject({ state: 'failed', error: 'No volume here' });
+  });
+
   it('stops at the time limit', async () => {
     const { actions } = setup();
     const a = actions.save(script('sleep 60'));
@@ -193,6 +241,37 @@ describe.runIf(posix)('Actions', () => {
     expect(fresh.all().length).toBeGreaterThan(0);
     const { readdirSync } = await import('node:fs');
     expect(readdirSync(dir).some((f) => f.includes('damaged'))).toBe(true);
+  });
+
+  it("runs the user's own file as it is now, with what its first line names", async () => {
+    const { actions, dir } = setup();
+    const file = join(dir, 'my job.py');
+    // Not executable: linking it is enough.
+    writeFileSync(file, '#!/bin/sh\necho "one $0"; pwd\n', { mode: 0o600 });
+    const a = actions.save({ name: 'Mine', kind: 'script', file, script: 'echo ignored' });
+    expect(a).toMatchObject({ file });
+    expect(a.script).toBeUndefined();
+    const run = async () => {
+      actions.run(a.id);
+      const r = await actions.settled(a.id, 10_000);
+      return { r, lines: actions.output(a.id).lines };
+    };
+    expect((await run()).lines).toEqual(expect.arrayContaining([`one ${file}`, realpathSync(dir)]));
+    // Edited elsewhere: nothing to save in Rift.
+    writeFileSync(file, '#!/bin/sh\necho two\n');
+    expect((await run()).lines).toContain('two');
+    expect((await actions.source(a.id)).content).toContain('echo two');
+    // Other changes keep the link; going back to a typed script drops it.
+    expect(actions.save({ id: a.id, name: 'Renamed', script: '' }).file).toBe(file);
+    const { rmSync } = await import('node:fs');
+    rmSync(file);
+    expect((await run()).r).toMatchObject({ state: 'failed', error: expect.stringContaining('moved or deleted') });
+    expect(actions.save({ id: a.id, file: '', script: 'true' })).not.toHaveProperty('file');
+    // Never through Claude, and only real scripts.
+    expect(actions.saveDraft({ name: 'D', script: 'echo hi', file: '/bin/sh' } as any).file).toBeUndefined();
+    await expect(actions.source(actions.save({ name: 'x', kind: 'script', file: '/bin/ls' }).id)).rejects.toThrow(/program/);
+    await expect(actions.source(actions.save({ name: 'x', kind: 'script', file: dir }).id)).rejects.toThrow(/folder/);
+    expect(() => actions.save({ name: 'x', kind: 'script', file: 'relative.sh' })).toThrow();
   });
 
   it('reorders and deletes', async () => {
@@ -275,6 +354,13 @@ describe.runIf(posix)('actions over the network', () => {
     expect((await post(ok.id, second)).status).toBe(401);
     for (let i = 0; i < 2; i++) await post(ok.id);
     expect((await post(ok.id, second)).status).toBe(429);
+    c.ws.close();
+  });
+
+  it("a phone can't link a file or read one it names", async () => {
+    const c = await client(server.auth.claim(server.auth.newPairCode(), 'Phone 2')!.token);
+    await expect(c.call('actions.save', { name: 'x', kind: 'script', file: '/etc/hosts' })).rejects.toThrow('Rift Desktop');
+    await expect(c.call('actions.file', { path: '/etc/hosts' })).rejects.toThrow();
     c.ws.close();
   });
 

@@ -32,9 +32,10 @@ class RiftAction {
     this.control,
     this.arg,
     this.script,
+    this.file,
     this.shortcut,
     this.cwd,
-    this.timeoutSec = 600,
+    this.timeoutSec,
     this.confirm = false,
     this.pinned = false,
     this.widget = false,
@@ -50,9 +51,14 @@ class RiftAction {
   final String? control;
   final String? arg;
   final String? script;
+
+  /// The user's own script file on the computer, run instead of [script]. Linked in Rift Desktop.
+  final String? file;
   final String? shortcut;
   final String? cwd;
-  final int timeoutSec;
+
+  /// Scripts only; null for no limit.
+  final int? timeoutSec;
   final bool confirm;
   final bool pinned;
   final bool widget;
@@ -65,12 +71,15 @@ class RiftAction {
         'mute' when s.muted != null => (on: s.muted!, label: s.muted! ? 'Muted' : 'Sound on'),
         'lock' when s.locked != null => (on: s.locked!, label: s.locked! ? 'Locked' : 'Unlocked'),
         'displayOff' when s.displayOff != null => (on: s.displayOff!, label: s.displayOff! ? 'Display off' : 'Display on'),
-        'volume' when s.volume != null => (on: s.muted != true && '${s.volume}' == arg, label: s.muted == true ? 'Now muted' : 'Now at ${s.volume}%'),
+        'volume' || 'volumeUp' || 'volumeDown' when s.volume != null => (on: s.muted != true && '${s.volume}' == arg, label: s.muted == true ? 'Now muted' : 'Now at ${s.volume}%'),
         _ => null,
       };
 
   /// Works one way only: Rift can lock the computer, but unlocking takes someone in front of it.
   bool get oneWay => control == 'lock' || control == 'displayOff';
+
+  /// Each run changes something a bit more, so taps count while the last one is still at work.
+  bool get stepped => control == 'volumeUp' || control == 'volumeDown';
 
   bool get running => run?.state == 'running';
 
@@ -82,9 +91,10 @@ class RiftAction {
         control: j['control'] as String?,
         arg: j['arg'] as String?,
         script: j['script'] as String?,
+        file: j['file'] as String?,
         shortcut: j['shortcut'] as String?,
         cwd: j['cwd'] as String?,
-        timeoutSec: (j['timeoutSec'] as num?)?.toInt() ?? 600,
+        timeoutSec: (j['timeoutSec'] as num?)?.toInt(),
         confirm: j['confirm'] == true,
         pinned: j['pinned'] == true,
         widget: j['widget'] == true,
@@ -93,7 +103,7 @@ class RiftAction {
       );
 
   RiftAction withRun(ActionRun? run) => RiftAction(
-        id: id, name: name, icon: icon, kind: kind, control: control, arg: arg, script: script, shortcut: shortcut, cwd: cwd,
+        id: id, name: name, icon: icon, kind: kind, control: control, arg: arg, script: script, file: file, shortcut: shortcut, cwd: cwd,
         timeoutSec: timeoutSec, confirm: confirm, pinned: pinned, widget: widget, draft: draft, run: run,
       );
 
@@ -107,6 +117,7 @@ class RiftAction {
             _ => controlInfo(control).label == name ? 'On your ${Host.word}' : controlInfo(control).label,
           },
         'shortcut' => 'Shortcut: $shortcut',
+        _ when file != null => baseName(file!),
         _ => 'Script${cwd != null ? ' in ${baseName(cwd!)}' : ''}',
       };
 }
@@ -132,6 +143,8 @@ ControlInfo controlInfo(String? control) => switch (control) {
       'displayOff' => (label: 'Display off', icon: 'monitor'),
       'sleep' => (label: 'Sleep', icon: 'power'),
       'volume' => (label: 'Set volume', icon: 'volume'),
+      'volumeUp' => (label: 'Volume up', icon: 'volume-plus'),
+      'volumeDown' => (label: 'Volume down', icon: 'volume-minus'),
       'mute' => (label: 'Mute or unmute', icon: 'volume-off'),
       'openApp' => (label: 'Open app', icon: 'external-link'),
       'openUrl' => (label: 'Open web page', icon: 'globe'),
@@ -166,7 +179,16 @@ const actionIcons = <String, AppIconData>{
   'monitor': AppIcons.monitor,
   'power': AppIcons.power,
   'volume': AppIcons.volume,
+  'volume-minus': AppIcons.volumeMinus,
+  'volume-plus': AppIcons.volumePlus,
   'volume-off': AppIcons.volumeOff,
+};
+
+/// What each icon stands for (the same words as Rift Desktop).
+const actionIconNames = <String, String>{
+  'bolt': 'Quick', 'terminal': 'Terminal', 'play': 'Start', 'refresh': 'Restart', 'trash': 'Clean up', 'wrench': 'Fix', 'cloud-upload': 'Upload', 'cloud-download': 'Download',
+  'archive': 'Backup', 'folder': 'Files', 'globe': 'Web', 'external-link': 'Open', 'layers': 'Build', 'shield': 'Security', 'camera': 'Capture', 'bell': 'Alert', 'home': 'Home',
+  'lock': 'Lock', 'monitor': 'Display', 'power': 'Power', 'volume': 'Sound', 'volume-minus': 'Quieter', 'volume-plus': 'Louder', 'volume-off': 'Mute',
 };
 
 AppIconData actionIcon(String name) => actionIcons[name] ?? AppIcons.bolt;

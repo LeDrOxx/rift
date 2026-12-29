@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { RiftApi } from '../common/api';
 
 /** Subscribes to a main → renderer channel; returns the unsubscribe function. */
@@ -51,6 +51,9 @@ const api: RiftApi = {
   installedApps: () => invoke('actions:apps'),
   appleShortcuts: () => invoke('actions:shortcuts'),
   pickActionFolder: () => invoke('actions:folder'),
+  pickScriptFile: () => invoke('actions:pick-file'),
+  scriptFile: (path) => invoke('actions:file', path),
+  droppedPath: (file) => webUtils.getPathForFile(file),
   chats: () => invoke('chats'),
   openChat: (id) => invoke('chats:open', id),
   continueInTerminal: (id, sdk) => invoke('chats:terminal', id, sdk),

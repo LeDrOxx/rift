@@ -52,7 +52,8 @@ Future<void> runAction(BuildContext context, WidgetRef ref, RiftAction a) async 
 /// What to say about an action: a control's state now, or how a script's last run went.
 (Color, String) actionStatus(RiftAction a, ControlState now) {
   final live = a.live(now);
-  final run = a.run?.state;
+  // The volume itself says more than "Running…" for a fraction of a second.
+  final run = a.stepped && a.running && live != null ? null : a.run?.state;
   if (run == 'running' || run == 'failed' || (a.kind != 'control' && run != null)) return runLabel(a.run);
   if (live != null) return (live.on ? RiftColors.accentText : RiftColors.textDim, live.label);
   return (RiftColors.textDim, a.summary);
@@ -158,7 +159,7 @@ class _ActionSheetViewState extends ConsumerState<ActionSheetView> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
         child: Row(children: [
           Expanded(child: Text(label, style: TextStyle(fontSize: 13, color: color, fontWeight: FontWeight.w600))),
-          if (a.running)
+          if (a.running && !a.stepped)
             OutlinedButton.icon(
               onPressed: () => ref.read(actionsProvider.notifier).stop(a.id!).catchError((Object e) {
                 if (context.mounted) showError(context, e);

@@ -136,7 +136,7 @@ export function riftMcpServer(deps: McpDeps) {
             name: z.string().describe('Short label for a tile'),
             script: z.string(),
             cwd: z.string().optional().describe('Working folder (default: home)'),
-            timeout_sec: z.number().int().optional().describe('Default 600'),
+            timeout_sec: z.number().int().optional().describe('Stops the script after this long. Leave out for no limit'),
             confirm: z.boolean().optional().describe('Ask before each run; set it for anything destructive'),
           },
           async ({ timeout_sec, ...p }) => {

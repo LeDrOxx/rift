@@ -32,6 +32,7 @@ class _Client extends RiftClient {
     calls.add((method, params));
     return switch (method) {
       'actions.list' => {'actions': actions, 'state': ?state0, 'controls': ['lock', 'sleep'], 'shell': 'zsh', 'shortcuts': true},
+      'actions.file' => {'path': '/Users/me/clean.sh', 'content': 'docker prune', 'truncated': false},
       'actions.log' => {'lines': ['hello from the Mac']},
       'actions.run' => {...actions.firstWhere((a) => a['id'] == params['id']), 'run': {'state': 'running', 'startedAt': 5}},
       'actions.save' => {'id': 'new', ...params},
@@ -56,7 +57,7 @@ class _Paired extends PairingNotifier {
 
 Map<String, dynamic> _action(String id, {String name = 'Job', bool confirm = false, bool draft = false, bool widget = false, String? control}) => {
       'id': id, 'name': name, 'icon': 'bolt', 'kind': control == null ? 'script' : 'control', 'control': ?control,
-      if (control == null) 'script': 'echo hi', 'timeoutSec': 600, 'confirm': confirm, 'pinned': true, 'widget': widget, 'draft': draft,
+      if (control == null) 'script': 'echo hi', 'confirm': confirm, 'pinned': true, 'widget': widget, 'draft': draft,
     };
 
 void main() {
@@ -179,6 +180,33 @@ void main() {
     expect(t.widget<Switch>(find.byType(Switch)).value, isFalse);
   });
 
+  testWidgets('volume up shows the volume, and every quick tap counts', (t) async {
+    client.actions = [_action('u', name: 'Volume up', control: 'volumeUp')..['run'] = {'state': 'running', 'startedAt': 9}];
+    client.state0 = {'muted': false, 'volume': 40};
+    final c = container();
+    addTearDown(c.dispose);
+    await t.pumpWidget(UncontrolledProviderScope(
+      container: c,
+      child: const MaterialApp(home: Scaffold(body: Column(children: [ActionsRow(), Expanded(child: ActionsScreen())]))),
+    ));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+    expect(find.text('40%'), findsOneWidget);
+    expect(find.text('Now at 40%'), findsOneWidget);
+    expect(find.bySemanticsLabel('Volume up, Now at 40%'), findsOneWidget);
+    // Still running: a tap adds a step instead of opening the output.
+    await t.tap(find.text('Volume up').first);
+    await t.tap(find.text('Volume up').first);
+    await t.tap(find.byTooltip('Run Volume up'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(client.sent('actions.run'), hasLength(3));
+    expect(find.byType(ActionSheetView), findsNothing);
+    client.feed.add(RiftEvent.fromJson({'seq': 0, 'ts': 1, 'type': 'controls.state', 'data': {'muted': false, 'volume': 70}}));
+    await t.pump();
+    await t.pump();
+    expect(find.text('70%'), findsOneWidget);
+  });
+
   testWidgets('lock works one way: a locked computer has nothing to run', (t) async {
     client.actions = [_action('l', name: 'Lock', control: 'lock')];
     client.state0 = {'locked': true};
@@ -204,6 +232,27 @@ void main() {
     await t.pump();
     expect(client.sent('actions.run').single, {'id': 'l'});
   });
+
+  testWidgets("the user's own script file is shown, kept, and never copied", (t) async {
+    client.actions = [_action('f', name: 'Clean')..remove('script')..['file'] = '/Users/me/clean.sh'];
+    final c = await show(t);
+    expect(find.text('clean.sh'), findsOneWidget);
+    c.read(linkedActionProvider.notifier).open('f');
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Edit'));
+    await t.pumpAndSettle();
+    expect(find.text('docker prune'), findsOneWidget);
+    // Icons say what they stand for.
+    await t.tap(find.byTooltip('Change icon'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Clean up'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(client.sent('actions.save').single, allOf(containsPair('file', '/Users/me/clean.sh'), containsPair('icon', 'trash'), containsPair('timeoutSec', null)));
+  });
+
+  test('every icon has a name', () => expect(actionIconNames.keys, actionIcons.keys));
 
   test('links name an action', () {
     expect(linkedAction(Uri.parse('rift://action/abc-1')), 'abc-1');

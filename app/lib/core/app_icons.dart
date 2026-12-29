@@ -138,6 +138,8 @@ abstract final class AppIcons {
   static const undo = AppIconData('assets/icons/undo.svg');
   static const video = AppIconData('assets/icons/video.svg');
   static const volume = AppIconData('assets/icons/volume.svg');
+  static const volumeMinus = AppIconData('assets/icons/volume-minus.svg');
+  static const volumePlus = AppIconData('assets/icons/volume-plus.svg');
   static const volumeOff = AppIconData('assets/icons/volume-off.svg');
   static const wrench = AppIconData('assets/icons/wrench.svg');
 }

@@ -34,7 +34,8 @@ class ActionsRow extends ConsumerWidget {
         ]),
       ),
       SizedBox(
-        height: 84,
+        // Room for the icon and a two-line name, at the user's text size.
+        height: 54 + MediaQuery.textScalerOf(context).scale(12.5) * 1.2 * 2,
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
           for (final a in pinned) ActionTile(action: a, live: state.live, enabled: online),
           _Tile(icon: AppIcons.plus, label: 'New', onTap: online ? () => context.push('/actions?new=1') : null),
@@ -60,24 +61,28 @@ class ActionTile extends ConsumerWidget {
     return _Tile(
       icon: actionIcon(a.icon),
       label: label,
-      busy: a.running,
+      busy: a.running && !a.stepped,
+      corner: a.stepped && live.volume != null ? '${live.volume}%' : null,
       on: on,
       status: failed ? RiftColors.error : (a.kind != 'control' && a.run?.state == 'done' ? RiftColors.added : null),
-      semantics: failed ? '${a.name}, failed' : (label == a.name ? a.name : '${a.name}, $label'),
-      onTap: !enabled ? null : () => a.running || failed ? showActionSheet(context, a.id!) : runAction(context, ref, a),
+      semantics: failed ? '${a.name}, failed' : (label != a.name ? '${a.name}, $label' : a.stepped && live.volume != null ? '${a.name}, ${a.live(live)!.label}' : a.name),
+      onTap: !enabled ? null : () => (a.running && !a.stepped) || failed ? showActionSheet(context, a.id!) : runAction(context, ref, a),
       onLongPress: enabled ? () => showActionSheet(context, a.id!) : null,
     );
   }
 }
 
 class _Tile extends StatelessWidget {
-  const _Tile({required this.icon, required this.label, required this.onTap, this.onLongPress, this.busy = false, this.on = false, this.status, this.semantics});
+  const _Tile({required this.icon, required this.label, required this.onTap, this.onLongPress, this.busy = false, this.on = false, this.corner, this.status, this.semantics});
   final AppIconData icon;
   final String label;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final bool busy;
   final bool on;
+
+  /// A few characters next to the icon, like the volume.
+  final String? corner;
   final Color? status;
   final String? semantics;
 
@@ -101,14 +106,16 @@ class _Tile extends StatelessWidget {
                   width: 88,
                   padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
                   decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: busy || on ? RiftColors.accent.withValues(alpha: 0.6) : RiftColors.border)),
-                  child: Stack(children: [
-                    Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  child: Stack(clipBehavior: Clip.none, children: [
+                    Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       SizedBox(
                         height: 28,
                         child: Center(child: busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : AppIcon(icon, size: 24, color: RiftColors.accentText)),
                       ),
-                      Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500)),
+                      const SizedBox(height: 5),
+                      Flexible(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12.5, height: 1.2, fontWeight: FontWeight.w500))),
                     ]),
+                    if (corner != null && status == null) Positioned(top: -4, right: -3, child: Text(corner!, textScaler: TextScaler.noScaling, style: const TextStyle(fontSize: 9.5, color: RiftColors.textDim))),
                     if (status != null && !busy) Positioned(top: 0, right: 0, child: AppIcon(AppIcons.dot, size: 8, color: status)),
                   ]),
                 ),

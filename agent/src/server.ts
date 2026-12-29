@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { DatabaseSync } from 'node:sqlite';
 import { Actions } from './actions.js';
+import { normalizeScriptPath, readScriptFile } from './scriptFile.js';
 import { Auth } from './auth.js';
 import { hostname as osHostname } from 'node:os';
 import { addAllowedRoot, adminEndpoint, AGENT_VERSION, MAX_TURNS_LIMIT, PERMISSION_MODES, PREVIEW_MODES, PROTOCOL_VERSION, RIFT_DIR, saveConfig, type RiftConfig } from './config.js';
@@ -577,7 +578,12 @@ export class RiftServer {
 
       // actions: computer controls and the user's own scripts
       'actions.list': () => this.actions.list(),
-      'actions.save': (p) => this.actions.save(p),
+      'actions.save': (p, conn) => {
+        // Linking a file happens on the computer (Rift Desktop has no connection here): a phone only keeps or drops one.
+        if (conn && p.file && p.file !== this.actions.all().find((a) => a.id === p.id)?.file) throw new RpcError('NOT_ALLOWED', 'Pick the script file in Rift Desktop');
+        return this.actions.save(p);
+      },
+      'actions.file': (p, conn) => (!conn && typeof p.path === 'string' ? readScriptFile(normalizeScriptPath(p.path)) : this.actions.source(p.id)),
       'actions.delete': async (p) => {
         await this.actions.delete(p.id);
         return { ok: true };
@@ -1066,6 +1072,7 @@ export class RiftServer {
           case '/actions/run':
           case '/actions/stop':
           case '/actions/log':
+          case '/actions/file':
           case '/actions/apps':
           case '/actions/shortcuts':
             // Desktop's Actions page: the same handlers the phone uses.

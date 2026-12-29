@@ -6,11 +6,16 @@ import { IS_MAC, IS_WIN, run } from './proc.js';
 import { RpcError } from './rpcError.js';
 
 /** Built-in computer controls: the same buttons on every system that can do them. */
-export const CONTROLS = ['lock', 'displayOff', 'sleep', 'volume', 'mute', 'openApp', 'openUrl', 'restart', 'shutdown'] as const;
+export const CONTROLS = ['lock', 'displayOff', 'sleep', 'volume', 'volumeUp', 'volumeDown', 'mute', 'openApp', 'openUrl', 'restart', 'shutdown'] as const;
 export type ControlId = (typeof CONTROLS)[number];
 
 /** After these, Rift can't reach the computer until someone wakes it or signs in: always confirmed. */
 export const ALWAYS_CONFIRM: ReadonlySet<ControlId> = new Set(['sleep', 'restart', 'shutdown']);
+
+/** Change something by a step, so every tap counts, even while the last one is still at work. */
+export const STEPPED: ReadonlySet<ControlId> = new Set(['volumeUp', 'volumeDown']);
+/** Percent per tap. */
+export const VOLUME_STEP = 10;
 
 export interface ControlCommand {
   file: string;
@@ -30,6 +35,7 @@ export interface ControlPaths {
 /** What `mute` prints when it's done, on every system (rift-control.ps1 too). */
 export const MUTED = 'Muted';
 export const UNMUTED = 'Sound on';
+const NO_VOLUME = "Rift can't change the volume of this sound output";
 
 /** Validates what a control acts on: a volume, an app or a web address. '' for the others. */
 export function normalizeControlArg(control: ControlId, arg: unknown): string {
@@ -61,7 +67,8 @@ export function normalizeControlArg(control: ControlId, arg: unknown): string {
 
 /**
  * The command for a control as an argv, or undefined where the system can't do it. `mute` takes
- * 'on' or 'off' as its `arg`, and switches without one.
+ * 'on' or 'off' as its `arg`, and switches without one. `volumeUp` and `volumeDown` take how much to
+ * change (one step without it) and print the new volume.
  */
 export function controlCommand(platform: NodeJS.Platform, control: ControlId, arg: string, paths: ControlPaths): ControlCommand | undefined {
   if (platform === 'darwin') {
@@ -72,6 +79,20 @@ export function controlCommand(platform: NodeJS.Platform, control: ControlId, ar
       case 'sleep': return { file: '/usr/bin/pmset', args: ['sleepnow'] };
       // `arg` is 0-100 here (normalizeControlArg), the only value that goes into an AppleScript.
       case 'volume': return osa(`set volume output volume ${Number(arg)}${Number(arg) > 0 ? ' without output muted' : ''}`);
+      // Up also turns the sound on, like the key on the keyboard; down leaves mute as it is.
+      case 'volumeUp':
+      case 'volumeDown': {
+        const by = Number(arg) || VOLUME_STEP;
+        return osa(
+          'set s to get volume settings',
+          'set v to output volume of s',
+          `if v is missing value then error "${NO_VOLUME}"`,
+          ...(control === 'volumeUp'
+            ? [`set v to v + ${by}`, 'if v > 100 then set v to 100', 'set volume output volume v without output muted']
+            : [`set v to v - ${by}`, 'if v < 0 then set v to 0', 'set volume output volume v output muted (output muted of s)']),
+          'return output volume of (get volume settings)',
+        );
+      }
       case 'mute':
         return osa(
           `set volume output muted ${arg === 'on' ? 'true' : arg === 'off' ? 'false' : '(not (output muted of (get volume settings)))'}`,
@@ -95,6 +116,8 @@ export function controlCommand(platform: NodeJS.Platform, control: ControlId, ar
       case 'displayOff': return ps('display-off');
       case 'sleep': return ps('sleep');
       case 'volume': return ps('volume', '-Value', arg);
+      case 'volumeUp': return ps('volume-up', '-Value', String(Number(arg) || VOLUME_STEP));
+      case 'volumeDown': return ps('volume-down', '-Value', String(Number(arg) || VOLUME_STEP));
       case 'mute': return ps('mute', '-Set', arg === 'on' || arg === 'off' ? arg : 'toggle');
       case 'openApp': return { file: `${paths.systemRoot}\\explorer.exe`, args: [`shell:AppsFolder\\${arg}`], ignoreExit: true };
       case 'openUrl': return { file: sys('rundll32.exe'), args: ['url.dll,FileProtocolHandler', arg] };

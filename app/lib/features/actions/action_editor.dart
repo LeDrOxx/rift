@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_icons.dart';
+import '../../core/errors.dart';
 import '../../core/host.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
@@ -30,8 +31,10 @@ class _ActionEditorState extends ConsumerState<ActionEditor> {
   late double _volume = widget.action?.control == 'volume' ? double.tryParse(widget.action?.arg ?? '') ?? 30 : 30;
   late String? _shortcut = widget.action?.shortcut;
   late String? _cwd = widget.action?.cwd;
+  late String? _file = widget.action?.file;
   late String _icon = widget.action?.icon ?? 'terminal';
-  late int _timeout = widget.action?.timeoutSec ?? 600;
+  /// Seconds; null for no limit.
+  late int? _timeout = widget.action?.timeoutSec;
   late bool _confirm = widget.action?.confirm ?? false;
   late bool _pinned = widget.action == null || widget.action!.draft || widget.action!.pinned;
   late bool _widget = widget.action?.widget ?? false;
@@ -93,7 +96,7 @@ class _ActionEditorState extends ConsumerState<ActionEditor> {
         'icon': _icon,
         'kind': _kind,
         if (_kind == 'control') ...{'control': _control, 'arg': arg},
-        if (_kind == 'script') ...{'script': _script.text, 'cwd': _cwd, 'timeoutSec': _timeout},
+        if (_kind == 'script') ...{'script': _script.text, 'file': _file, 'cwd': _cwd, 'timeoutSec': _timeout},
         if (_kind == 'shortcut') 'shortcut': _shortcut,
         'confirm': _confirm,
         'pinned': _pinned,
@@ -107,6 +110,14 @@ class _ActionEditorState extends ConsumerState<ActionEditor> {
       if (mounted) setState(() => _saving = false);
     }
   }
+
+  static String _limitLabel(int sec) => switch (sec) {
+        < 60 => 'After $sec seconds',
+        < 120 => 'After 1 minute',
+        3600 => 'After 1 hour',
+        _ when sec % 3600 == 0 => 'After ${sec ~/ 3600} hours',
+        _ => 'After ${sec ~/ 60} minutes',
+      };
 
   /// "example.com" is what people type.
   static String _normalUrl(String s) => s.trim().contains('://') || s.trim().isEmpty ? s.trim() : 'https://${s.trim()}';
@@ -224,7 +235,7 @@ class _ActionEditorState extends ConsumerState<ActionEditor> {
         ]),
         if (_kind == 'script') ...[
           const SizedBox(height: 16),
-          TextField(
+          if (_file != null) _FilePreview(id: widget.action!.id!, path: _file!, onUnlink: () => setState(() => _file = null)) else TextField(
             controller: _script,
             minLines: 6,
             maxLines: 18,
@@ -234,11 +245,11 @@ class _ActionEditorState extends ConsumerState<ActionEditor> {
             smartQuotesType: SmartQuotesType.disabled,
             keyboardType: TextInputType.multiline,
             style: const TextStyle(fontFamily: monoFont, fontSize: 13),
-            decoration: InputDecoration(labelText: switch (s.shell) { 'powershell' => 'PowerShell script', _ => 'Shell script (${s.shell})' }, alignLabelWithHint: true),
+            decoration: InputDecoration(labelText: switch (s.shell) { 'powershell' => 'PowerShell script', _ => 'Shell script (${s.shell})' }, alignLabelWithHint: true, helperText: 'To run a script file you already have, link it in Rift on your ${Host.word}.', helperMaxLines: 2),
           ),
           _PickRow(
             icon: AppIcons.folder,
-            label: _cwd == null ? 'Runs in the home folder' : 'Runs in ${baseName(_cwd!)}',
+            label: _cwd == null ? (_file != null ? "Runs in the script's folder" : 'Runs in the home folder') : 'Runs in ${baseName(_cwd!)}',
             onTap: () async {
               final p = await pickFolder(context, ref, forParent: true);
               if (p != null && mounted) setState(() => _cwd = p);
@@ -246,14 +257,15 @@ class _ActionEditorState extends ConsumerState<ActionEditor> {
             onClear: _cwd == null ? null : () => setState(() => _cwd = null),
           ),
           Row(children: [
-            const Expanded(child: Text('Stop it after')),
-            DropdownButton<int>(
+            const Expanded(child: Text('Stop it if it runs too long')),
+            DropdownButton<int?>(
               value: _timeout,
               underline: const SizedBox.shrink(),
               items: [
-                for (final t in {60, 600, 3600, 6 * 3600, _timeout}.toList()..sort()) DropdownMenuItem(value: t, child: Text(t < 120 ? '$t seconds' : t < 7200 ? '${t ~/ 60} minutes' : '${t ~/ 3600} hours')),
+                const DropdownMenuItem(value: null, child: Text('Never')),
+                for (final t in {60, 600, 3600, 6 * 3600, ?_timeout}.toList()..sort()) DropdownMenuItem(value: t, child: Text(_limitLabel(t))),
               ],
-              onChanged: (v) => setState(() => _timeout = v ?? _timeout),
+              onChanged: (v) => setState(() => _timeout = v),
             ),
           ]),
         ],
@@ -276,6 +288,49 @@ class _ActionEditorState extends ConsumerState<ActionEditor> {
       ]),
     );
   }
+}
+
+/// The user's own script file, as it is on the computer now. Edited there, not here.
+class _FilePreview extends ConsumerStatefulWidget {
+  const _FilePreview({required this.id, required this.path, required this.onUnlink});
+  final String id;
+  final String path;
+  final VoidCallback onUnlink;
+  @override
+  ConsumerState<_FilePreview> createState() => _FilePreviewState();
+}
+
+class _FilePreviewState extends ConsumerState<_FilePreview> {
+  late final Future<String> _content = _load();
+
+  Future<String> _load() async {
+    final r = await ref.read(clientProvider)!.call('actions.file', {'id': widget.id}) as Map;
+    return '${r['content']}${r['truncated'] == true ? '\n…' : ''}';
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(baseName(widget.path), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+          TextButton(onPressed: widget.onUnlink, child: const Text('Write it here instead')),
+        ]),
+        Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(maxHeight: 260),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: RiftColors.border)),
+          child: SingleChildScrollView(
+            child: FutureBuilder(
+              future: _content,
+              builder: (_, snap) => snap.hasError
+                  ? Text(friendlyError(snap.error!), style: const TextStyle(fontSize: 13, color: RiftColors.error))
+                  : Text(snap.data ?? 'Loading…', style: const TextStyle(fontFamily: monoFont, fontSize: 12.5, color: RiftColors.textDim)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text('Preview only. Rift runs this file on your ${Host.word}, so changes made to it there apply right away.', style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim)),
+      ]);
 }
 
 class _PickRow extends StatelessWidget {
@@ -302,21 +357,45 @@ class _IconButton extends StatelessWidget {
   final ValueChanged<String> onPick;
   @override
   Widget build(BuildContext context) => IconButton.filledTonal(
-        tooltip: 'Icon',
+        tooltip: 'Change icon',
         iconSize: 24,
         padding: const EdgeInsets.all(12),
         icon: AppIcon(actionIcon(icon), color: RiftColors.accentText),
         onPressed: () async {
           final r = await showModalBottomSheet<String>(
             context: context,
+            isScrollControlled: true,
             backgroundColor: RiftColors.sidebar,
             builder: (c) => SafeArea(
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: Wrap(spacing: 4, runSpacing: 4, children: [
-                  for (final e in actionIcons.entries)
-                    IconButton(tooltip: e.key.replaceAll('-', ' '), isSelected: e.key == icon, padding: const EdgeInsets.all(12), icon: AppIcon(e.value, color: e.key == icon ? RiftColors.secondary : RiftColors.textDim), onPressed: () => Navigator.pop(c, e.key)),
-                ]),
+                child: SingleChildScrollView(
+                  child: LayoutBuilder(
+                    builder: (_, box) => Wrap(children: [
+                      for (final e in actionIcons.entries)
+                        SizedBox(
+                          width: box.maxWidth / 4,
+                          child: Semantics(
+                            selected: e.key == icon,
+                            button: true,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => Navigator.pop(c, e.key),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                                decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), color: e.key == icon ? RiftColors.accentSoft : null),
+                                child: Column(children: [
+                                  AppIcon(e.value, size: 24, color: RiftColors.accentText),
+                                  const SizedBox(height: 6),
+                                  Text(actionIconNames[e.key] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                                ]),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ]),
+                  ),
+                ),
               ),
             ),
           );

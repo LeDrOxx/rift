@@ -15,6 +15,7 @@ import type {
   PreviewTarget,
   QuotaInfo,
   RiftApi,
+  ScriptFile,
   Settings,
   SetupStep,
   StreamsInfo,
@@ -663,23 +664,34 @@ const CONTROL_NAMES: Record<string, string> = {
   displayOff: 'Display off',
   sleep: 'Sleep',
   volume: 'Set volume',
+  volumeUp: 'Volume up',
+  volumeDown: 'Volume down',
   mute: 'Mute or unmute',
   openApp: 'Open app',
   openUrl: 'Open web page',
   restart: 'Restart',
   shutdown: 'Shut down',
 };
-const CONTROL_ICONS: Record<string, string> = { lock: 'lock', displayOff: 'monitor', sleep: 'power', volume: 'volume', mute: 'volume-off', openApp: 'external-link', openUrl: 'globe', restart: 'refresh', shutdown: 'power' };
+const CONTROL_ICONS: Record<string, string> = { lock: 'lock', displayOff: 'monitor', sleep: 'power', volume: 'volume', volumeUp: 'volume-plus', volumeDown: 'volume-minus', mute: 'volume-off', openApp: 'external-link', openUrl: 'globe', restart: 'refresh', shutdown: 'power' };
 /** The same names as the phone app's icon picker (app/lib/features/actions/actions_model.dart). */
 const ACTION_ICONS: Record<string, string> = {
   bolt: I.bolt, terminal: I.terminal, play: I.play, refresh: I.refresh, trash: I.trash, wrench: I.wrench, 'cloud-upload': I.cloudUpload, 'cloud-download': I.cloudDownload,
   archive: I.archive, folder: I.folder, globe: I.globe, 'external-link': I.externalLink, layers: I.layers, shield: I.shield, camera: I.camera, bell: I.bell, home: I.home,
-  lock: I.lock, monitor: I.monitor, power: I.power, volume: I.volume, 'volume-off': I.volumeOff,
+  lock: I.lock, monitor: I.monitor, power: I.power, volume: I.volume, 'volume-minus': I.volumeMinus, 'volume-plus': I.volumePlus, 'volume-off': I.volumeOff,
 };
+
+/** What each icon stands for (the same words as the phone app). */
+const ICON_NAMES: Record<string, string> = {
+  bolt: 'Quick', terminal: 'Terminal', play: 'Start', refresh: 'Restart', trash: 'Clean up', wrench: 'Fix', 'cloud-upload': 'Upload', 'cloud-download': 'Download',
+  archive: 'Backup', folder: 'Files', globe: 'Web', 'external-link': 'Open', layers: 'Build', shield: 'Security', camera: 'Capture', bell: 'Alert', home: 'Home',
+  lock: 'Lock', monitor: 'Display', power: 'Power', volume: 'Sound', 'volume-minus': 'Quieter', 'volume-plus': 'Louder', 'volume-off': 'Mute',
+};
+
+const shortPath = (p: string) => p.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/])/, '~');
 
 function actionSummary(a: Action): string {
   if (a.kind === 'shortcut') return `Shortcut: ${a.shortcut}`;
-  if (a.kind === 'script') return a.cwd ? `Script in ${a.cwd}` : 'Script';
+  if (a.kind === 'script') return a.file ? shortPath(a.file) : a.cwd ? `Script in ${a.cwd}` : 'Script';
   return a.control === 'openUrl' ? (a.arg ?? '') : a.control === 'volume' ? `Set the volume to ${a.arg}%` : (CONTROL_NAMES[a.control ?? ''] ?? 'Control');
 }
 
@@ -688,7 +700,7 @@ function liveText(a: Action, s: ControlState = {}): string | undefined {
   if (a.control === 'mute' && s.muted !== undefined) return s.muted ? 'Muted' : 'Sound on';
   if (a.control === 'lock' && s.locked !== undefined) return s.locked ? 'Locked' : 'Unlocked';
   if (a.control === 'displayOff' && s.displayOff !== undefined) return s.displayOff ? 'Display off' : 'Display on';
-  if (a.control === 'volume' && s.volume !== undefined) return s.muted ? 'Now muted' : `Now at ${s.volume}%`;
+  if (['volume', 'volumeUp', 'volumeDown'].includes(a.control ?? '') && s.volume !== undefined) return s.muted ? 'Now muted' : `Now at ${s.volume}%`;
   return undefined;
 }
 
@@ -800,7 +812,7 @@ function ActionsView({ app }: { app: AppInfo }) {
           <h1>Actions</h1>
           <p class="muted">Controls and scripts your phone can run on this {app.computer} with one tap.</p>
         </div>
-        <Btn kind="primary" disabled={!list} onClick={() => setEditing({ kind: 'script', icon: 'terminal', timeoutSec: 600, pinned: true })}>
+        <Btn kind="primary" disabled={!list} onClick={() => setEditing({ kind: 'script', icon: 'terminal', pinned: true })}>
           New action
         </Btn>
       </header>
@@ -812,6 +824,145 @@ function ActionsView({ app }: { app: AppInfo }) {
         </section>
       ) : null}
       <section class="card">{!list ? <p class="muted">Loading…</p> : saved.length ? saved.map(row) : <p class="muted">No actions yet.</p>}</section>
+    </div>
+  );
+}
+
+/** The tile's icon: one line until the user wants another, then every icon with its name. */
+function IconPicker({ icon, onPick }: { icon: string; onPick: (name: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div class="field">
+      <span class="field-name">Icon on your phone</span>
+      <div class="icon-line">
+        <span class="icon-now"><Icon i={ACTION_ICONS[icon] ?? I.bolt} size={20} /></span>
+        <span>{ICON_NAMES[icon] ?? 'Quick'}</span>
+        <Btn kind="link" onClick={() => setOpen(!open)}>{open ? 'Close' : 'Change icon'}</Btn>
+      </div>
+      {open ? (
+        <div class="icon-pick" role="radiogroup" aria-label="Icon">
+          {Object.entries(ACTION_ICONS).map(([name, i]) => (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={icon === name}
+              class={icon === name ? 'on' : ''}
+              onClick={() => {
+                onPick(name);
+                setOpen(false);
+              }}
+            >
+              <Icon i={i} size={20} />
+              <span>{ICON_NAMES[name]}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** "clean-docker.sh" → "Clean docker" */
+const nameFromFile = (path: string) => {
+  const s = (path.split(/[\\/]/).pop() ?? '').replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+  return (s.charAt(0).toUpperCase() + s.slice(1)).slice(0, 60);
+};
+
+/**
+ * A script typed here, or a link to the user's own file, which is only previewed: Rift runs the file
+ * itself, so it is edited wherever they usually do.
+ */
+function ScriptBox({ shell, a, set }: { shell: ActionList['shell']; a: Partial<Action>; set: (p: Partial<Action>) => void }) {
+  const [file, setFile] = useState<ScriptFile>();
+  const [error, setError] = useState<string>();
+  const [over, setOver] = useState(false);
+  // Claude's draft is there to be read; it can't be swapped for a file while reviewing it.
+  const canLink = !a.draft;
+  const link = async (path: string) => {
+    setError(undefined);
+    try {
+      setFile(await rift.scriptFile(path));
+      set({ file: path, name: a.name || nameFromFile(path) });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  // Also when coming back from an editor, to show what will really run.
+  useEffect(() => {
+    if (!a.file) return;
+    const read = () => rift.scriptFile(a.file!).then((f) => (setFile(f), setError(undefined)), (e) => (setFile(undefined), setError(errorText(e))));
+    void read();
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, [a.file]);
+  // A file dropped next to the box must not open in the window.
+  useEffect(() => {
+    const stop = (e: DragEvent) => e.dataTransfer?.types.includes('Files') && e.preventDefault();
+    window.addEventListener('dragover', stop);
+    window.addEventListener('drop', stop);
+    return () => {
+      window.removeEventListener('dragover', stop);
+      window.removeEventListener('drop', stop);
+    };
+  }, []);
+  const choose = async () => {
+    const path = await rift.pickScriptFile();
+    if (path) await link(path);
+  };
+  const isFile = (e: DragEvent) => canLink && !!e.dataTransfer?.types.includes('Files');
+  return (
+    <div
+      class={`script-box${over ? ' over' : ''}`}
+      onDragOver={(e) => {
+        if (isFile(e)) setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(e) => {
+        if (!isFile(e)) return;
+        e.preventDefault();
+        setOver(false);
+        const dropped = e.dataTransfer!.files[0];
+        const path = dropped ? rift.droppedPath(dropped) : '';
+        if (path) void link(path);
+      }}
+    >
+      {a.file ? (
+        <div class="field">
+          <span class="field-name">Script file</span>
+          <div class="file-line">
+            <Icon i={I.terminal} size={18} />
+            <span class="file-path" title={a.file}>{shortPath(a.file)}</span>
+            <Btn kind="link" onClick={choose}>Choose another</Btn>
+            <Btn kind="link" onClick={() => set({ file: '' })}>Write it here instead</Btn>
+          </div>
+          {file ? <pre class="action-log script-preview" aria-label="Preview">{file.content || 'This file is empty'}{file.truncated ? '\n…' : ''}</pre> : null}
+          <span class="muted small">Preview only. Rift runs this file, so edit it in your usual app and the changes apply right away.</span>
+        </div>
+      ) : (
+        <>
+          <label class="field">
+            <span class="field-name">{shell === 'powershell' ? 'PowerShell script' : `Shell script (${shell})`}</span>
+            <textarea
+              rows={12}
+              spellcheck={false}
+              placeholder={`Type a script${canLink ? ', or drop a script file here' : ''}.\n\nFor example:\n${shell === 'powershell' ? 'Start-Process notepad\nWrite-Output "Done"' : 'open -a Music\necho "Done"'}`}
+              value={a.script ?? ''}
+              onInput={(e) => set({ script: (e.target as HTMLTextAreaElement).value })}
+            />
+          </label>
+          {canLink ? (
+            <div class="folder-line">
+              <span class="muted">Already have a script?</span>
+              <Btn kind="link" onClick={choose}>Choose a file</Btn>
+              <span class="muted">Rift runs the file itself, so you can keep editing it anywhere.</span>
+            </div>
+          ) : null}
+        </>
+      )}
+      {error ? <p class="error small">{error}</p> : null}
+      {over ? <div class="drop-hint">Drop to use this script</div> : null}
     </div>
   );
 }
@@ -903,39 +1054,46 @@ function ActionForm({ app, list, action, done }: { app: AppInfo; list: ActionLis
           Name
           <input type="text" maxLength={60} value={a.name ?? ''} onInput={(e) => set({ name: value(e) })} />
         </label>
-        <div class="icon-pick" role="radiogroup" aria-label="Icon">
-          {Object.entries(ACTION_ICONS).map(([name, i]) => (
-            <button type="button" role="radio" aria-checked={a.icon === name} aria-label={name.replace('-', ' ')} class={a.icon === name ? 'on' : ''} onClick={() => set({ icon: name })}>
-              <Icon i={i} size={18} />
-            </button>
-          ))}
-        </div>
+        <IconPicker icon={a.icon ?? 'bolt'} onPick={(icon) => set({ icon })} />
         {a.kind === 'script' ? (
           <>
-            <label>
-              {list.shell === 'powershell' ? 'PowerShell script' : `Shell script (${list.shell})`}
-              <textarea rows={14} spellcheck={false} value={a.script ?? ''} onInput={(e) => set({ script: value(e) })} />
-            </label>
+            <ScriptBox shell={list.shell} a={a} set={set} />
             <div class="folder-line">
-              <span class="muted">Runs in {a.cwd ?? 'the home folder'}</span>
+              <span class="muted">Runs in {a.cwd ? shortPath(a.cwd) : a.file ? "the script's folder" : 'the home folder'}</span>
               <Btn kind="link" onClick={async () => {
                 const cwd = await rift.pickActionFolder();
                 if (cwd) set({ cwd });
               }}>
                 Change
               </Btn>
-              {a.cwd ? <Btn kind="link" onClick={() => set({ cwd: '' })}>Use the home folder</Btn> : null}
+              {a.cwd ? <Btn kind="link" onClick={() => set({ cwd: '' })}>{a.file ? "Use the script's folder" : 'Use the home folder'}</Btn> : null}
             </div>
-            <label>
-              Stop it after (seconds)
-              <input type="number" min={5} max={86400} value={a.timeoutSec ?? 600} onInput={(e) => set({ timeoutSec: Number(value(e)) || 600 })} />
-            </label>
           </>
         ) : null}
         <label class="check-label">
           <input type="checkbox" checked={asks || !!a.confirm} disabled={asks} onChange={(e) => set({ confirm: checked(e) })} /> Ask before running
           {asks ? <span class="muted small"> (always on: your phone loses this {app.computer} afterwards)</span> : null}
         </label>
+        {a.kind === 'script' ? (
+          <div class="limit-line">
+            <label class="check-label">
+              <input type="checkbox" checked={!!a.timeoutSec} onChange={(e) => set({ timeoutSec: checked(e) ? 600 : null })} /> Stop it if it runs too long
+            </label>
+            {a.timeoutSec ? (
+              <label class="limit">
+                after
+                <input
+                  type="number"
+                  min={1}
+                  max={1440}
+                  value={Math.max(1, Math.round(a.timeoutSec / 60))}
+                  onChange={(e) => set({ timeoutSec: Math.min(1440, Math.max(1, Math.round(Number(value(e))) || 10)) * 60 })}
+                />
+                minutes
+              </label>
+            ) : null}
+          </div>
+        ) : null}
         <label class="check-label">
           <input type="checkbox" checked={!!a.pinned} onChange={(e) => set({ pinned: checked(e) })} /> Show on the phone's Home screen in Rift
         </label>
