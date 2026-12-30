@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -17,24 +19,170 @@ class PipView extends StatefulWidget {
   State<PipView> createState() => _PipViewState();
 }
 
-class _PipViewState extends State<PipView> {
-  late final Timer _second = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+class _PipViewState extends State<PipView> with SingleTickerProviderStateMixin {
+  late final Timer _second;
+  /// A new message fades in, so it's noticed.
+  late final _fade = AnimationController(vsync: this, duration: const Duration(milliseconds: 300), value: 1, lowerBound: 0.1);
+  ui.Image? _picture;
 
   @override
   void initState() {
     super.initState();
-    _second;
+    _second = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    unawaited(_decode());
+  }
+
+  @override
+  void didUpdateWidget(PipView old) {
+    super.didUpdateWidget(old);
+    if (widget.snapshot?.message != old.snapshot?.message) _fade.forward(from: 0.1);
+    if (!identical(widget.image, old.image)) unawaited(_decode());
+  }
+
+  Future<void> _decode() async {
+    final bytes = widget.image;
+    ui.Image? next;
+    if (bytes != null) {
+      try {
+        next = (await (await ui.instantiateImageCodec(bytes, targetHeight: 450)).getNextFrame()).image;
+      } catch (_) {
+        // Not an image we can show: the box stays empty.
+      }
+    }
+    if (!mounted || !identical(bytes, widget.image)) return next?.dispose();
+    setState(() {
+      _picture?.dispose();
+      _picture = next;
+    });
   }
 
   @override
   void dispose() {
     _second.cancel();
+    _fade.dispose();
+    _picture?.dispose();
     super.dispose();
   }
 
-  static String _elapsed(DateTime since) {
-    final d = DateTime.now().difference(since);
-    return d.inMinutes > 0 ? '${d.inMinutes}m ${d.inSeconds % 60}s' : '${d.inSeconds < 0 ? 0 : d.inSeconds}s';
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.snapshot;
+    return ColoredBox(
+      color: RiftColors.bg,
+      // Laid out at one size and scaled, so it looks the same however large the window is.
+      child: s == null ? null : FittedBox(child: CustomPaint(size: PipPainter.size, painter: PipPainter(s, picture: _picture, fade: _fade, now: DateTime.now()))),
+    );
+  }
+}
+
+/// A row in its place: how much of it shows.
+class PipPiece {
+  PipPiece(this.row, this.height, {this.lines = 1, this.tail = false, this.title = false, this.files = false, this.note = ''});
+  final PipRow? row;
+  final double height;
+  final int lines;
+
+  /// Show the last lines rather than the first.
+  final bool tail;
+  final bool title;
+  final bool files;
+
+  /// Text of its own, instead of a row.
+  final String note;
+}
+
+class PipPainter extends CustomPainter {
+  PipPainter(this.s, {this.picture, required this.fade, required this.now}) : super(repaint: fade);
+  final PipSnapshot s;
+  final ui.Image? picture;
+  final Animation<double> fade;
+  final DateTime now;
+
+  static const size = Size(300, 250);
+  static const pad = 13.0, top = 37.0, line = 18.0, row = 17.0, code = 16.0, gap = 3.0, inset = 5.0;
+  static const _more = 'Open Rift to read more';
+
+  static const _message = TextStyle(fontSize: 14, height: line / 14, color: RiftColors.text);
+  static const _small = TextStyle(fontSize: 12.5, height: row / 12.5, color: RiftColors.textDim);
+  static const _mono = TextStyle(fontFamily: 'monospace', fontSize: 11.5, height: code / 11.5, color: RiftColors.text);
+  static const _plainStep = TextStyle(fontSize: 13, height: code / 13, color: RiftColors.text);
+
+  static TextPainter _text(String text, TextStyle style, double width, {int? lines, bool ellipsis = true}) => TextPainter(
+        text: TextSpan(text: text, style: style.copyWith(leadingDistribution: TextLeadingDistribution.even)),
+        textDirection: TextDirection.ltr,
+        maxLines: lines,
+        ellipsis: ellipsis && lines != null ? '…' : null,
+      )..layout(maxWidth: math.max(0, width));
+
+  static int _count(String text, TextStyle style, double width) {
+    final p = _text(text, style, width);
+    final n = p.computeLineMetrics().length;
+    p.dispose();
+    return n;
+  }
+
+  /// Fits the rows into [room]: the newest message keeps three lines, the newest steps after it come
+  /// next, then the rest of the message, then what came before.
+  static List<PipPiece> arrange(PipSnapshot s, double width, double room) {
+    final latest = s.latest;
+    final after = s.rows.sublist(latest + 1);
+    final total = latest < 0 ? 0 : _count(s.rows[latest].text, _message, width);
+    final kept = latest < 0 ? 0.0 : math.min(total, 3) * line + gap;
+    var left = room - kept;
+    var hidden = s.hidden;
+    final below = <PipPiece>[];
+    for (var k = after.length - 1; k >= 0; k--) {
+      final p = _fit(after[k], width, left - (k > 0 || hidden > 0 ? row + gap : 0), stepLines: after.length > 1 ? 2 : 4);
+      if (p == null) {
+        hidden += k + 1;
+        break;
+      }
+      below.insert(0, p);
+      left -= p.height + gap;
+    }
+    if (hidden > 0) {
+      below.insert(0, PipPiece(null, row, note: '+$hidden earlier step${hidden == 1 ? '' : 's'}'));
+      left -= row + gap;
+    }
+    if (latest < 0) return below;
+
+    left += kept;
+    final lines = math.max(1, math.min(total, (left / line).floor()));
+    final cut = total > lines;
+    final more = cut && s.fromStart && lines > 1;
+    final message = [
+      PipPiece(s.rows[latest], (more ? lines - 1 : lines) * line, lines: more ? lines - 1 : lines, tail: cut && !s.fromStart && after.isEmpty),
+      if (more) PipPiece(null, line - gap, note: _more),
+    ];
+    left -= lines * line + gap;
+    final above = <PipPiece>[];
+    for (var k = latest - 1; k >= 0; k--) {
+      final p = _fit(s.rows[k], width, left);
+      if (p == null) break;
+      above.insert(0, p);
+      left -= p.height + gap;
+    }
+    return [...above, ...message, ...below];
+  }
+
+  static PipPiece? _fit(PipRow r, double width, double room, {int stepLines = 4}) {
+    switch (r.kind) {
+      case PipRowKind.user || PipRowKind.tool:
+        return room < row ? null : PipPiece(r, row);
+      case PipRowKind.message:
+        final lines = math.min(math.min(_count(r.text, _message, width), 2), (room / line).floor());
+        return lines < 1 ? null : PipPiece(r, lines * line, lines: lines);
+      case PipRowKind.step:
+        // The command first, then its description, the files it names, and more of its lines.
+        var left = room - inset * 2 - code;
+        if (left < 0) return null;
+        final title = r.label.isNotEmpty && left >= row;
+        if (title) left -= row;
+        final files = r.files.isNotEmpty && left >= row;
+        if (files) left -= row;
+        final lines = math.min(1 + (left / code).floor(), math.min(stepLines, math.max(1, _count(r.text, r.mono ? _mono : _plainStep, width - 16))));
+        return PipPiece(r, inset * 2 + lines * code + (title ? row : 0) + (files ? row : 0), lines: lines, title: title, files: files);
+    }
   }
 
   static Color _tint(PipTone t) => switch (t) {
@@ -45,234 +193,114 @@ class _PipViewState extends State<PipView> {
         PipTone.working => RiftColors.accentText,
       };
 
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.snapshot;
-    if (s == null) return const ColoredBox(color: RiftColors.bg);
-    final since = s.since;
-    final tint = _tint(s.tone);
-    return Material(
-      color: RiftColors.bg,
-      // Laid out at one size and scaled, so it looks the same however large the window is.
-      child: MediaQuery.withNoTextScaling(
-        child: FittedBox(
-          child: SizedBox(
-            width: 300,
-            height: 224,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 9, 14, 11),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Expanded(child: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, height: 1.3, color: RiftColors.textDim))),
-                  if (since != null) ...[
-                    const SizedBox(width: 10),
-                    Text(_elapsed(since), style: const TextStyle(fontSize: 13, height: 1.3, color: RiftColors.textDim, fontFeatures: [FontFeature.tabularFigures()])),
-                  ],
-                ]),
-                const SizedBox(height: 2),
-                Row(children: [
-                  Container(width: 9, height: 9, decoration: BoxDecoration(color: tint, shape: BoxShape.circle)),
-                  const SizedBox(width: 9),
-                  Expanded(child: Text(s.status, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18, height: 1.3, fontWeight: FontWeight.w600, color: tint))),
-                ]),
-                const SizedBox(height: 7),
-                Expanded(
-                  child: LayoutBuilder(builder: (context, box) {
-                    final textWidth = box.maxWidth - (s.image == null ? 0 : _Thumbnail.maxWidth + 10);
-                    final step = s.step == null ? null : _StepLayout.fit(context, s.step!, box.biggest, _Message.linesOf(context, s.text, textWidth), hasImage: s.image != null);
-                    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Expanded(
-                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Expanded(
-                            // A new message fades in, so it's noticed.
-                            child: TweenAnimationBuilder<double>(
-                              key: ValueKey(s.message),
-                              tween: Tween(begin: 0.1, end: 1),
-                              duration: const Duration(milliseconds: 300),
-                              builder: (_, v, child) => Opacity(opacity: v, child: child),
-                              child: _Message(text: s.text, fromStart: s.fromStart),
-                            ),
-                          ),
-                          if (s.image != null) ...[const SizedBox(width: 10), _Thumbnail(bytes: widget.image, more: s.moreImages)],
-                        ]),
-                      ),
-                      if (step != null) ...[const SizedBox(height: 8), _StepBox(step: s.step!, layout: step)],
-                    ]);
-                  }),
-                ),
-                if (s.files.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Container(height: 1, color: RiftColors.border),
-                  const SizedBox(height: 6),
-                  for (final f in s.files) _FileRow(f),
-                  if (s.moreFiles > 0)
-                    SizedBox(height: 19, child: Text('+${s.moreFiles} more file${s.moreFiles == 1 ? '' : 's'}', style: const TextStyle(fontSize: 13, height: 1.3, color: RiftColors.textDim))),
-                ],
-              ]),
-            ),
-          ),
-        ),
-      ),
-    );
+  static String elapsed(DateTime since, DateTime now) {
+    final sec = math.max(0, now.difference(since).inSeconds);
+    return sec >= 60 ? '${sec ~/ 60}m ${sec % 60}s' : '${sec}s';
   }
-}
-
-/// The message in whole lines, so none is cut in half: its newest lines, or its start once done.
-class _Message extends StatelessWidget {
-  const _Message({required this.text, required this.fromStart});
-  final String text;
-  final bool fromStart;
-
-  static const _line = 19.5;
-
-  static TextStyle _style(BuildContext context) => DefaultTextStyle.of(context).style.merge(const TextStyle(fontSize: 15, height: _line / 15, color: RiftColors.text));
-
-  static int linesOf(BuildContext context, String text, double width) => text.isEmpty ? 0 : _countLines(context, text, _style(context), width);
 
   @override
-  Widget build(BuildContext context) {
-    if (text.isEmpty) return const SizedBox.expand();
-    final style = _style(context);
-    return LayoutBuilder(builder: (context, box) {
-      final lines = (box.maxHeight / _line).floor().clamp(1, 20);
-      final painter = TextPainter(text: TextSpan(text: text, style: style), textDirection: Directionality.of(context), maxLines: lines)..layout(maxWidth: box.maxWidth);
-      final cut = painter.didExceedMaxLines;
-      painter.dispose();
-      if (cut && fromStart && lines > 1) {
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(text, maxLines: lines - 1, overflow: TextOverflow.ellipsis, style: style),
-          const SizedBox(
-            height: _line,
-            child: Text('Open Rift to read more', style: TextStyle(fontSize: 13, height: _line / 13, fontWeight: FontWeight.w500, color: RiftColors.accentText)),
-          ),
-        ]);
-      }
-      return Align(
-        alignment: Alignment.topLeft,
-        child: SizedBox(
-          height: cut ? lines * _line : null,
-          child: SingleChildScrollView(
-            reverse: !fromStart,
-            physics: const NeverScrollableScrollPhysics(),
-            child: Text(text, style: style),
-          ),
-        ),
-      );
-    });
-  }
-}
-
-int _countLines(BuildContext context, String text, TextStyle style, double width) {
-  final painter = TextPainter(text: TextSpan(text: text, style: style), textDirection: Directionality.of(context), maxLines: 20)..layout(maxWidth: width);
-  final lines = painter.computeLineMetrics().length;
-  painter.dispose();
-  return lines;
-}
-
-/// How much of the step fits. The message keeps three lines (two when crowded); the command comes
-/// first, then its description, the files it names, and more lines of the command.
-class _StepLayout {
-  const _StepLayout(this.lines, this.title, this.files);
-  final int lines;
-  final bool title;
-  final bool files;
-
-  static const pad = 6.0, line = 16.0, row = 17.0;
-
-  static TextStyle style(BuildContext context) =>
-      DefaultTextStyle.of(context).style.merge(const TextStyle(fontFamily: 'monospace', fontSize: 12, height: line / 12, letterSpacing: 0, color: RiftColors.text));
-
-  static _StepLayout? fit(BuildContext context, PipStep step, Size box, int messageLines, {required bool hasImage}) {
-    double room(int most) {
-      final kept = messageLines.clamp(0, most) * _Message._line;
-      return box.height - (hasImage && kept < 60 ? 60 : kept) - 8 - pad * 2;
+  void paint(Canvas canvas, Size _) {
+    /// Draws one line and returns its width; [right] aligns it to end at [x].
+    double put(String text, TextStyle style, double x, double y, double width, {bool right = false}) {
+      final p = _text(text, style, width, lines: 1);
+      final w = p.width;
+      p.paint(canvas, Offset(right ? x - w : x, y));
+      p.dispose();
+      return w;
     }
 
-    var left = room(3);
-    if (left < line) left = room(2);
-    if (left < line) return null;
-    left -= line;
-    final title = step.title.isNotEmpty && left >= row;
-    if (title) left -= row;
-    final files = step.files.isNotEmpty && left >= row;
-    if (files) left -= row;
-    final wanted = _countLines(context, step.detail, style(context), box.width - 16);
-    return _StepLayout((1 + left ~/ line).clamp(1, wanted.clamp(1, 4)), title, files);
-  }
-}
+    /// "+12 −3", ending at [x]; returns where it starts.
+    double counts(int added, int removed, double x, double y) {
+      for (final (n, sign, color) in [(removed, '−', RiftColors.removed), (added, '+', RiftColors.added)]) {
+        if (n > 0) x -= put('$sign$n', _small.copyWith(fontFamily: 'monospace', fontSize: 12, height: row / 12, color: color), x, y, 80, right: true) + 6;
+      }
+      return x;
+    }
 
-class _StepBox extends StatelessWidget {
-  const _StepBox({required this.step, required this.layout});
-  final PipStep step;
-  final _StepLayout layout;
+    const right = 300 - pad, width = 300 - pad * 2;
+    final tint = _tint(s.tone);
+    final since = s.since;
+    // The status first, then the time; the project's name takes what's left.
+    var end = right;
+    if (since != null) end -= put(elapsed(since, now), _small.copyWith(fontFeatures: const [FontFeature.tabularFigures()]), right, 11, 70, right: true) + 8;
+    final status = put(s.status, TextStyle(fontSize: 16, height: 21 / 16, fontWeight: FontWeight.w600, color: tint), pad + 15, 9, end - pad - 15);
+    final room = end - pad - 15 - status - 10;
+    if (room >= 40) put(s.title, _small, end, 11, room, right: true);
+    canvas.drawCircle(const Offset(pad + 4, 19.5), 4, Paint()..color = tint);
+
+    var bottom = size.height - 11;
+    if (s.changes case final c?) {
+      bottom -= row;
+      final x = counts(c.added, c.removed, right, bottom);
+      put(c.names, _small.copyWith(color: RiftColors.text), pad, bottom, x - pad - 4);
+      bottom -= 6;
+      canvas.drawRect(Rect.fromLTWH(pad, bottom, width, 1), Paint()..color = RiftColors.border);
+      bottom -= 6;
+    }
+
+    var body = width;
+    if (s.image != null) {
+      final img = picture;
+      var fit = const Size(56, 56);
+      if (img != null) {
+        final k = math.min(100 / img.width, math.min(150, bottom - top - 3) / img.height);
+        fit = Size(img.width * k, img.height * k);
+      }
+      final box = Rect.fromLTWH(right - fit.width, top + 3, fit.width, fit.height);
+      canvas.save();
+      canvas.clipRRect(RRect.fromRectAndRadius(box, const Radius.circular(6)));
+      canvas.drawRect(box, Paint()..color = RiftColors.panel);
+      if (img != null) canvas.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), box, Paint()..filterQuality = FilterQuality.medium);
+      canvas.restore();
+      if (s.moreImages > 0) {
+        final p = _text('+${s.moreImages}', const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: RiftColors.text), 60);
+        final pill = Rect.fromLTWH(box.right - 14 - p.width, box.bottom - 20, p.width + 10, 16);
+        canvas.drawRRect(RRect.fromRectAndRadius(pill, const Radius.circular(8)), Paint()..color = RiftColors.bg.withValues(alpha: 0.8));
+        p.paint(canvas, Offset(pill.left + 5, pill.center.dy - p.height / 2));
+        p.dispose();
+      }
+      body -= fit.width + 10;
+    }
+
+    var y = top;
+    for (final p in arrange(s, body, bottom - top)) {
+      final r = p.row;
+      if (r == null) {
+        put(p.note, _small.copyWith(color: p.note == _more ? RiftColors.accentText : RiftColors.textDim), pad, y, body);
+      } else {
+        switch (r.kind) {
+          case PipRowKind.message:
+            final latest = identical(r, s.rows[math.max(0, s.latest)]) || r == s.rows[math.max(0, s.latest)];
+            final color = latest ? RiftColors.text.withValues(alpha: fade.value) : RiftColors.textDim;
+            final t = _text(r.text, _message.copyWith(color: color), body, lines: p.tail ? null : p.lines);
+            canvas.save();
+            canvas.clipRect(Rect.fromLTWH(pad, y, body, p.height));
+            t.paint(canvas, Offset(pad, p.tail ? y + p.height - t.height : y));
+            canvas.restore();
+            t.dispose();
+          case PipRowKind.user || PipRowKind.tool:
+            final end = counts(r.added, r.removed, pad + body, y);
+            final label = put(r.label, _small.copyWith(color: r.failed ? RiftColors.error : r.kind == PipRowKind.user ? RiftColors.accentText : RiftColors.textDim), pad, y, 90);
+            final style = r.mono ? _mono.copyWith(height: row / 11.5) : _small;
+            put(r.text, style.copyWith(color: RiftColors.text.withValues(alpha: 0.85)), pad + label + 7, y, end - pad - label - 9);
+          case PipRowKind.step:
+            canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(pad, y, body, p.height), const Radius.circular(7)), Paint()..color = RiftColors.panel);
+            var at = y + inset;
+            if (p.title) {
+              put(r.label, _small.copyWith(color: r.failed ? RiftColors.error : RiftColors.textDim), pad + 8, at, body - 16);
+              at += row;
+            }
+            final t = _text(r.text, r.mono ? _mono : _plainStep, body - 16, lines: p.lines)..paint(canvas, Offset(pad + 8, at));
+            t.dispose();
+            if (p.files) put(r.files, _small.copyWith(color: RiftColors.accentText), pad + 8, at + p.lines * code, body - 16);
+        }
+      }
+      y += p.height + gap;
+    }
+  }
 
   @override
-  Widget build(BuildContext context) {
-    Widget row(String s, Color c) => SizedBox(height: _StepLayout.row, child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, height: 1.25, color: c)));
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: _StepLayout.pad),
-      decoration: BoxDecoration(color: RiftColors.panel, borderRadius: BorderRadius.circular(7)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (layout.title) row(step.title, RiftColors.textDim),
-        SizedBox(height: layout.lines * _StepLayout.line, child: Text(step.detail, maxLines: layout.lines, overflow: TextOverflow.ellipsis, style: _StepLayout.style(context))),
-        if (layout.files) row(step.files, RiftColors.accentText),
-      ]),
-    );
-  }
-}
-
-/// The newest image, beside the message; an empty box until it's loaded, so the text doesn't jump.
-class _Thumbnail extends StatelessWidget {
-  const _Thumbnail({required this.bytes, required this.more});
-  final Uint8List? bytes;
-  final int more;
-
-  static const maxWidth = 104.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final bytes = this.bytes;
-    const empty = SizedBox(width: 60, height: 60, child: ColoredBox(color: RiftColors.panel));
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: maxWidth),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: Stack(children: [
-          bytes == null
-              ? empty
-              : Image.memory(bytes, cacheHeight: 456, fit: BoxFit.contain, gaplessPlayback: true, frameBuilder: (_, child, frame, _) => frame == null ? empty : child, errorBuilder: (_, _, _) => empty),
-          if (more > 0)
-            Positioned(
-              right: 4,
-              bottom: 4,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(color: RiftColors.bg.withValues(alpha: 0.8), borderRadius: BorderRadius.circular(8)),
-                child: Text('+$more', style: const TextStyle(fontSize: 11, height: 1.3, fontWeight: FontWeight.w600, color: RiftColors.text)),
-              ),
-            ),
-        ]),
-      ),
-    );
-  }
-}
-
-class _FileRow extends StatelessWidget {
-  const _FileRow(this.file);
-  final PipFile file;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget count(String s, Color c) => Padding(padding: const EdgeInsets.only(left: 7), child: Text(s, style: TextStyle(fontSize: 13, height: 1.3, fontFamily: 'monospace', color: c)));
-    return SizedBox(
-      height: 19,
-      child: Row(children: [
-        Expanded(child: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, height: 1.3, fontWeight: FontWeight.w500, color: RiftColors.text))),
-        if (file.added > 0) count('+${file.added}', RiftColors.added),
-        if (file.removed > 0) count('−${file.removed}', RiftColors.removed),
-      ]),
-    );
-  }
+  bool shouldRepaint(PipPainter old) => old.s != s || old.picture != picture || old.now != now;
 }
 
 /// Swaps Rift for [PipView] while it's in Android's floating window. The app stays mounted at its

@@ -482,6 +482,9 @@ class _ChangedFiles extends StatelessWidget {
       );
 }
 
+/// What a command does to the files it names: `Edit`, `Read`, or just `Bash`.
+String bashLabel(ChatItem it, {required bool hasFiles}) => it.files.isNotEmpty || (hasFiles && _writesFiles(it)) ? 'Edit' : hasFiles ? 'Read' : 'Bash';
+
 /// File icon and name with its folder dimmed; tap to preview.
 class _FileName extends StatelessWidget {
   const _FileName({required this.path, required this.onTap, this.showDir = true, this.suffix, this.deleted = false});
@@ -557,7 +560,7 @@ class _ToolRowState extends State<_ToolRow> {
     final readLine = (it.data['offset'] as num?)?.toInt();
     final readLimit = (it.data['limit'] as num?)?.toInt();
     final range = it.text == 'Read' && readLimit != null && readLimit > 0 ? 'lines ${readLine ?? 1}-${(readLine ?? 1) + readLimit - 1}' : null;
-    final label = isBash ? (changed.isNotEmpty || (files.isNotEmpty && _writesFiles(it)) ? 'Edit' : files.isNotEmpty ? 'Read' : 'Bash') : toolLabel(it.text);
+    final label = isBash ? bashLabel(it, hasFiles: files.isNotEmpty) : toolLabel(it.text);
     void openFile() {
       final added = patch?.addedLines ?? const <int>{};
       final first = added.isEmpty ? null : added.reduce((a, b) => a < b ? a : b);

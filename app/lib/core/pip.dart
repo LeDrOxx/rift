@@ -16,60 +16,84 @@ import 'storage.dart';
 
 enum PipTone { working, waiting, done, error, offline }
 
-/// What a tool is doing: a command with its description and the files it names, a search, a web page.
-typedef PipStep = ({String title, String detail, String files});
-typedef PipFile = ({String name, int added, int removed});
+enum PipRowKind { user, message, tool, step }
 
-/// What the floating window shows.
+/// One line of the chat, in short. `step` is what Claude is on right now (or asks to do), in detail:
+/// [label] is its title, [files] the files a command names. [mono] is for commands.
+typedef PipRow = ({PipRowKind kind, String label, String text, String files, int added, int removed, bool mono, bool failed});
+
+PipRow pipRow(PipRowKind kind, String text, {String label = '', String files = '', int added = 0, int removed = 0, bool mono = false, bool failed = false}) =>
+    (kind: kind, label: label, text: text, files: files, added: added, removed: removed, mono: mono, failed: failed);
+
+/// All files changed in this turn, on one line.
+typedef PipChanges = ({String names, int added, int removed});
+
+/// What the floating window shows: this turn of the chat in short.
 @immutable
 class PipSnapshot {
-  const PipSnapshot({required this.title, required this.status, required this.tone, this.text = '', this.message = -1, this.fromStart = false, this.files = const [], this.moreFiles = 0, this.image, this.moreImages = 0, this.step, this.since});
+  const PipSnapshot({
+    required this.title, required this.status, required this.tone, this.rows = const [], this.latest = -1, this.hidden = 0,
+    this.message = -1, this.fromStart = false, this.changes, this.image, this.moreImages = 0, this.since,
+  });
   final String title;
   final String status;
-  final String text;
-  /// Tells one message from the next.
+  final PipTone tone;
+
+  /// Oldest first.
+  final List<PipRow> rows;
+
+  /// Claude's newest message in [rows], or -1. It always stays in view.
+  final int latest;
+
+  /// Steps left out right after it.
+  final int hidden;
+
+  /// Tells one newest message from the next.
   final int message;
 
-  /// Show the start of [text] rather than its end.
+  /// Claude is done: when the message is too long, show its start and say there's more.
   final bool fromStart;
-
-  /// The latest changed files, and how many more there are.
-  final List<PipFile> files;
-  final int moreFiles;
+  final PipChanges? changes;
 
   /// The newest image a tool returned (its attachment ref), and how many more there are.
   final String? image;
   final int moreImages;
-  final PipStep? step;
-  final PipTone tone;
   final DateTime? since;
 
-  Map<String, Object?> toJson() => {'title': title, 'status': status, 'text': text,
+  Map<String, Object?> toJson() => {
+        'title': title,
+        'status': status,
+        'tone': tone.name,
+        'rows': [
+          for (final r in rows)
+            {'kind': r.kind.name, 'label': r.label, 'text': r.text, 'files': r.files, 'added': r.added, 'removed': r.removed, 'mono': r.mono, 'failed': r.failed},
+        ],
+        'latest': latest,
+        'hidden': hidden,
         'message': message,
         'fromStart': fromStart,
-        'files': [for (final f in files) {'name': f.name, 'added': f.added, 'removed': f.removed}],
-        'moreFiles': moreFiles,
+        'changes': changes == null ? null : {'names': changes!.names, 'added': changes!.added, 'removed': changes!.removed},
         'image': image,
         'moreImages': moreImages,
-        'step': step == null ? null : {'title': step!.title, 'detail': step!.detail, 'files': step!.files},
-        'tone': tone.name, 'since': since?.millisecondsSinceEpoch};
+        'since': since?.millisecondsSinceEpoch,
+      };
 
   @override
   bool operator ==(Object other) =>
-      other is PipSnapshot && other.title == title && other.status == status && other.text == text && other.tone == tone && other.since == since &&
-      other.message == message && other.fromStart == fromStart && other.moreFiles == moreFiles && other.image == image && other.moreImages == moreImages && other.step == step && listEquals(other.files, files);
+      other is PipSnapshot && other.title == title && other.status == status && other.tone == tone && listEquals(other.rows, rows) &&
+      other.latest == latest && other.hidden == hidden && other.message == message && other.fromStart == fromStart && other.changes == changes &&
+      other.image == image && other.moreImages == moreImages && other.since == since;
   @override
-  int get hashCode => Object.hash(title, status, text, tone, since, message, fromStart, moreFiles, image, moreImages, step, Object.hashAll(files));
+  int get hashCode => Object.hash(title, status, tone, Object.hashAll(rows), latest, hidden, message, fromStart, changes, image, moreImages, since);
 }
 
 /// At least this much of a long message is sent, which more than fills the window.
-const _minText = 500;
+const _minText = 600;
 const _cutStep = 1000;
-const _maxFiles = 2;
+const _maxAfter = 14, _maxBefore = 10;
 
 /// With the app lock on ([locked]) only a generic status shows: the window is visible to anyone
-/// holding the phone.
-/// Images in [broken] couldn't be loaded and are left out.
+/// holding the phone. Images in [broken] couldn't be loaded and are left out.
 PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> broken = const {}}) {
   final end = c.items.reversed.where((i) => i.kind == ItemKind.result || i.kind == ItemKind.error || i.kind == ItemKind.user).firstOrNull;
   final (status, tone) = !c.client.connected
@@ -81,55 +105,150 @@ PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> bro
               : end?.kind == ItemKind.error || (end?.kind == ItemKind.result && end?.data['isError'] == true)
                   ? ('Stopped', PipTone.error)
                   : ('Done', PipTone.done);
-  final ended = !c.busy;
-  final (text, message) = locked ? ('', -1) : _latestReply(c, fromStart: ended);
-  final files = locked ? const <PipFile>[] : _changedFiles(c);
-  final images = locked ? const <String>[] : _images(c).where((r) => !broken.contains(r)).toList();
+  final since = tone == PipTone.working ? c.busySince : null;
+  if (locked) return PipSnapshot(title: 'Claude', status: status, tone: tone, since: since);
+
+  final rows = <PipRow>[];
+  var latest = -1, message = -1;
+  final from = c.items.lastIndexWhere((i) => i.kind == ItemKind.user);
+  for (var i = from < 0 ? 0 : from; i < c.items.length; i++) {
+    final it = c.items[i];
+    switch (it.kind) {
+      case ItemKind.user when it.text.trim().isNotEmpty:
+        rows.add(pipRow(PipRowKind.user, _line(it.text), label: 'You'));
+      case ItemKind.assistant when it.text.trim().isNotEmpty:
+        latest = rows.length;
+        message = i;
+        rows.add(pipRow(PipRowKind.message, it.text));
+      case ItemKind.tool:
+        final step = i == c.items.length - 1 && c.busy ? _step(it, c) : null;
+        rows.add(step ?? _toolRow(it, c));
+      case ItemKind.error:
+        rows.add(pipRow(PipRowKind.tool, _line(it.text), label: 'Error', failed: true));
+      default:
+    }
+  }
+  if (c.state == 'waiting') {
+    if (_asked(c) case final ask?) rows.add(ask);
+  }
+  final streaming = c.busy && latest == rows.length - 1;
+  for (final (i, r) in rows.indexed) {
+    if (r.kind == PipRowKind.message) rows[i] = pipRow(r.kind, i == latest ? _cut(_plain(r.text), end: streaming) : _clip(_plain(r.text), 160));
+  }
+  final hidden = rows.length - latest - 1 - _maxAfter;
+  if (hidden > 0) rows.removeRange(latest + 1, latest + 1 + hidden);
+  final extra = latest - _maxBefore;
+  if (extra > 0) {
+    rows.removeRange(0, extra);
+    latest -= extra;
+  }
+
+  final images = _images(c).where((r) => !broken.contains(r)).toList();
   return PipSnapshot(
-    title: locked || c.general ? 'Claude' : baseName(c.project),
+    title: c.general ? 'Claude' : baseName(c.project),
     status: status,
     tone: tone,
-    text: text,
+    rows: rows,
+    latest: latest,
+    hidden: hidden > 0 ? hidden : 0,
     message: message,
-    fromStart: ended,
-    files: files.take(_maxFiles).toList(),
-    moreFiles: files.length > _maxFiles ? files.length - _maxFiles : 0,
+    fromStart: !c.busy,
+    changes: _changes(c),
     image: images.lastOrNull,
     moreImages: images.isEmpty ? 0 : images.length - 1,
-    step: locked || ended ? null : _currentStep(c),
-    since: tone == PipTone.working ? c.busySince : null,
+    since: since,
   );
 }
 
-/// Claude's newest message in this turn as plain text, and its number (so a new one can fade in).
-/// While Claude works only the end matters; once done, the start, where the answer usually is.
-(String, int) _latestReply(ChatController c, {required bool fromStart}) {
-  for (var i = c.items.length - 1; i >= 0; i--) {
-    final it = c.items[i];
-    if (it.kind == ItemKind.user) break;
-    if (it.kind != ItemKind.assistant || it.text.trim().isEmpty) continue;
-    final text = plainMessage(it.text).replaceAll(RegExp(r'\n{2,}'), '\n');
-    // Whole words only (this also keeps emoji in one piece).
-    if (fromStart) {
-      if (text.length <= _minText) return (text, i);
-      final space = text.lastIndexOf(RegExp(r'\s'), _minText);
-      return ('${text.substring(0, space > 0 ? space : _minText)}…', i);
-    }
-    // Cut in big steps: moving the cut with every word would wrap all the lines anew.
-    final cut = (text.length - _minText) ~/ _cutStep * _cutStep;
-    if (cut <= 0) return (text, i);
-    final space = text.indexOf(RegExp(r'\s'), cut);
-    return ('…${text.substring(space < 0 ? cut : space + 1)}', i);
+String _plain(String markdown) => plainMessage(markdown).replaceAll(RegExp(r'\n{2,}'), '\n');
+
+String _clip(String s, int max) => s.runes.length <= max ? s : '${String.fromCharCodes(s.runes.take(max))}…';
+
+String _line(String s) => _clip(s.replaceAll(RegExp(r'\s+'), ' ').trim(), 120);
+
+/// While Claude writes only the [end] of a long message matters, else its start. Whole words only
+/// (this also keeps emoji in one piece).
+String _cut(String text, {required bool end}) {
+  if (!end) {
+    if (text.length <= _minText) return text;
+    final space = text.lastIndexOf(RegExp(r'\s'), _minText);
+    return '${text.substring(0, space > 0 ? space : _minText)}…';
   }
-  return ('', -1);
+  // Cut in big steps: moving the cut with every word would wrap all the lines anew.
+  final cut = (text.length - _minText) ~/ _cutStep * _cutStep;
+  if (cut <= 0) return text;
+  final space = text.indexOf(RegExp(r'\s'), cut);
+  return '…${text.substring(space < 0 ? cut : space + 1)}';
+}
+
+/// A command without the leading `cd …`: where it runs matters less than what runs.
+String _command(ChatItem it) => '${it.data['command'] ?? ''}'.trim().replaceFirst(RegExp(r'^cd\s+("[^"]*"|\S+?)\s*(&&|;|\n)\s*'), '');
+
+/// A step as one line, like its row in the chat.
+PipRow _toolRow(ChatItem it, ChatController c) {
+  final patch = it.patch;
+  if (patch != null) return pipRow(PipRowKind.tool, baseName(patch.path), label: toolLabel(it.text), added: it.isError ? 0 : patch.added, removed: it.isError ? 0 : patch.removed, failed: it.isError);
+  if (it.text == 'Bash') {
+    final desc = '${it.data['description'] ?? ''}'.trim();
+    return pipRow(
+      PipRowKind.tool, _line(desc.isNotEmpty ? desc : _command(it)),
+      label: bashLabel(it, hasFiles: commandFiles(it, c).isNotEmpty),
+      added: it.files.fold(0, (a, f) => a + f.added), removed: it.files.fold(0, (a, f) => a + f.removed),
+      mono: desc.isEmpty, failed: it.isError,
+    );
+  }
+  var text = it.text == 'Read' && it.data['file_path'] is String ? baseName(it.data['file_path'] as String) : toolSummary(it.text, it.data);
+  if (it.text == 'TodoWrite' && it.data['todos'] is List) {
+    final todos = (it.data['todos'] as List).whereType<Map>().toList();
+    final now = todos.where((t) => t['status'] == 'in_progress').firstOrNull;
+    text = '${todos.where((t) => t['status'] == 'completed').length}/${todos.length}${now == null ? '' : ' · ${now['content']}'}';
+  }
+  // A subagent at work: what it's on.
+  final child = it.done ? null : it.children.lastOrNull;
+  if (child != null) {
+    final sub = _toolRow(child, c);
+    text = '$text · ${sub.label} ${sub.text}';
+  }
+  return pipRow(PipRowKind.tool, _line(text), label: toolLabel(it.text), failed: it.isError);
+}
+
+/// The step Claude is on, in detail, or null when one line says it all. It stays until the next one,
+/// so quick steps don't flicker.
+PipRow? _step(ChatItem it, ChatController c, {bool asking = false}) {
+  final bash = it.text == 'Bash';
+  if (!bash && !asking) return null;
+  final text = bash ? _command(it) : toolSummary(it.text, it.data).trim();
+  if (text.isEmpty) return null;
+  final names = bash ? {for (final f in commandFiles(it, c)) baseName(f)} : const <String>{};
+  return pipRow(
+    PipRowKind.step, _clip(bash ? '\$ $text' : text, 300),
+    label: bash ? _line('${it.data['description'] ?? ''}') : toolLabel(it.text),
+    files: [...names.take(3), if (names.length > 3) '+${names.length - 3}'].join(', '),
+    mono: bash, failed: it.isError,
+  );
+}
+
+/// What Claude waits for: the tool it wants to use, or its question.
+PipRow? _asked(ChatController c) {
+  final it = c.items.reversed.where((i) => (i.kind == ItemKind.permission || i.kind == ItemKind.question) && i.resolution == null).firstOrNull;
+  if (it == null) return null;
+  if (it.kind == ItemKind.question) {
+    final q = (it.data['questions'] as List?)?.whereType<Map>().firstOrNull?['question'];
+    return q == null ? null : pipRow(PipRowKind.step, _clip('$q'.trim(), 300), label: 'Question');
+  }
+  final input = it.data['input'];
+  return input is Map ? _step(ChatItem(ItemKind.tool, text: it.text, data: Map<String, dynamic>.from(input)), c, asking: true) : null;
 }
 
 /// Files changed in this turn, the latest first; several edits to one file are added up.
-List<PipFile> _changedFiles(ChatController c) {
-  final out = <String, PipFile>{};
+PipChanges? _changes(ChatController c) {
+  final names = <String>{};
+  var added = 0, removed = 0;
   void add(FilePatch p) {
-    final old = out.remove(p.path);
-    out[p.path] = (name: baseName(p.path), added: p.added + (old?.added ?? 0), removed: p.removed + (old?.removed ?? 0));
+    names.remove(p.path);
+    names.add(p.path);
+    added += p.added;
+    removed += p.removed;
   }
 
   void tool(ChatItem it) {
@@ -140,39 +259,9 @@ List<PipFile> _changedFiles(ChatController c) {
   }
 
   _turnTools(c).forEach(tool);
-  return out.values.toList().reversed.toList();
-}
-
-/// The step Claude is on, or asks to take. It stays until the next one, so quick steps don't flicker.
-/// Null when the status says it all already ("Editing main.dart").
-PipStep? _currentStep(ChatController c) {
-  if (c.state == 'waiting') {
-    final ask = c.items.reversed.where((i) => i.kind == ItemKind.permission && i.resolution == null).firstOrNull;
-    final input = ask?.data['input'];
-    if (ask == null || input is! Map) return null;
-    return _step(ChatItem(ItemKind.tool, text: ask.text, data: Map<String, dynamic>.from(input)), c, asking: true);
-  }
-  final last = c.items.lastOrNull;
-  return last?.kind == ItemKind.tool ? _step(last!, c) : null;
-}
-
-const _saidByStatus = {'Read', 'Edit', 'MultiEdit', 'NotebookEdit', 'Write'};
-const _maxDetail = 300;
-
-PipStep? _step(ChatItem it, ChatController c, {bool asking = false}) {
-  final bash = it.text == 'Bash';
-  if (const {'TodoWrite', 'AskUserQuestion', 'ExitPlanMode'}.contains(it.text) || (!asking && _saidByStatus.contains(it.text))) return null;
-  var detail = toolSummary(it.text, it.data).trim();
-  // Where it runs matters less than what runs.
-  if (bash) detail = detail.replaceFirst(RegExp(r'^cd\s+("[^"]*"|\S+?)\s*(&&|;|\n)\s*'), '');
-  if (detail.isEmpty) return null;
-  if (detail.length > _maxDetail) detail = '${String.fromCharCodes(detail.runes.take(_maxDetail))}…';
-  final names = bash ? {for (final f in commandFiles(it, c)) baseName(f)} : const <String>{};
-  return (
-    title: bash ? '${it.data['description'] ?? ''}'.trim() : toolLabel(it.text),
-    detail: bash ? '\$ $detail' : detail,
-    files: [...names.take(3), if (names.length > 3) '+${names.length - 3}'].join(', '),
-  );
+  if (names.isEmpty) return null;
+  final list = names.toList().reversed.take(6).map(baseName).join(', ');
+  return (names: names.length == 1 ? list : '${names.length} files · $list', added: added, removed: removed);
 }
 
 Iterable<ChatItem> _turnTools(ChatController c) => c.items.skip(c.items.lastIndexWhere((i) => i.kind == ItemKind.user) + 1).where((i) => i.kind == ItemKind.tool);

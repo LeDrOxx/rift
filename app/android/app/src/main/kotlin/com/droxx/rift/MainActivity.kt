@@ -129,7 +129,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder().setAspectRatio(Rational(75, 56)).apply {
+    private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder().setAspectRatio(Rational(6, 5)).apply {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             setAutoEnterEnabled(pipArmed)
             setSeamlessResizeEnabled(false)
