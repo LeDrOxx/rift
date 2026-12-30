@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -7,8 +8,11 @@ import '../../core/theme.dart';
 
 /// Rift inside Android's floating window. Same layout as `ChatPipFrame` in `ChatPip.swift` (iOS).
 class PipView extends StatefulWidget {
-  const PipView({super.key, required this.snapshot});
+  const PipView({super.key, required this.snapshot, this.image});
   final PipSnapshot? snapshot;
+
+  /// The snapshot's image, once loaded.
+  final Uint8List? image;
   @override
   State<PipView> createState() => _PipViewState();
 }
@@ -74,13 +78,18 @@ class _PipViewState extends State<PipView> {
                 const SizedBox(height: 7),
                 Expanded(
                   // A new message fades in, so it's noticed.
-                  child: TweenAnimationBuilder<double>(
-                    key: ValueKey(s.message),
-                    tween: Tween(begin: 0.1, end: 1),
-                    duration: const Duration(milliseconds: 300),
-                    builder: (_, v, child) => Opacity(opacity: v, child: child),
-                    child: _Message(text: s.text, fromStart: s.fromStart),
-                  ),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(
+                      child: TweenAnimationBuilder<double>(
+                        key: ValueKey(s.message),
+                        tween: Tween(begin: 0.1, end: 1),
+                        duration: const Duration(milliseconds: 300),
+                        builder: (_, v, child) => Opacity(opacity: v, child: child),
+                        child: _Message(text: s.text, fromStart: s.fromStart),
+                      ),
+                    ),
+                    if (s.image != null) ...[const SizedBox(width: 10), _Thumbnail(bytes: widget.image, more: s.moreImages)],
+                  ]),
                 ),
                 if (s.files.isNotEmpty) ...[
                   const SizedBox(height: 6),
@@ -140,6 +149,40 @@ class _Message extends StatelessWidget {
   }
 }
 
+/// The newest image, beside the message; an empty box until it's loaded, so the text doesn't jump.
+class _Thumbnail extends StatelessWidget {
+  const _Thumbnail({required this.bytes, required this.more});
+  final Uint8List? bytes;
+  final int more;
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = this.bytes;
+    const empty = SizedBox(width: 60, height: 60, child: ColoredBox(color: RiftColors.panel));
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 104),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: Stack(children: [
+          bytes == null
+              ? empty
+              : Image.memory(bytes, cacheHeight: 456, fit: BoxFit.contain, gaplessPlayback: true, frameBuilder: (_, child, frame, _) => frame == null ? empty : child, errorBuilder: (_, _, _) => empty),
+          if (more > 0)
+            Positioned(
+              right: 4,
+              bottom: 4,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(color: RiftColors.bg.withValues(alpha: 0.8), borderRadius: BorderRadius.circular(8)),
+                child: Text('+$more', style: const TextStyle(fontSize: 11, height: 1.3, fontWeight: FontWeight.w600, color: RiftColors.text)),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
 class _FileRow extends StatelessWidget {
   const _FileRow(this.file);
   final PipFile file;
@@ -196,7 +239,14 @@ class _PipHostState extends State<PipHost> {
               ),
             ),
           ),
-          if (small) ValueListenableBuilder(valueListenable: pip.snapshot, builder: (_, s, _) => PipView(snapshot: s)),
+          if (small)
+            ListenableBuilder(
+              listenable: Listenable.merge([pip.snapshot, pip.image]),
+              builder: (_, _) {
+                final s = pip.snapshot.value, image = pip.image.value;
+                return PipView(snapshot: s, image: image != null && image.ref == s?.image ? image.bytes : null);
+              },
+            ),
         ]);
       },
     );

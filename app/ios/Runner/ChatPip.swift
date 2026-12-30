@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import Flutter
+import ImageIO
 import UIKit
 
 /// The floating chat window. iOS only floats video, so the chat's status and latest text are drawn
@@ -16,6 +17,8 @@ final class ChatPip: NSObject {
     var fromStart = false
     var files: [File] = []
     var moreFiles = 0
+    var image: String?
+    var moreImages = 0
 
     struct File: Equatable {
       let name: String
@@ -34,6 +37,8 @@ final class ChatPip: NSObject {
       files = (args["files"] as? [[String: Any]] ?? []).map {
         File(name: $0["name"] as? String ?? "", added: $0["added"] as? Int ?? 0, removed: $0["removed"] as? Int ?? 0)
       }
+      image = args["image"] as? String
+      moreImages = args["moreImages"] as? Int ?? 0
       moreFiles = args["moreFiles"] as? Int ?? 0
       since = (args["since"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
     }
@@ -48,6 +53,7 @@ final class ChatPip: NSObject {
   private var clock: Timer?
   private var fade: Timer?
   private var textAlpha: CGFloat = 1
+  private var thumbnail: (ref: String, image: UIImage)?
   private var savedAudio: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
 
   init(channel: FlutterMethodChannel) {
@@ -75,6 +81,17 @@ final class ChatPip: NSObject {
       content = next
       if newMessage && active { fadeIn() } else { draw() }
       result(nil)
+    case "image":
+      result(nil)
+      guard let args = call.arguments as? [String: Any], let ref = args["ref"] as? String, let data = (args["bytes"] as? FlutterStandardTypedData)?.data else { return }
+      DispatchQueue.global(qos: .userInitiated).async {
+        guard let image = ChatPipFrame.thumbnail(data) else { return }
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.content.image == ref else { return }
+          self.thumbnail = (ref, image)
+          self.draw()
+        }
+      }
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -170,7 +187,7 @@ final class ChatPip: NSObject {
   }
 
   private func draw() {
-    guard let layer, let frame = ChatPipFrame.sample(content, textAlpha: textAlpha) else { return }
+    guard let layer, let frame = ChatPipFrame.sample(content, textAlpha: textAlpha, thumbnail: thumbnail?.ref == content.image ? thumbnail?.image : nil) else { return }
     if #available(iOS 17.0, *) {
       let renderer = layer.sampleBufferRenderer
       if renderer.status == .failed || renderer.requiresFlushToResumeDecoding { renderer.flush() }
@@ -250,7 +267,17 @@ enum ChatPipFrame {
     return s >= 60 ? "\(s / 60)m \(s % 60)s" : "\(s)s"
   }
 
-  static func pixels(_ c: ChatPip.Content, textAlpha: CGFloat = 1) -> CVPixelBuffer? {
+  /// Small enough for the window, decoded without the GPU.
+  static func thumbnail(_ data: Data) -> UIImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: 456,
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+  }
+
+  static func pixels(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil) -> CVPixelBuffer? {
     let w = Int(size.width * scale), h = Int(size.height * scale)
     var out: CVPixelBuffer?
     let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary
@@ -266,11 +293,11 @@ enum ChatPipFrame {
     ctx.scaleBy(x: scale, y: -scale)
     UIGraphicsPushContext(ctx)
     defer { UIGraphicsPopContext() }
-    paint(c, ctx, textAlpha)
+    paint(c, ctx, textAlpha, thumbnail)
     return buffer
   }
 
-  private static func paint(_ c: ChatPip.Content, _ ctx: CGContext, _ textAlpha: CGFloat) {
+  private static func paint(_ c: ChatPip.Content, _ ctx: CGContext, _ textAlpha: CGFloat, _ thumbnail: UIImage?) {
     rgb(0x16161A).setFill()
     ctx.fill(CGRect(origin: .zero, size: size))
     let width = size.width - pad * 2
@@ -321,6 +348,33 @@ enum ChatPipFrame {
       bottom -= 6
     }
 
+    let top: CGFloat = 59
+    var textWidth = width
+    if c.image != nil {
+      // Beside the message; an empty box until it's loaded, so the text doesn't jump.
+      var fit = CGSize(width: 60, height: 60)
+      if let thumbnail, thumbnail.size.width > 0, thumbnail.size.height > 0 {
+        let k = min(104 / thumbnail.size.width, (bottom - top - 3) / thumbnail.size.height)
+        fit = CGSize(width: thumbnail.size.width * k, height: thumbnail.size.height * k)
+      }
+      let rect = CGRect(origin: CGPoint(x: size.width - pad - fit.width, y: top + 3), size: fit)
+      ctx.saveGState()
+      UIBezierPath(roundedRect: rect, cornerRadius: 6).addClip()
+      rgb(0x25252B).setFill()
+      ctx.fill(rect)
+      thumbnail?.draw(in: rect)
+      ctx.restoreGState()
+      if c.moreImages > 0 {
+        let s = "+\(c.moreImages)", font = UIFont.systemFont(ofSize: 11, weight: .semibold)
+        let w = ceil((s as NSString).size(withAttributes: [.font: font]).width) + 10
+        let pill = CGRect(x: rect.maxX - 4 - w, y: rect.maxY - 20, width: w, height: 16)
+        rgb(0x16161A).withAlphaComponent(0.8).setFill()
+        UIBezierPath(roundedRect: pill, cornerRadius: 8).fill()
+        put(s, font, rgb(0xECEAF2), CGRect(x: pill.minX + 5, y: pill.minY + 1, width: w, height: 14))
+      }
+      textWidth -= fit.width + 10
+    }
+
     guard !c.text.isEmpty else { return }
     let wrap = NSMutableParagraphStyle()
     wrap.minimumLineHeight = lineHeight
@@ -329,16 +383,15 @@ enum ChatPipFrame {
       .font: UIFont.systemFont(ofSize: 15), .foregroundColor: rgb(0xECEAF2).withAlphaComponent(textAlpha), .paragraphStyle: wrap,
     ])
     let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
-    let total = (text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: options, context: nil).height / lineHeight).rounded()
+    let total = (text.boundingRect(with: CGSize(width: textWidth, height: .greatestFiniteMagnitude), options: options, context: nil).height / lineHeight).rounded()
     // Whole lines, so none is cut in half.
-    let top: CGFloat = 59
     var lines = max(1, ((bottom - top) / lineHeight).rounded(.down))
     let cut = total > lines
     if cut && c.fromStart {
       lines -= 1
-      put("Open Rift to read more", .systemFont(ofSize: 13, weight: .medium), rgb(0xA9ACE6), CGRect(x: pad, y: top + lines * lineHeight + 2, width: width, height: 18))
+      put("Open Rift to read more", .systemFont(ofSize: 13, weight: .medium), rgb(0xA9ACE6), CGRect(x: pad, y: top + lines * lineHeight + 2, width: textWidth, height: 18))
     }
-    let box = CGRect(x: pad, y: top, width: width, height: lines * lineHeight)
+    let box = CGRect(x: pad, y: top, width: textWidth, height: lines * lineHeight)
     ctx.saveGState()
     ctx.clip(to: box)
     if cut && c.fromStart {
@@ -346,13 +399,13 @@ enum ChatPipFrame {
     } else {
       // While Claude writes, the newest lines matter: the oldest run off the top.
       let height = total * lineHeight
-      text.draw(with: CGRect(x: box.minX, y: cut ? box.maxY - height : box.minY, width: width, height: height), options: options, context: nil)
+      text.draw(with: CGRect(x: box.minX, y: cut ? box.maxY - height : box.minY, width: textWidth, height: height), options: options, context: nil)
     }
     ctx.restoreGState()
   }
 
-  static func sample(_ c: ChatPip.Content, textAlpha: CGFloat = 1) -> CMSampleBuffer? {
-    guard let buffer = pixels(c, textAlpha: textAlpha) else { return nil }
+  static func sample(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil) -> CMSampleBuffer? {
+    guard let buffer = pixels(c, textAlpha: textAlpha, thumbnail: thumbnail) else { return nil }
     var format: CMVideoFormatDescription?
     CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer, formatDescriptionOut: &format)
     guard let format else { return nil }

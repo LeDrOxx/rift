@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +17,21 @@ ChatController chat({String state = 'running', bool online = true}) {
 }
 
 FilePatch patch(String path, int added, int removed) => FilePatch.fromJson({'path': path, 'added': added, 'removed': removed, 'hunks': []});
+
+class ImageChat extends ChatController {
+  ImageChat(RiftClient client) : super(client, 's1', project: '/code/shop');
+  final asked = <String>[];
+  @override
+  Future<Uint8List> attachmentBytes(String ref) async {
+    asked.add(ref);
+    if (ref == 'bad') throw Exception('gone');
+    return png;
+  }
+}
+
+final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+
+ChatItem shot(String ref) => ChatItem(ItemKind.tool, text: 'Read')..images = [{'ref': ref, 'kind': 'image'}];
 
 void main() {
   final calls = <MethodCall>[];
@@ -95,6 +112,23 @@ void main() {
     expect(s.moreFiles, 1);
   });
 
+  testWidgets('the newest image is loaded once; one that fails is left out', (t) async {
+    await pip.init();
+    final c = ImageChat(RiftClient(host: 'localhost', token: 't')..state = ConnState.connected)..state = 'running';
+    c.items.addAll([shot('old'), ChatItem(ItemKind.user, text: 'go'), shot('a'), shot('b')]);
+    expect(pipSnapshot(c, locked: true).image, null);
+    pip.attach(c);
+    await t.pump(const Duration(seconds: 1));
+    expect((pip.snapshot.value!.image, pip.snapshot.value!.moreImages, pip.image.value!.ref), ('b', 1, 'b'));
+    c.items.add(shot('bad'));
+    c.notifyListeners();
+    await t.pump(const Duration(milliseconds: 260));
+    await t.pump(const Duration(milliseconds: 260));
+    expect(pip.snapshot.value!.image, 'b');
+    expect(c.asked, ['b', 'bad']);
+    await t.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('armed only while working, updates are throttled', (t) async {
     await pip.init();
     final c = chat(state: 'idle');
@@ -151,15 +185,16 @@ void main() {
     t.view.devicePixelRatio = 1;
     PipSnapshot snap({required bool done, int more = 2}) => PipSnapshot(
           title: 'shop' * 30, status: 'Editing a_very_long_name.dart' * 3, tone: PipTone.working, text: 'word ' * 200, since: DateTime.now(), fromStart: done,
-          files: [(name: 'long_name' * 9, added: 1234, removed: 567), (name: 'b.dart', added: 1, removed: 0)], moreFiles: more,
+          files: [(name: 'long_name' * 9, added: 1234, removed: 567), (name: 'b.dart', added: 1, removed: 0)], moreFiles: more, image: 'a', moreImages: 3,
         );
     for (final size in const [Size(150, 112), Size(240, 179), Size(420, 314)]) {
       t.view.physicalSize = size;
       for (final done in [false, true]) {
-        await t.pumpWidget(MaterialApp(home: PipView(snapshot: snap(done: done))));
+        await t.pumpWidget(MaterialApp(home: PipView(snapshot: snap(done: done), image: done ? png : null)));
         await t.pump(const Duration(milliseconds: 400));
         expect(t.takeException(), isNull);
         expect(find.text('b.dart'), findsOneWidget);
+        expect(find.text('+3'), findsOneWidget);
         expect(find.text('+2 more files'), findsOneWidget);
         expect(find.text('Open Rift to read more'), done ? findsOneWidget : findsNothing);
       }
