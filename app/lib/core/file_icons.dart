@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -12,16 +13,23 @@ import 'theme.dart';
 /// VS Code and JetBrains chats show.
 sealed class HostIcon {
   const HostIcon();
+
+  /// The same for icons that look the same.
+  String get id;
 }
 
 class ImgIcon extends HostIcon {
-  const ImgIcon(this.bytes, {required this.svg});
+  const ImgIcon(this.bytes, {required this.svg, required this.id});
+  @override
+  final String id;
   final Uint8List bytes;
   final bool svg;
 }
 
 class GlyphIcon extends HostIcon {
   const GlyphIcon({required this.font, required this.char, this.color, this.size});
+  @override
+  String get id => 'font $font $char ${color?.toARGB32()} $size';
   final String font;
   final String char;
   final Color? color;
@@ -132,6 +140,30 @@ class FileIcons extends ChangeNotifier {
     }
   }
 
+  bool ready(HostIcon icon) => icon is! GlyphIcon || fontReady(icon.font);
+
+  /// Same as the web chat: a 13/16 base, scaled by the theme's font size (Seti: 150%).
+  TextStyle _glyphStyle(GlyphIcon ic, double size) => TextStyle(
+        fontFamily: _family(ic.font),
+        fontSize: size * 13 / 16 * (ic.size != null ? _pct(ic.size) : fontScale(ic.font)),
+        height: 1,
+        color: ic.color ?? RiftColors.textDim,
+      );
+
+  /// Draws [icon] into a [size] × [size] square, for places without widgets.
+  Future<void> paint(Canvas canvas, HostIcon icon, double size) async {
+    switch (icon) {
+      case ImgIcon(svg: true):
+        await paintSvg(canvas, SvgBytesLoader(icon.bytes), size);
+      case ImgIcon():
+        final image = (await (await ui.instantiateImageCodec(icon.bytes)).getNextFrame()).image;
+        paintImage(canvas: canvas, rect: Offset.zero & Size.square(size), image: image, fit: BoxFit.contain, filterQuality: FilterQuality.medium);
+        image.dispose();
+      case GlyphIcon():
+        paintCentered(canvas, icon.char, _glyphStyle(icon, size), size);
+    }
+  }
+
   static String _family(String id) => 'rift-icons-$id';
 
   static HostIcon? _parse(Object? v) {
@@ -143,7 +175,7 @@ class FileIcons extends ChangeNotifier {
         final comma = src.indexOf(',');
         if (!src.startsWith('data:') || comma < 0 || !src.substring(0, comma).endsWith(';base64')) return null;
         try {
-          return ImgIcon(base64Decode(src.substring(comma + 1)), svg: src.startsWith('data:image/svg+xml'));
+          return ImgIcon(base64Decode(src.substring(comma + 1)), svg: src.startsWith('data:image/svg+xml'), id: 'img ${src.length} ${src.hashCode}');
         } catch (_) {
           return null;
         }
@@ -166,6 +198,23 @@ class FileIcons extends ChangeNotifier {
   }
 }
 
+Future<void> paintSvg(Canvas canvas, BytesLoader svg, double size, {Color? color}) async {
+  final info = await vg.loadPicture(svg, null);
+  final k = size / info.size.longestSide;
+  canvas.saveLayer(Offset.zero & Size.square(size), Paint()..colorFilter = color == null ? null : ColorFilter.mode(color, BlendMode.srcIn));
+  canvas.translate((size - info.size.width * k) / 2, (size - info.size.height * k) / 2);
+  canvas.scale(k);
+  canvas.drawPicture(info.picture);
+  canvas.restore();
+  info.picture.dispose();
+}
+
+void paintCentered(Canvas canvas, String text, TextStyle style, double size) {
+  final p = TextPainter(text: TextSpan(text: text, style: style), textDirection: TextDirection.ltr)..layout();
+  p.paint(canvas, Offset((size - p.width) / 2, (size - p.height) / 2));
+  p.dispose();
+}
+
 /// A file's (or folder's) icon: the computer's VS Code icon theme when the agent has it, else [fallback].
 class FileIconView extends StatelessWidget {
   const FileIconView(this.name, {super.key, this.size = 16, this.dir = false, required this.fallback});
@@ -185,13 +234,7 @@ class FileIconView extends StatelessWidget {
             ImgIcon() => Image.memory(ic.bytes, width: size, height: size, fit: BoxFit.contain, errorBuilder: (_, _, _) => fallback),
             GlyphIcon() when icons.fontReady(ic.font) => Text(
                 ic.char,
-                style: TextStyle(
-                  fontFamily: FileIcons._family(ic.font),
-                  // Same as the web chat: a 13/16 base, scaled by the theme's font size (Seti: 150%).
-                  fontSize: size * 13 / 16 * (ic.size != null ? FileIcons._pct(ic.size) : icons.fontScale(ic.font)),
-                  height: 1,
-                  color: ic.color ?? RiftColors.textDim,
-                ),
+                style: icons._glyphStyle(ic, size),
               ),
             _ => null,
           };

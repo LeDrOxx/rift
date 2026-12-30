@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 
 import '../features/chat/attachment_view.dart';
 import '../features/chat/chat_controller.dart';
@@ -10,6 +12,8 @@ import '../features/chat/chat_tab.dart';
 import '../features/chat/edit_diff.dart';
 import '../features/chat/message_text.dart';
 import '../features/chat/working_line.dart';
+import 'file_icon_images.dart';
+import 'file_icons.dart';
 import 'host.dart';
 import 'speech.dart';
 import 'storage.dart';
@@ -19,21 +23,22 @@ enum PipTone { working, waiting, done, error, offline }
 enum PipRowKind { user, message, tool, step }
 
 /// One line of the chat, in short. `step` is what Claude is on right now (or asks to do), in detail:
-/// [label] is its title, [files] the files a command names. [mono] is for commands.
+/// [label] is its title, [files] the files a command names. Steps about files have no [text], just
+/// [files]: one name per line, maybe a last "+3". [mono] is for commands.
 typedef PipRow = ({PipRowKind kind, String label, String text, String files, int added, int removed, bool mono, bool failed});
 
 PipRow pipRow(PipRowKind kind, String text, {String label = '', String files = '', int added = 0, int removed = 0, bool mono = false, bool failed = false}) =>
     (kind: kind, label: label, text: text, files: files, added: added, removed: removed, mono: mono, failed: failed);
 
-/// All files changed in this turn, on one line.
-typedef PipChanges = ({String names, int added, int removed});
+/// All files changed in this turn, on one line: "3 files" and their names, like [PipRow]'s.
+typedef PipChanges = ({String label, String files, int added, int removed});
 
 /// What the floating window shows: this turn of the chat in short.
 @immutable
 class PipSnapshot {
   const PipSnapshot({
     required this.title, required this.status, required this.tone, this.rows = const [], this.latest = -1, this.hidden = 0,
-    this.message = -1, this.fromStart = false, this.changes, this.image, this.moreImages = 0, this.since,
+    this.message = -1, this.fromStart = false, this.changes, this.image, this.moreImages = 0, this.icons = const {}, this.since,
   });
   final String title;
   final String status;
@@ -58,6 +63,9 @@ class PipSnapshot {
   /// The newest image a tool returned (its attachment ref), and how many more there are.
   final String? image;
   final int moreImages;
+
+  /// Icons of the files named, by name (ids in [FileIconImages]).
+  final Map<String, String> icons;
   final DateTime? since;
 
   Map<String, Object?> toJson() => {
@@ -72,9 +80,10 @@ class PipSnapshot {
         'hidden': hidden,
         'message': message,
         'fromStart': fromStart,
-        'changes': changes == null ? null : {'names': changes!.names, 'added': changes!.added, 'removed': changes!.removed},
+        'changes': changes == null ? null : {'label': changes!.label, 'files': changes!.files, 'added': changes!.added, 'removed': changes!.removed},
         'image': image,
         'moreImages': moreImages,
+        'icons': icons,
         'since': since?.millisecondsSinceEpoch,
       };
 
@@ -82,9 +91,9 @@ class PipSnapshot {
   bool operator ==(Object other) =>
       other is PipSnapshot && other.title == title && other.status == status && other.tone == tone && listEquals(other.rows, rows) &&
       other.latest == latest && other.hidden == hidden && other.message == message && other.fromStart == fromStart && other.changes == changes &&
-      other.image == image && other.moreImages == moreImages && other.since == since;
+      other.image == image && other.moreImages == moreImages && mapEquals(other.icons, icons) && other.since == since;
   @override
-  int get hashCode => Object.hash(title, status, tone, Object.hashAll(rows), latest, hidden, message, fromStart, changes, image, moreImages, since);
+  int get hashCode => Object.hash(title, status, tone, Object.hashAll(rows), latest, hidden, message, fromStart, changes, image, moreImages, icons.length, since);
 }
 
 /// At least this much of a long message is sent, which more than fills the window.
@@ -93,8 +102,8 @@ const _cutStep = 1000;
 const _maxAfter = 14, _maxBefore = 10;
 
 /// With the app lock on ([locked]) only a generic status shows: the window is visible to anyone
-/// holding the phone. Images in [broken] couldn't be loaded and are left out.
-PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> broken = const {}}) {
+/// holding the phone. Images in [broken] couldn't be loaded and are left out. [icon] finds a file's icon.
+PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> broken = const {}, String? Function(String name)? icon}) {
   final end = c.items.reversed.where((i) => i.kind == ItemKind.result || i.kind == ItemKind.error || i.kind == ItemKind.user).firstOrNull;
   final (status, tone) = !c.client.connected
       ? ('Reconnecting', PipTone.offline)
@@ -144,6 +153,8 @@ PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> bro
   }
 
   final images = _images(c).where((r) => !broken.contains(r)).toList();
+  final changes = _changes(c);
+  final names = {for (final f in [...rows.map((r) => r.files), ?changes?.files]) ...f.split('\n')}.where((n) => n.isNotEmpty && !n.startsWith('+'));
   return PipSnapshot(
     title: c.general ? 'Claude' : baseName(c.project),
     status: status,
@@ -153,9 +164,10 @@ PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> bro
     hidden: hidden > 0 ? hidden : 0,
     message: message,
     fromStart: !c.busy,
-    changes: _changes(c),
+    changes: changes,
     image: images.lastOrNull,
     moreImages: images.isEmpty ? 0 : images.length - 1,
+    icons: {if (icon != null) for (final n in names) n: ?icon(n)},
     since: since,
   );
 }
@@ -184,23 +196,27 @@ String _cut(String text, {required bool end}) {
 /// A command without the leading `cd …`: where it runs matters less than what runs.
 String _command(ChatItem it) => '${it.data['command'] ?? ''}'.trim().replaceFirst(RegExp(r'^cd\s+("[^"]*"|\S+?)\s*(&&|;|\n)\s*'), '');
 
-String _names(Iterable<String> names, int max) => [...names.take(max), if (names.length > max) '+${names.length - max}'].join(', ');
+String _names(Iterable<String> names, int max) => [...names.take(max), if (names.length > max) '+${names.length - max}'].join('\n');
 
 /// A step as one line, like its row in the chat. Commands that only read or edit files show their names.
 PipRow _toolRow(ChatItem it, ChatController c) {
   final patch = it.patch;
-  if (patch != null) return pipRow(PipRowKind.tool, baseName(patch.path), label: toolLabel(it.text), added: it.isError ? 0 : patch.added, removed: it.isError ? 0 : patch.removed, failed: it.isError);
+  if (patch != null) return pipRow(PipRowKind.tool, '', files: baseName(patch.path), label: toolLabel(it.text), added: it.isError ? 0 : patch.added, removed: it.isError ? 0 : patch.removed, failed: it.isError);
   if (it.text == 'Bash') {
     final desc = '${it.data['description'] ?? ''}'.trim();
     final names = bashFileNames(it);
     return pipRow(
-      PipRowKind.tool, names.isNotEmpty ? _names(names, 2) : _line(desc.isNotEmpty ? desc : _command(it)),
+      PipRowKind.tool, names.isNotEmpty ? '' : _line(desc.isNotEmpty ? desc : _command(it)),
+      files: _names(names, 2),
       label: bashLabel(it, hasFiles: names.isNotEmpty),
       added: it.files.fold(0, (a, f) => a + f.added), removed: it.files.fold(0, (a, f) => a + f.removed),
       mono: names.isEmpty && desc.isEmpty, failed: it.isError,
     );
   }
-  var text = it.text == 'Read' && it.data['file_path'] is String ? baseName(it.data['file_path'] as String) : toolSummary(it.text, it.data);
+  if (it.data['file_path'] case final String path when path.isNotEmpty && !it.text.startsWith('mcp__')) {
+    return pipRow(PipRowKind.tool, '', files: baseName(path), label: toolLabel(it.text), failed: it.isError);
+  }
+  var text = toolSummary(it.text, it.data);
   if (it.text == 'TodoWrite' && it.data['todos'] is List) {
     final todos = (it.data['todos'] as List).whereType<Map>().toList();
     final now = todos.where((t) => t['status'] == 'in_progress').firstOrNull;
@@ -210,7 +226,7 @@ PipRow _toolRow(ChatItem it, ChatController c) {
   final child = it.done ? null : it.children.lastOrNull;
   if (child != null) {
     final sub = _toolRow(child, c);
-    text = '$text · ${sub.label} ${sub.text}';
+    text = '$text · ${sub.label} ${sub.text.isEmpty ? sub.files.replaceAll('\n', ', ') : sub.text}';
   }
   return pipRow(PipRowKind.tool, _line(text), label: toolLabel(it.text), failed: it.isError);
 }
@@ -263,8 +279,7 @@ PipChanges? _changes(ChatController c) {
 
   _turnTools(c).forEach(tool);
   if (names.isEmpty) return null;
-  final list = names.toList().reversed.take(6).map(baseName).join(', ');
-  return (names: names.length == 1 ? list : '${names.length} files · $list', added: added, removed: removed);
+  return (label: names.length == 1 ? '' : '${names.length} files', files: names.toList().reversed.take(6).map(baseName).join('\n'), added: added, removed: removed);
 }
 
 Iterable<ChatItem> _turnTools(ChatController c) => c.items.skip(c.items.lastIndexWhere((i) => i.kind == ItemKind.user) + 1).where((i) => i.kind == ItemKind.tool);
@@ -298,6 +313,17 @@ class PipService extends ChangeNotifier {
   /// The loaded image; shown while it's the snapshot's.
   final image = ValueNotifier<({String ref, Uint8List bytes})?>(null);
   String? _loading;
+
+  late final icons = FileIconImages(
+    // In the background iOS keeps apps off the GPU.
+    canDraw: () => !Platform.isIOS || !const {AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.detached}.contains(WidgetsBinding.instance.lifecycleState),
+    send: (id, image) async {
+      if (!Platform.isIOS) return;
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      await _send('icon', {'id': id, 'bytes': png!.buffer.asUint8List()});
+    },
+    onChanged: _changed,
+  );
   final _broken = <String>{};
 
   ChatController? _chat;
@@ -347,7 +373,8 @@ class PipService extends ChangeNotifier {
     _chat = chat;
     chat.addListener(_changed);
     chat.client.addListener(_changed);
-    _changed();
+    FileIcons.instance.addListener(_iconsChanged);
+    _iconsChanged();
   }
 
   /// [chat] left the screen. An open window keeps following it (Claude may switch Rift to another
@@ -362,7 +389,13 @@ class PipService extends ChangeNotifier {
     _changed();
   }
 
+  void _iconsChanged() {
+    if (supported && enabled && Platform.isIOS) icons.prepare();
+    _changed();
+  }
+
   void _unfollow() {
+    FileIcons.instance.removeListener(_iconsChanged);
     _leaveLater = false;
     _chat?.removeListener(_changed);
     _chat?.client.removeListener(_changed);
@@ -422,7 +455,7 @@ class PipService extends ChangeNotifier {
   void _push() {
     final c = _chat;
     if (c == null) return;
-    final next = pipSnapshot(c, locked: _locked, broken: _broken);
+    final next = pipSnapshot(c, locked: _locked, broken: _broken, icon: icons.idFor);
     if (next == snapshot.value) return;
     snapshot.value = next;
     unawaited(_send('update', next.toJson()));
@@ -463,6 +496,7 @@ class PipService extends ChangeNotifier {
     Prefs.lockChanged.removeListener(_readLock);
     snapshot.dispose();
     image.dispose();
+    icons.dispose();
     super.dispose();
   }
 }
