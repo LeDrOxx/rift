@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../../core/models.dart';
+import '../../core/pip.dart';
 import '../../core/rpc_client.dart';
 import '../../core/speech.dart';
 import '../../core/host.dart';
@@ -245,16 +246,19 @@ class ChatController extends ChangeNotifier {
   /// True while this chat is the one on screen; only then are replies read aloud.
   bool get speechActive => _speechActive;
   bool _speechActive = false;
+  bool _disposed = false;
   set speechActive(bool v) {
-    if (v == _speechActive) return;
+    if (v == _speechActive || (v && _disposed)) return;
     _speechActive = v;
+    // The floating window follows the chat on screen too.
+    v ? PipService.instance.attach(this) : PipService.instance.detach(this);
     if (!v) unawaited(SpeechService.instance.stop());
   }
 
   /// Speaks Claude's prose replies as they arrive live. Transcript and history loads never come
   /// through here, and the age check keeps the replay after a reconnect silent.
   void _maybeSpeak(RiftEvent e) {
-    if (!_speechActive || e.type != 'assistant.message') return;
+    if (!_speechActive || PipService.instance.active || e.type != 'assistant.message') return;
     final d = e.map;
     if (d['subagent'] == true) return;
     final age = DateTime.now().millisecondsSinceEpoch - e.ts;
@@ -581,6 +585,8 @@ class ChatController extends ChangeNotifier {
   @override
   void dispose() {
     speechActive = false;
+    _disposed = true;
+    PipService.instance.detach(this, gone: true);
     client.removeListener(_onConnChanged);
     _sub?.cancel();
     super.dispose();

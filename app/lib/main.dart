@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:app_links/app_links.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,12 +11,14 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'core/deep_link.dart';
 import 'core/widget_bridge.dart';
 import 'core/speech.dart';
+import 'core/pip.dart';
 import 'core/providers.dart';
 import 'core/storage.dart';
 import 'core/theme.dart';
 import 'features/actions/actions_model.dart';
 import 'features/actions/actions_screen.dart';
 import 'features/chat/general_chat_screen.dart';
+import 'features/chat/pip_view.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/role_screen.dart';
 import 'features/pair/pair_screen.dart';
@@ -29,6 +32,7 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   unawaited(Host.load());
   unawaited(SpeechService.instance.init());
+  unawaited(PipService.instance.init());
   runApp(const ProviderScope(child: RiftApp()));
 }
 
@@ -103,6 +107,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
     // Keep the iPhone from dimming/locking while Rift is open (iOS only honours this in the foreground).
     WakelockPlus.enable();
     ref.read(widgetBridgeProvider);
+    PipService.instance.addListener(_onPip);
     _unlock();
     // The latest one: Android can start Rift with an old link, then deliver the one just tapped.
     _links.getLatestLink().then((u) => u != null ? _openLink(u) : null);
@@ -112,6 +117,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    PipService.instance.removeListener(_onPip);
     _linkSub?.cancel();
     super.dispose();
   }
@@ -149,6 +155,11 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
     openOnTop(router, location);
   }
 
+  /// Time in the floating window counts as time away: Android never reports `paused` for it.
+  void _onPip() {
+    if (PipService.instance.active) _backgroundedAt ??= DateTime.now();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     final client = ref.read(clientProvider);
@@ -156,6 +167,8 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
       WakelockPlus.enable();
       client?.setForeground(true);
       final away = _backgroundedAt == null ? Duration.zero : DateTime.now().difference(_backgroundedAt!);
+      _backgroundedAt = null;
+      unawaited(PipService.instance.refreshSupported());
       if (away > const Duration(seconds: 60)) {
         setState(() => _locked = true);
         _unlock();
@@ -163,7 +176,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
     } else {
       // Only `paused` starts the away timer: coming back to the foreground passes through
       // hidden → inactive, which would otherwise reset it and skip the Face ID lock.
-      if (s == AppLifecycleState.paused) _backgroundedAt = DateTime.now();
+      if (s == AppLifecycleState.paused) _backgroundedAt ??= DateTime.now();
       client?.setForeground(false);
     }
   }
@@ -198,7 +211,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
       theme: riftTheme(),
       scrollBehavior: const _DismissKeyboardOnScroll(),
       routerConfig: router,
-      builder: (context, child) => LegacyMaterialBridge(child: Stack(
+      builder: (context, child) => LegacyMaterialBridge(child: _pipHost(Stack(
         children: [
           child ?? const SizedBox(),
           if (_locked)
@@ -215,9 +228,12 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
               ),
             ),
         ],
-      )),
+      ))),
     );
   }
+
+  /// Only Android shows Rift itself in the floating window; iOS draws it natively.
+  Widget _pipHost(Widget app) => Platform.isAndroid ? PipHost(child: app) : app;
 }
 
 /// Dragging any scroll view (chat, lists, sheets) closes the keyboard, like Messages.

@@ -81,3 +81,39 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(cls.instancesRespond(to: paste))
   }
 }
+
+class ChatPipTests: XCTestCase {
+  private func image(_ args: [String: Any]) throws -> CIImage {
+    CIImage(cvPixelBuffer: try XCTUnwrap(ChatPipFrame.pixels(ChatPip.Content(args))))
+  }
+
+  func testFrames() throws {
+    let long = (1...80).map { "word\($0)" }.joined(separator: " ")
+    let files: [[String: Any]] = [["name": "pip.dart", "added": 42, "removed": 8], ["name": "a_really_long_file_name_that_does_not_fit.swift", "added": 119, "removed": 0]]
+    let base: [String: Any] = ["title": "rift", "status": "Editing pip.dart", "tone": "working", "text": long, "since": (Date().timeIntervalSince1970 - 75) * 1000]
+    let done: [String: Any] = ["title": "rift", "status": "Done", "tone": "done", "text": long, "fromStart": true]
+    let frames: [(String, [String: Any])] = [
+      ("1-writing", base),
+      ("2-editing", base.merging(["files": files, "moreFiles": 2]) { $1 }),
+      ("3-done-long", done),
+      ("4-done-files", done.merging(["files": files]) { $1 }),
+      ("5-done-short", done.merging(["text": "All set.", "files": [files[0]]]) { $1 }),
+    ]
+    for (name, args) in frames {
+      let frame = try image(args)
+      XCTAssertEqual(frame.extent.size, CGSize(width: ChatPipFrame.size.width * 3, height: ChatPipFrame.size.height * 3))
+      let shot = XCTAttachment(image: UIImage(cgImage: try XCTUnwrap(CIContext().createCGImage(frame, from: frame.extent))))
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+      XCTAssertNotNil(ChatPipFrame.sample(ChatPip.Content(args)))
+    }
+  }
+
+  func testElapsed() {
+    let now = Date()
+    XCTAssertEqual(ChatPipFrame.elapsed(now.addingTimeInterval(-9), now: now), "9s")
+    XCTAssertEqual(ChatPipFrame.elapsed(now.addingTimeInterval(-75), now: now), "1m 15s")
+    XCTAssertEqual(ChatPipFrame.elapsed(now.addingTimeInterval(5), now: now), "0s")
+  }
+}
