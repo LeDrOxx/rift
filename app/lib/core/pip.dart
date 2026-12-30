@@ -184,17 +184,20 @@ String _cut(String text, {required bool end}) {
 /// A command without the leading `cd …`: where it runs matters less than what runs.
 String _command(ChatItem it) => '${it.data['command'] ?? ''}'.trim().replaceFirst(RegExp(r'^cd\s+("[^"]*"|\S+?)\s*(&&|;|\n)\s*'), '');
 
-/// A step as one line, like its row in the chat.
+String _names(Iterable<String> names, int max) => [...names.take(max), if (names.length > max) '+${names.length - max}'].join(', ');
+
+/// A step as one line, like its row in the chat. Commands that only read or edit files show their names.
 PipRow _toolRow(ChatItem it, ChatController c) {
   final patch = it.patch;
   if (patch != null) return pipRow(PipRowKind.tool, baseName(patch.path), label: toolLabel(it.text), added: it.isError ? 0 : patch.added, removed: it.isError ? 0 : patch.removed, failed: it.isError);
   if (it.text == 'Bash') {
     final desc = '${it.data['description'] ?? ''}'.trim();
+    final names = bashFileNames(it);
     return pipRow(
-      PipRowKind.tool, _line(desc.isNotEmpty ? desc : _command(it)),
-      label: bashLabel(it, hasFiles: commandFiles(it, c).isNotEmpty),
+      PipRowKind.tool, names.isNotEmpty ? _names(names, 2) : _line(desc.isNotEmpty ? desc : _command(it)),
+      label: bashLabel(it, hasFiles: names.isNotEmpty),
       added: it.files.fold(0, (a, f) => a + f.added), removed: it.files.fold(0, (a, f) => a + f.removed),
-      mono: desc.isEmpty, failed: it.isError,
+      mono: names.isEmpty && desc.isEmpty, failed: it.isError,
     );
   }
   var text = it.text == 'Read' && it.data['file_path'] is String ? baseName(it.data['file_path'] as String) : toolSummary(it.text, it.data);
@@ -216,14 +219,14 @@ PipRow _toolRow(ChatItem it, ChatController c) {
 /// so quick steps don't flicker.
 PipRow? _step(ChatItem it, ChatController c, {bool asking = false}) {
   final bash = it.text == 'Bash';
-  if (!bash && !asking) return null;
+  if (!asking && (!bash || bashFileNames(it).isNotEmpty)) return null;
   final text = bash ? _command(it) : toolSummary(it.text, it.data).trim();
   if (text.isEmpty) return null;
   final names = bash ? {for (final f in commandFiles(it, c)) baseName(f)} : const <String>{};
   return pipRow(
     PipRowKind.step, _clip(bash ? '\$ $text' : text, 300),
     label: bash ? _line('${it.data['description'] ?? ''}') : toolLabel(it.text),
-    files: [...names.take(3), if (names.length > 3) '+${names.length - 3}'].join(', '),
+    files: _names(names, 3),
     mono: bash, failed: it.isError,
   );
 }
