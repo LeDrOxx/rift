@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/pip.dart';
 import 'chat_controller.dart';
 
 /// Picking, photographing and pasting files from the phone itself (as opposed to project files on
@@ -36,19 +37,19 @@ const _clipboard = MethodChannel('rift/clipboard');
 
 /// Photos from the library. The system picker needs no photo-library permission.
 Future<List<Upload>> pickPhotos({int limit = maxImages}) async {
-  final picked = await _imagePicker.pickMultiImage(maxWidth: 2048, maxHeight: 2048, imageQuality: 85, limit: limit, requestFullMetadata: false);
+  final picked = await PipService.instance.hold(() => _imagePicker.pickMultiImage(maxWidth: 2048, maxHeight: 2048, imageQuality: 85, limit: limit, requestFullMetadata: false));
   return [for (final f in picked.take(limit)) await _fromBytes(f.name, await f.readAsBytes())];
 }
 
 Future<Upload?> takePhoto() async {
-  final f = await _imagePicker.pickImage(source: ImageSource.camera, maxWidth: 2048, maxHeight: 2048, imageQuality: 85, requestFullMetadata: false);
+  final f = await PipService.instance.hold(() => _imagePicker.pickImage(source: ImageSource.camera, maxWidth: 2048, maxHeight: 2048, imageQuality: 85, requestFullMetadata: false));
   if (f == null) return null;
   return _fromBytes(_photoName('jpg'), await f.readAsBytes());
 }
 
 /// Any file from the Files app (iOS) or the system document picker (Android).
 Future<List<Upload>> pickDeviceFiles() async {
-  final picked = await FilePicker.pickFiles();
+  final picked = await PipService.instance.hold(() => FilePicker.pickFiles());
   final out = <Upload>[];
   for (final f in picked) {
     final size = await f.length();

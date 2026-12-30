@@ -5,6 +5,8 @@ import WidgetKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var chatPip: ChatPip?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -34,6 +36,9 @@ import WidgetKit
           WidgetCenter.shared.reloadTimelines(ofKind: WidgetStore.kind)
           result(nil)
         }
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftPip") {
+      chatPip = ChatPip(channel: FlutterMethodChannel(name: "rift/pip", binaryMessenger: registrar.messenger()))
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftShare") {
       FlutterMethodChannel(name: "rift/share", binaryMessenger: registrar.messenger())

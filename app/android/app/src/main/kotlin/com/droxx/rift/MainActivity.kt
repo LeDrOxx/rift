@@ -1,9 +1,13 @@
 package com.droxx.rift
 
+import android.app.AppOpsManager
+import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -14,6 +18,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.util.Rational
+import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -28,6 +35,8 @@ import kotlin.math.roundToInt
 class MainActivity : FlutterFragmentActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    private var pip: MethodChannel? = null
+    private var pipArmed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Android restores an app it closed in the background with the link that first opened it: an
@@ -45,6 +54,21 @@ class MainActivity : FlutterFragmentActivity() {
                 result.success(null)
             } catch (e: Exception) {
                 result.error("share", "Couldn't open the share sheet", null)
+            }
+        }
+        pip = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/pip").apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "supported" -> result.success(pipAllowed())
+                    "arm" -> {
+                        pipArmed = call.arguments == true
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setPictureInPictureParams(pipParams())
+                        result.success(null)
+                    }
+                    // Flutter draws the window's content itself.
+                    "update" -> result.success(null)
+                    else -> result.notImplemented()
+                }
             }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/widget").setMethodCallHandler { call, result ->
@@ -96,6 +120,39 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    /** Android 8+, unless the user turned floating windows off for Rift. */
+    private fun pipAllowed(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
+        val ops = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        @Suppress("DEPRECATION")
+        return ops.checkOpNoThrow(AppOpsManager.OPSTR_PICTURE_IN_PICTURE, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder().setAspectRatio(Rational(75, 56)).apply {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            setAutoEnterEnabled(pipArmed)
+            setSeamlessResizeEnabled(false)
+        }
+    }.build()
+
+    /** Before Android 12, which opens the window by itself. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!pipArmed || Build.VERSION.SDK_INT !in Build.VERSION_CODES.O until Build.VERSION_CODES.S) return
+        try {
+            enterPictureInPictureMode(pipParams())
+        } catch (e: IllegalStateException) {
+            // Turned off in the system settings meanwhile.
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pip?.invokeMethod("changed", isInPictureInPictureMode)
+    }
+
     /**
      * Opens the share sheet. Each app gets the richest form it takes: HTML for email apps, `*bold*`
      * marks for WhatsApp, and plain text for the rest.
@@ -107,7 +164,8 @@ class MainActivity : FlutterFragmentActivity() {
             .putExtra(Intent.EXTRA_HTML_TEXT, html)
         val marks = Bundle().apply { putString(Intent.EXTRA_TEXT, chat) }
         val perApp = Bundle().apply { for (app in listOf("com.whatsapp", "com.whatsapp.w4b")) putBundle(app, marks) }
-        startActivity(Intent.createChooser(send, null).putExtra(Intent.EXTRA_REPLACEMENT_EXTRAS, perApp))
+        // Not the user leaving Rift: the floating chat window stays closed.
+        startActivity(Intent.createChooser(send, null).putExtra(Intent.EXTRA_REPLACEMENT_EXTRAS, perApp).addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION))
     }
 
     /**

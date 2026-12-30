@@ -79,6 +79,10 @@ class Prefs {
     }
   }
 
+  /// Float the chat in a small window when leaving Rift while Claude works.
+  static Future<bool> floatingChat() async => (await SharedPreferences.getInstance()).getBool('floatingChat') ?? true;
+  static Future<void> setFloatingChat(bool v) async => (await SharedPreferences.getInstance()).setBool('floatingChat', v);
+
   static Future<String> quality() async => (await SharedPreferences.getInstance()).getString('quality') ?? 'balanced';
   static Future<void> setQuality(String v) async => (await SharedPreferences.getInstance()).setString('quality', v);
 

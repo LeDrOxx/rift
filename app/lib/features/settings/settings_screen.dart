@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/biometrics.dart';
+import '../../core/pip.dart';
 import '../../core/providers.dart';
 import '../../core/speech.dart';
 import '../../core/storage.dart';
@@ -213,6 +214,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             subtitle: const Text('Claude can split work across helper agents. Uses more quota. Applies to new chats.', style: TextStyle(fontSize: 12)),
             value: s['subagents'] == true,
             onChanged: (v) => _set({'subagents': v}),
+          ),
+          ListenableBuilder(
+            listenable: PipService.instance,
+            builder: (context, _) {
+              final pip = PipService.instance;
+              if (!pip.supported) return const SizedBox.shrink();
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const SectionHeader('Chat'),
+                SwitchListTile(
+                  title: const Text('Floating chat window'),
+                  subtitle: Text(
+                    'Follow Claude in a small window when you leave Rift while it works.${_faceId ? ' With ${Biometrics.lockName} on, it only shows the status.' : ''}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  value: pip.enabled,
+                  onChanged: pip.setEnabled,
+                ),
+              ]);
+            },
           ),
           const SectionHeader('Voice'),
           ListenableBuilder(
