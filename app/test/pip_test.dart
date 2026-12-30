@@ -72,6 +72,53 @@ void main() {
     expect(pipSnapshot(chat(online: false), locked: false).status, 'Reconnecting');
   });
 
+  test('the current step: commands, searches and what Claude asks for', () {
+    final c = chat();
+    ChatItem bash(String cmd, [String? desc]) => ChatItem(ItemKind.tool, text: 'Bash', data: {'command': cmd, 'description': ?desc});
+    PipStep? step(ChatItem it) {
+      c.items.add(it);
+      return pipSnapshot(c, locked: false).step;
+    }
+
+    expect(step(bash('cd /code/shop && npm test', 'Run the tests')), (title: 'Run the tests', detail: '\$ npm test', files: ''));
+    expect(step(bash('cd "/a b"; ls'))!.detail, '\$ ls');
+    expect(step(bash('cat lib/a.dart lib/b.dart'))!.files, 'a.dart, b.dart');
+    expect(step(bash('x' * 900))!.detail.length, lessThan(310));
+    expect(step(ChatItem(ItemKind.tool, text: 'Grep', data: {'pattern': 'PipView'}))!.detail, contains('PipView'));
+    expect(step(ChatItem(ItemKind.tool, text: 'Edit', data: {'file_path': 'a.dart'})), null, reason: 'the status says it');
+    expect(step(ChatItem(ItemKind.assistant, text: 'Next')), null);
+
+    c.state = 'waiting';
+    expect(step(ChatItem(ItemKind.permission, id: 'p', text: 'Bash', data: {'input': {'command': 'git push'}}))!.detail, '\$ git push');
+    expect(pipSnapshot(c, locked: true).step, null);
+    c.items.last.resolution = 'allow';
+    expect(pipSnapshot(c, locked: false).step, null);
+  });
+
+  testWidgets('a crowded window keeps one line of the command', (t) async {
+    addTearDown(t.view.reset);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(300, 224);
+    const step = (title: 'Run the tests', detail: '\$ npm test', files: 'a.dart');
+    PipSnapshot snap(String text, int files) => PipSnapshot(
+          title: 'shop', status: 'Running a command', tone: PipTone.working, text: text, step: step,
+          files: [for (var i = 0; i < files; i++) (name: 'f$i', added: 1, removed: 0)], moreFiles: files,
+        );
+    Future<void> show(PipSnapshot s) async {
+      await t.pumpWidget(MaterialApp(home: PipView(snapshot: s)));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(t.takeException(), isNull);
+    }
+
+    await show(snap('Short', 0));
+    expect(find.text('Run the tests'), findsOneWidget);
+    expect(find.text('a.dart'), findsOneWidget);
+    await show(snap('word ' * 100, 2));
+    expect(find.text('\$ npm test'), findsOneWidget);
+    expect(find.text('Run the tests'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
   test('app lock hides everything but a generic status', () {
     final c = chat();
     c.items.addAll([ChatItem(ItemKind.assistant, text: 'secret'), ChatItem(ItemKind.tool, id: '1', text: 'Edit', data: {'file_path': 'secret.dart'})..patch = patch('secret.dart', 1, 0)]);

@@ -119,7 +119,19 @@ class ChatPipTests: XCTestCase {
       ("8-phone-files-done", done.merging(["image": "a", "moreImages": 2, "files": files]) { $1 }, shots[0]),
       ("9-loading", base.merging(["image": "a"]) { $1 }, nil),
     ]
-    for (name, args, picture) in frames.map({ ($0.0, $0.1, nil) }) + pictures {
+    let step: [String: Any] = ["step": [
+      "title": "Build and reinstall Rift on the iPhone",
+      "detail": "$ scripts/reinstall-ios.sh 2>&1 | grep -vE 'Swift Package' | tail -8; xcrun devicectl device info apps --bundle-id com.droxx.rift | tail -1",
+      "files": "reinstall-ios.sh, pip.dart",
+    ]]
+    let running = base.merging(["status": "Running a command", "text": "Installing the new version on your phone."]) { $1 }.merging(step) { $1 }
+    let steps: [(String, [String: Any], UIImage?)] = [
+      ("a-step", running, nil),
+      ("b-step-long-text", running.merging(["text": long]) { $1 }, nil),
+      ("c-step-crowded", running.merging(["text": long, "files": files, "moreFiles": 2]) { $1 }, nil),
+      ("d-step-image", running.merging(["image": "a", "files": [files[0]]]) { $1 }, shots[0]),
+    ]
+    for (name, args, picture) in frames.map({ ($0.0, $0.1, nil) }) + pictures + steps {
       let frame = try image(args, picture)
       XCTAssertEqual(frame.extent.size, CGSize(width: ChatPipFrame.size.width * 3, height: ChatPipFrame.size.height * 3))
       let shot = XCTAttachment(image: UIImage(cgImage: try XCTUnwrap(CIContext().createCGImage(frame, from: frame.extent))))
