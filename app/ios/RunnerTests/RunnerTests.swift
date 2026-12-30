@@ -87,18 +87,28 @@ class ChatPipTests: XCTestCase {
     CIImage(cvPixelBuffer: try XCTUnwrap(ChatPipFrame.pixels(ChatPip.Content(args), thumbnail: thumbnail)))
   }
 
+  private func row(_ kind: String, _ label: String, _ text: String, _ more: [String: Any] = [:]) -> [String: Any] {
+    ["kind": kind, "label": label, "text": text].merging(more) { $1 }
+  }
+
   func testFrames() throws {
-    let long = (1...80).map { "word\($0)" }.joined(separator: " ")
-    let files: [[String: Any]] = [["name": "pip.dart", "added": 42, "removed": 8], ["name": "a_really_long_file_name_that_does_not_fit.swift", "added": 119, "removed": 0]]
-    let base: [String: Any] = ["title": "rift", "status": "Editing pip.dart", "tone": "working", "text": long, "since": (Date().timeIntervalSince1970 - 75) * 1000]
-    let done: [String: Any] = ["title": "rift", "status": "Done", "tone": "done", "text": long, "fromStart": true]
-    let frames: [(String, [String: Any])] = [
-      ("1-writing", base),
-      ("2-editing", base.merging(["files": files, "moreFiles": 2]) { $1 }),
-      ("3-done-long", done),
-      ("4-done-files", done.merging(["files": files]) { $1 }),
-      ("5-done-short", done.merging(["text": "All set.", "files": [files[0]]]) { $1 }),
+    let long = (1...140).map { "word\($0)" }.joined(separator: " ")
+    let head: [String: Any] = ["title": "gifty-flutter", "tone": "working", "since": (Date().timeIntervalSince1970 - 175) * 1000]
+    func frame(_ status: String, _ rows: [[String: Any]], latest: Int = -1, _ more: [String: Any] = [:]) -> [String: Any] {
+      head.merging(["status": status, "rows": rows, "latest": latest]) { $1 }.merging(more) { $1 }
+    }
+    let you = row("user", "You", "Show me screenshot")
+    let steps = [
+      row("tool", "Rift", "app status"), row("tool", "Rift", "list devices"), row("tool", "Rift", "boot device"),
+      row("tool", "Read", "plutil -p ios/Runner/Info.plist", ["mono": true, "failed": true]), row("tool", "Rift", "run app"),
+      row("tool", "Read", "head -40 README.md", ["mono": true]), row("tool", "Bash", "sleep 150", ["mono": true]),
+      row("tool", "Rift", "app status"), row("tool", "Rift", "screenshot"),
     ]
+    let edits = [row("tool", "Edit", "pip.dart", ["added": 42, "removed": 8]), row("tool", "Edit", "a_really_long_file_name_that_does_not_fit.swift", ["added": 119])]
+    let command = row("step", "Build and reinstall Rift on the iPhone", "$ scripts/reinstall-ios.sh 2>&1 | grep -vE 'Swift Package' | tail -8; xcrun devicectl device info apps --bundle-id com.droxx.rift | tail -1", ["files": "reinstall-ios.sh, pip.dart", "mono": true])
+    let changes: [String: Any] = ["changes": ["names": "4 files · pip.dart, ChatPip.swift, main.dart, pip_view.dart", "added": 161, "removed": 27]]
+    let said = row("message", "", "The app is running. Taking the screenshot now, then I'll check the store count in the header.")
+
     // A phone and a desktop screenshot, through the same path as real ones.
     let shots = try [CGSize(width: 1206, height: 2622), CGSize(width: 2880, height: 1800)].map { size in
       let format = UIGraphicsImageRendererFormat()
@@ -112,33 +122,29 @@ class ChatPipTests: XCTestCase {
       return try XCTUnwrap(ChatPipFrame.thumbnail(png))
     }
     XCTAssertLessThanOrEqual(shots[0].size.height, 456)
-    let withImage: [String: Any] = ["image": "a", "moreImages": 2]
-    let pictures: [(String, [String: Any], UIImage?)] = [
-      ("6-phone", base.merging(withImage) { $1 }, shots[0]),
-      ("7-desktop-files", base.merging(["image": "a", "files": files, "moreFiles": 2]) { $1 }, shots[1]),
-      ("8-phone-files-done", done.merging(["image": "a", "moreImages": 2, "files": files]) { $1 }, shots[0]),
-      ("9-loading", base.merging(["image": "a"]) { $1 }, nil),
+
+    let frames: [(String, [String: Any], UIImage?)] = [
+      ("1-steps", frame("Thinking", [you] + steps), nil),
+      ("2-message-steps", frame("Thinking", [you] + steps.prefix(4) + [said] + steps.suffix(3), latest: 5, ["image": "a", "moreImages": 1]), shots[0]),
+      ("3-command", frame("Running a command", [you, said] + edits + [command], latest: 1, changes), nil),
+      ("4-writing", frame("Writing", [you, row("message", "", long)], latest: 1, changes), nil),
+      ("5-crowded", frame("Running a command", [you, row("message", "", long)] + steps + edits + [command], latest: 1, changes.merging(["hidden": 7]) { $1 }), nil),
+      ("6-done", frame("Done", [you] + steps + [row("message", "", long)], latest: 10, changes.merging(["tone": "done", "fromStart": true, "image": "a"]) { $1 }), shots[1]),
+      ("7-done-short", frame("Done", [you] + steps + edits + [row("message", "", "Here's the screenshot. The count shows as expected.")], latest: 12, changes.merging(["tone": "done", "fromStart": true]) { $1 }), nil),
+      ("8-asking", frame("Needs you", [you, said, row("step", "Push to GitHub", "$ git push origin main", ["mono": true])], latest: 1, ["tone": "waiting"]), nil),
+      ("9-locked", ["title": "Claude", "status": "Working", "tone": "working"], nil),
     ]
-    let step: [String: Any] = ["step": [
-      "title": "Build and reinstall Rift on the iPhone",
-      "detail": "$ scripts/reinstall-ios.sh 2>&1 | grep -vE 'Swift Package' | tail -8; xcrun devicectl device info apps --bundle-id com.droxx.rift | tail -1",
-      "files": "reinstall-ios.sh, pip.dart",
-    ]]
-    let running = base.merging(["status": "Running a command", "text": "Installing the new version on your phone."]) { $1 }.merging(step) { $1 }
-    let steps: [(String, [String: Any], UIImage?)] = [
-      ("a-step", running, nil),
-      ("b-step-long-text", running.merging(["text": long]) { $1 }, nil),
-      ("c-step-crowded", running.merging(["text": long, "files": files, "moreFiles": 2]) { $1 }, nil),
-      ("d-step-image", running.merging(["image": "a", "files": [files[0]]]) { $1 }, shots[0]),
-    ]
-    for (name, args, picture) in frames.map({ ($0.0, $0.1, nil) }) + pictures + steps {
+    for (name, args, picture) in frames {
+      let content = ChatPip.Content(args)
+      let pieces = ChatPipFrame.arrange(content, width: 274, room: 180)
+      XCTAssertLessThanOrEqual(pieces.reduce(-3) { $0 + $1.height + 3 }, 180, name)
       let frame = try image(args, picture)
       XCTAssertEqual(frame.extent.size, CGSize(width: ChatPipFrame.size.width * 3, height: ChatPipFrame.size.height * 3))
       let shot = XCTAttachment(image: UIImage(cgImage: try XCTUnwrap(CIContext().createCGImage(frame, from: frame.extent))))
       shot.name = name
       shot.lifetime = .keepAlways
       add(shot)
-      XCTAssertNotNil(ChatPipFrame.sample(ChatPip.Content(args)))
+      XCTAssertNotNil(ChatPipFrame.sample(content))
     }
   }
 

@@ -7,51 +7,58 @@ import UIKit
 /// The floating chat window. iOS only floats video, so the chat's status and latest text are drawn
 /// into video frames here: Flutter can't render while the app is in the background.
 final class ChatPip: NSObject {
+  /// The JSON of `PipSnapshot` (`pip.dart`), which explains the fields.
   struct Content: Equatable {
-    var title = ""
-    var status = ""
-    var text = ""
-    var tone = ""
-    var since: Date?
-    var message = -1
-    var fromStart = false
-    var files: [File] = []
-    var moreFiles = 0
-    var image: String?
-    var moreImages = 0
-    var step: Step?
-
-    /// What a tool is doing: a command, its description and the files it names.
-    struct Step: Equatable {
-      let title: String
-      let detail: String
+    struct Row: Equatable {
+      let kind: String
+      let label: String
+      let text: String
       let files: String
-    }
-
-    struct File: Equatable {
-      let name: String
       let added: Int
       let removed: Int
+      let mono: Bool
+      let failed: Bool
+
+      init(_ a: [String: Any]) {
+        kind = a["kind"] as? String ?? "tool"
+        label = a["label"] as? String ?? ""
+        text = a["text"] as? String ?? ""
+        files = a["files"] as? String ?? ""
+        added = a["added"] as? Int ?? 0
+        removed = a["removed"] as? Int ?? 0
+        mono = a["mono"] as? Bool ?? false
+        failed = a["failed"] as? Bool ?? false
+      }
     }
 
+    var title = ""
+    var status = ""
+    var tone = ""
+    var rows: [Row] = []
+    var latest = -1
+    var hidden = 0
+    var message = -1
+    var fromStart = false
+    /// Changed files: label, added and removed.
+    var changes: Row?
+    var image: String?
+    var moreImages = 0
+    var since: Date?
+
     init() {}
-    init(_ args: [String: Any]) {
-      title = args["title"] as? String ?? ""
-      status = args["status"] as? String ?? ""
-      text = args["text"] as? String ?? ""
-      tone = args["tone"] as? String ?? ""
-      message = args["message"] as? Int ?? -1
-      fromStart = args["fromStart"] as? Bool ?? false
-      files = (args["files"] as? [[String: Any]] ?? []).map {
-        File(name: $0["name"] as? String ?? "", added: $0["added"] as? Int ?? 0, removed: $0["removed"] as? Int ?? 0)
-      }
-      image = args["image"] as? String
-      moreImages = args["moreImages"] as? Int ?? 0
-      step = (args["step"] as? [String: Any]).map {
-        Step(title: $0["title"] as? String ?? "", detail: $0["detail"] as? String ?? "", files: $0["files"] as? String ?? "")
-      }
-      moreFiles = args["moreFiles"] as? Int ?? 0
-      since = (args["since"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
+    init(_ a: [String: Any]) {
+      title = a["title"] as? String ?? ""
+      status = a["status"] as? String ?? ""
+      tone = a["tone"] as? String ?? ""
+      rows = (a["rows"] as? [[String: Any]] ?? []).map(Row.init)
+      latest = min(a["latest"] as? Int ?? -1, rows.count - 1)
+      hidden = a["hidden"] as? Int ?? 0
+      message = a["message"] as? Int ?? -1
+      fromStart = a["fromStart"] as? Bool ?? false
+      changes = (a["changes"] as? [String: Any]).map { Row($0.merging(["text": $0["names"] ?? ""]) { $1 }) }
+      image = a["image"] as? String
+      moreImages = a["moreImages"] as? Int ?? 0
+      since = (a["since"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
     }
   }
 
@@ -88,7 +95,7 @@ final class ChatPip: NSObject {
       result(nil)
     case "update":
       let next = Content(call.arguments as? [String: Any] ?? [:])
-      let newMessage = next.message != content.message && !next.text.isEmpty
+      let newMessage = next.message != content.message && next.latest >= 0
       content = next
       if newMessage && active { fadeIn() } else { draw() }
       result(nil)
@@ -253,11 +260,21 @@ extension ChatPip: AVPictureInPictureSampleBufferPlaybackDelegate {
 
 /// Draws one frame. Same layout as `pip_view.dart` (Android).
 enum ChatPipFrame {
-  static let size = CGSize(width: 300, height: 224)
+  static let size = CGSize(width: 300, height: 250)
   private static let scale: CGFloat = 3
-  private static let pad: CGFloat = 14
-  private static let lineHeight: CGFloat = 19.5
-  private static let fileHeight: CGFloat = 19
+  private static let pad: CGFloat = 13
+  private static let top: CGFloat = 37
+  private static let line: CGFloat = 18
+  private static let row: CGFloat = 17
+  private static let code: CGFloat = 16
+  private static let gap: CGFloat = 3
+  private static let inset: CGFloat = 5
+  private static let more = "Open Rift to read more"
+
+  private static let text = rgb(0xECEAF2)
+  private static let dim = rgb(0x9D9BA9)
+  private static let accent = rgb(0xA9ACE6)
+  private static let failure = rgb(0xEF6B6B)
 
   private static func rgb(_ hex: Int) -> UIColor {
     UIColor(red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
@@ -308,165 +325,220 @@ enum ChatPipFrame {
     return buffer
   }
 
+  // MARK: Layout
+
+  /// A row in its place: how much of it shows.
+  struct Piece {
+    var row: ChatPip.Content.Row?
+    var height: CGFloat
+    var lines = 1
+    /// Show the last lines rather than the first.
+    var tail = false
+    var title = false
+    var files = false
+    /// Text of its own, instead of a row.
+    var note = ""
+    var latest = false
+  }
+
+  private static let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+  private static let messageFont = UIFont.systemFont(ofSize: 14)
+  private static let small = UIFont.systemFont(ofSize: 12.5)
+  private static let mono = UIFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+  private static let plainStep = UIFont.systemFont(ofSize: 13)
+
+  private static func wrapped(_ s: String, _ font: UIFont, _ color: UIColor, _ lineHeight: CGFloat) -> NSAttributedString {
+    let style = NSMutableParagraphStyle()
+    style.minimumLineHeight = lineHeight
+    style.maximumLineHeight = lineHeight
+    return NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
+  }
+
+  /// UIKit puts text at the bottom of a taller line: moving it up by this centers it. (A baseline
+  /// offset would shrink the lines.)
+  private static func lift(_ font: UIFont, _ lineHeight: CGFloat) -> CGFloat { max(0, (lineHeight - font.lineHeight) / 2) }
+
+  private static func count(_ s: String, _ font: UIFont, _ lineHeight: CGFloat, _ width: CGFloat) -> CGFloat {
+    let bounds = wrapped(s, font, text, lineHeight).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: options, context: nil)
+    return max(1, (bounds.height / lineHeight).rounded())
+  }
+
+  /// Fits the rows into `room`: the newest message keeps three lines, the newest steps after it come
+  /// next, then the rest of the message, then what came before.
+  static func arrange(_ c: ChatPip.Content, width: CGFloat, room: CGFloat) -> [Piece] {
+    let after = Array(c.rows[(c.latest + 1)...])
+    let total = c.latest < 0 ? 0 : count(c.rows[c.latest].text, messageFont, line, width)
+    let kept = c.latest < 0 ? 0 : min(total, 3) * line + gap
+    var left = room - kept
+    var hidden = c.hidden
+    var below: [Piece] = []
+    for k in after.indices.reversed() {
+      guard let p = fit(after[k], width, left - (k > 0 || hidden > 0 ? row + gap : 0), stepLines: after.count > 1 ? 2 : 4) else {
+        hidden += k + 1
+        break
+      }
+      below.insert(p, at: 0)
+      left -= p.height + gap
+    }
+    if hidden > 0 {
+      below.insert(Piece(height: row, note: "+\(hidden) earlier step\(hidden == 1 ? "" : "s")"), at: 0)
+      left -= row + gap
+    }
+    guard c.latest >= 0 else { return below }
+
+    left += kept
+    let lines = max(1, min(total, (left / line).rounded(.down)))
+    let cut = total > lines
+    let hint = cut && c.fromStart && lines > 1
+    let shown = hint ? lines - 1 : lines
+    var message = [Piece(row: c.rows[c.latest], height: shown * line, lines: Int(shown), tail: cut && !c.fromStart && after.isEmpty, latest: true)]
+    if hint { message.append(Piece(height: line - gap, note: more)) }
+    left -= lines * line + gap
+    var above: [Piece] = []
+    for r in c.rows[..<c.latest].reversed() {
+      guard let p = fit(r, width, left) else { break }
+      above.insert(p, at: 0)
+      left -= p.height + gap
+    }
+    return above + message + below
+  }
+
+  private static func fit(_ r: ChatPip.Content.Row, _ width: CGFloat, _ room: CGFloat, stepLines: CGFloat = 4) -> Piece? {
+    switch r.kind {
+    case "message":
+      let lines = min(count(r.text, messageFont, line, width), 2, (room / line).rounded(.down))
+      return lines < 1 ? nil : Piece(row: r, height: lines * line, lines: Int(lines))
+    case "step":
+      // The command first, then its description, the files it names, and more of its lines.
+      var left = room - inset * 2 - code
+      guard left >= 0 else { return nil }
+      let title = !r.label.isEmpty && left >= row
+      if title { left -= row }
+      let files = !r.files.isEmpty && left >= row
+      if files { left -= row }
+      let lines = min(1 + (left / code).rounded(.down), stepLines, count(r.text, r.mono ? mono : plainStep, code, width - 16))
+      return Piece(row: r, height: inset * 2 + lines * code + (title ? row : 0) + (files ? row : 0), lines: Int(lines), title: title, files: files)
+    default:
+      return room < row ? nil : Piece(row: r, height: row)
+    }
+  }
+
+  // MARK: Drawing
+
+  /// Draws one line and returns its width; `right` aligns it to end at `x`.
+  @discardableResult
+  private static func put(_ s: String, _ font: UIFont, _ color: UIColor, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat = row, right: Bool = false) -> CGFloat {
+    guard width > 0 else { return 0 }
+    let style = NSMutableParagraphStyle()
+    style.lineBreakMode = .byTruncatingTail
+    let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: style]
+    let w = min(width, ceil((s as NSString).size(withAttributes: attributes).width))
+    let h = font.lineHeight
+    (s as NSString).draw(in: CGRect(x: right ? x - w : x, y: y + (height - h) / 2, width: w, height: h + 1), withAttributes: attributes)
+    return w
+  }
+
+  /// "+12 −3", ending at `x`; returns where it starts.
+  private static func counts(_ r: ChatPip.Content.Row, _ x: CGFloat, _ y: CGFloat) -> CGFloat {
+    var x = x
+    let font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    for (n, sign, color) in [(r.removed, "−", 0xE5776B), (r.added, "+", 0x7FC89A)] where n > 0 {
+      x -= put(sign + String(n), font, rgb(color), x, y, 80, right: true) + 6
+    }
+    return x
+  }
+
   private static func paint(_ c: ChatPip.Content, _ ctx: CGContext, _ textAlpha: CGFloat, _ thumbnail: UIImage?) {
     rgb(0x16161A).setFill()
     ctx.fill(CGRect(origin: .zero, size: size))
-    let width = size.width - pad * 2
-    let line = NSMutableParagraphStyle()
-    line.lineBreakMode = .byTruncatingTail
-    func put(_ s: String, _ font: UIFont, _ color: UIColor, _ rect: CGRect) {
-      (s as NSString).draw(in: rect, withAttributes: [.font: font, .foregroundColor: color, .paragraphStyle: line])
-    }
+    let width = size.width - pad * 2, right = size.width - pad
 
-    var titleWidth = width
-    if let since = c.since {
-      let font = UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
-      let time = elapsed(since)
-      let w = ceil((time as NSString).size(withAttributes: [.font: font]).width)
-      put(time, font, rgb(0x9D9BA9), CGRect(x: size.width - pad - w, y: 9, width: w + 1, height: 18))
-      titleWidth -= w + 10
-    }
-    put(c.title, .systemFont(ofSize: 13), rgb(0x9D9BA9), CGRect(x: pad, y: 9, width: titleWidth, height: 18))
+    // The status first, then the time; the project's name takes what's left.
+    let statusFont = UIFont.systemFont(ofSize: 16, weight: .semibold)
+    var end = right
+    if let since = c.since { end -= put(elapsed(since), .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular), dim, right, 11, 70, right: true) + 8 }
+    let status = put(c.status, statusFont, tint(c.tone), pad + 15, 9, end - pad - 15, 21)
+    let room = end - pad - 15 - status - 10
+    if room >= 40 { put(c.title, small, dim, end, 11, room, right: true) }
     tint(c.tone).setFill()
-    ctx.fillEllipse(in: CGRect(x: pad, y: 35.5, width: 9, height: 9))
-    put(c.status, .systemFont(ofSize: 18, weight: .semibold), tint(c.tone), CGRect(x: pad + 18, y: 28, width: width - 18, height: 25))
+    ctx.fillEllipse(in: CGRect(x: pad, y: 15.5, width: 8, height: 8))
 
-    // Changed files sit at the bottom; the message gets the rest.
     var bottom = size.height - 11
-    if !c.files.isEmpty {
-      let rows = c.files.count + (c.moreFiles > 0 ? 1 : 0)
-      bottom -= CGFloat(rows) * fileHeight
-      var y = bottom
-      let mono = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-      for f in c.files {
-        var right = size.width - pad
-        for (count, sign, color) in [(f.removed, "−", 0xE5776B), (f.added, "+", 0x7FC89A)] where count > 0 {
-          let s = sign + String(count)
-          let w = ceil((s as NSString).size(withAttributes: [.font: mono]).width)
-          right -= w
-          put(s, mono, rgb(color), CGRect(x: right, y: y, width: w + 1, height: fileHeight))
-          right -= 7
-        }
-        put(f.name, .systemFont(ofSize: 14, weight: .medium), rgb(0xECEAF2), CGRect(x: pad, y: y, width: right - pad - 3, height: fileHeight))
-        y += fileHeight
-      }
-      if c.moreFiles > 0 {
-        put("+\(c.moreFiles) more file\(c.moreFiles == 1 ? "" : "s")", .systemFont(ofSize: 13), rgb(0x9D9BA9), CGRect(x: pad, y: y, width: width, height: fileHeight))
-      }
-      bottom -= 7
+    if let changes = c.changes {
+      bottom -= row
+      let x = counts(changes, right, bottom)
+      put(changes.text, small, text, pad, bottom, x - pad - 4)
+      bottom -= 6
       rgb(0x303038).setFill()
       ctx.fill(CGRect(x: pad, y: bottom, width: width, height: 1))
       bottom -= 6
     }
 
-    let top: CGFloat = 59
-    let wrap = NSMutableParagraphStyle()
-    wrap.minimumLineHeight = lineHeight
-    wrap.maximumLineHeight = lineHeight
-    let text = NSAttributedString(string: c.text, attributes: [
-      .font: UIFont.systemFont(ofSize: 15), .foregroundColor: rgb(0xECEAF2).withAlphaComponent(textAlpha), .paragraphStyle: wrap,
-    ])
-    if let step = c.step {
-      let messageLines = c.text.isEmpty ? 0 : lineCount(text, c.image == nil ? width : width - 114, lineHeight)
-      bottom = paint(step, ctx, top: top, bottom: bottom, messageLines: messageLines, hasImage: c.image != nil)
-    }
-    var textWidth = width
+    var body = width
     if c.image != nil {
-      // Beside the message; an empty box until it's loaded, so the text doesn't jump.
-      var fit = CGSize(width: 60, height: 60)
+      // An empty box until it's loaded.
+      var fit = CGSize(width: 56, height: 56)
       if let thumbnail, thumbnail.size.width > 0, thumbnail.size.height > 0 {
-        let k = min(104 / thumbnail.size.width, (bottom - top - 3) / thumbnail.size.height)
+        let k = min(100 / thumbnail.size.width, min(150, bottom - top - 3) / thumbnail.size.height)
         fit = CGSize(width: thumbnail.size.width * k, height: thumbnail.size.height * k)
       }
-      let rect = CGRect(origin: CGPoint(x: size.width - pad - fit.width, y: top + 3), size: fit)
+      let box = CGRect(origin: CGPoint(x: right - fit.width, y: top + 3), size: fit)
       ctx.saveGState()
-      UIBezierPath(roundedRect: rect, cornerRadius: 6).addClip()
+      UIBezierPath(roundedRect: box, cornerRadius: 6).addClip()
       rgb(0x25252B).setFill()
-      ctx.fill(rect)
-      thumbnail?.draw(in: rect)
+      ctx.fill(box)
+      thumbnail?.draw(in: box)
       ctx.restoreGState()
       if c.moreImages > 0 {
         let s = "+\(c.moreImages)", font = UIFont.systemFont(ofSize: 11, weight: .semibold)
-        let w = ceil((s as NSString).size(withAttributes: [.font: font]).width) + 10
-        let pill = CGRect(x: rect.maxX - 4 - w, y: rect.maxY - 20, width: w, height: 16)
+        let w = ceil((s as NSString).size(withAttributes: [.font: font]).width)
+        let pill = CGRect(x: box.maxX - 14 - w, y: box.maxY - 20, width: w + 10, height: 16)
         rgb(0x16161A).withAlphaComponent(0.8).setFill()
         UIBezierPath(roundedRect: pill, cornerRadius: 8).fill()
-        put(s, font, rgb(0xECEAF2), CGRect(x: pill.minX + 5, y: pill.minY + 1, width: w, height: 14))
+        put(s, font, text, pill.minX + 5, pill.minY, w, 16)
       }
-      textWidth -= fit.width + 10
+      body -= fit.width + 10
     }
 
-    guard !c.text.isEmpty else { return }
-    let total = lineCount(text, textWidth, lineHeight)
-    // Whole lines, so none is cut in half.
-    var lines = max(1, ((bottom - top) / lineHeight).rounded(.down))
-    let cut = total > lines
-    if cut && c.fromStart {
-      lines -= 1
-      put("Open Rift to read more", .systemFont(ofSize: 13, weight: .medium), rgb(0xA9ACE6), CGRect(x: pad, y: top + lines * lineHeight + 2, width: textWidth, height: 18))
+    var y = top
+    for p in arrange(c, width: body, room: bottom - top) {
+      defer { y += p.height + gap }
+      guard let r = p.row else {
+        put(p.note, small, p.note == more ? accent : dim, pad, y, body)
+        continue
+      }
+      switch r.kind {
+      case "message":
+        let box = CGRect(x: pad, y: y, width: body, height: p.height)
+        let s = wrapped(r.text, messageFont, p.latest ? text.withAlphaComponent(textAlpha) : dim, line)
+        let up = lift(messageFont, line)
+        ctx.saveGState()
+        ctx.clip(to: box)
+        if p.tail {
+          let height = count(r.text, messageFont, line, body) * line
+          s.draw(with: CGRect(x: pad, y: box.maxY - height - up, width: body, height: height), options: options, context: nil)
+        } else {
+          s.draw(with: box.offsetBy(dx: 0, dy: -up), options: options.union(.truncatesLastVisibleLine), context: nil)
+        }
+        ctx.restoreGState()
+      case "step":
+        rgb(0x25252B).setFill()
+        UIBezierPath(roundedRect: CGRect(x: pad, y: y, width: body, height: p.height), cornerRadius: 7).fill()
+        var at = y + inset
+        if p.title {
+          put(r.label, small, r.failed ? failure : dim, pad + 8, at, body - 16)
+          at += row
+        }
+        let height = CGFloat(p.lines) * code
+        let font = r.mono ? mono : plainStep
+        wrapped(r.text, font, text, code).draw(with: CGRect(x: pad + 8, y: at - lift(font, code), width: body - 16, height: height), options: options.union(.truncatesLastVisibleLine), context: nil)
+        if p.files { put(r.files, small, accent, pad + 8, at + height, body - 16) }
+      default:
+        let end = counts(r, pad + body, y)
+        let label = put(r.label, small, r.failed ? failure : r.kind == "user" ? accent : dim, pad, y, 90)
+        put(r.text, r.mono ? mono : small, text.withAlphaComponent(0.85), pad + label + 7, y, end - pad - label - 9)
+      }
     }
-    let box = CGRect(x: pad, y: top, width: textWidth, height: lines * lineHeight)
-    ctx.saveGState()
-    ctx.clip(to: box)
-    if cut && c.fromStart {
-      text.draw(with: box, options: options.union(.truncatesLastVisibleLine), context: nil)
-    } else {
-      // While Claude writes, the newest lines matter: the oldest run off the top.
-      let height = total * lineHeight
-      text.draw(with: CGRect(x: box.minX, y: cut ? box.maxY - height : box.minY, width: textWidth, height: height), options: options, context: nil)
-    }
-    ctx.restoreGState()
-  }
-
-  private static let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
-
-  private static func lineCount(_ text: NSAttributedString, _ width: CGFloat, _ height: CGFloat) -> CGFloat {
-    (text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: options, context: nil).height / height).rounded()
-  }
-
-  /// The step's box above `bottom`, in the room the message leaves: the message keeps three lines (two
-  /// when crowded); the command comes first, then its description, the files it names, and more lines
-  /// of the command. Returns the new bottom for the message.
-  private static func paint(_ step: ChatPip.Content.Step, _ ctx: CGContext, top: CGFloat, bottom: CGFloat, messageLines: CGFloat, hasImage: Bool) -> CGFloat {
-    let inset: CGFloat = 6, line: CGFloat = 16, row: CGFloat = 17, gap: CGFloat = 8
-    func room(_ most: CGFloat) -> CGFloat {
-      bottom - top - max(min(messageLines, most) * lineHeight, hasImage ? 60 : 0) - gap - inset * 2
-    }
-    var left = room(3)
-    if left < line { left = room(2) }
-    guard left >= line else { return bottom }
-    left -= line
-    let showTitle = !step.title.isEmpty && left >= row
-    if showTitle { left -= row }
-    let showFiles = !step.files.isEmpty && left >= row
-    if showFiles { left -= row }
-
-    let style = NSMutableParagraphStyle()
-    style.minimumLineHeight = line
-    style.maximumLineHeight = line
-    let detail = NSAttributedString(string: step.detail, attributes: [
-      .font: UIFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: rgb(0xECEAF2), .paragraphStyle: style,
-    ])
-    let width = size.width - pad * 2 - 16
-    let lines = max(1, min(1 + (left / line).rounded(.down), lineCount(detail, width, line), 4))
-    let height = inset * 2 + lines * line + (showTitle ? row : 0) + (showFiles ? row : 0)
-    let box = CGRect(x: pad, y: bottom - height, width: size.width - pad * 2, height: height)
-    rgb(0x25252B).setFill()
-    UIBezierPath(roundedRect: box, cornerRadius: 7).fill()
-
-    let one = NSMutableParagraphStyle()
-    one.lineBreakMode = .byTruncatingTail
-    func put(_ s: String, _ color: UIColor, _ y: CGFloat) {
-      (s as NSString).draw(in: CGRect(x: box.minX + 8, y: y, width: width, height: row), withAttributes: [.font: UIFont.systemFont(ofSize: 12.5), .foregroundColor: color, .paragraphStyle: one])
-    }
-    var y = box.minY + inset
-    if showTitle {
-      put(step.title, rgb(0x9D9BA9), y)
-      y += row
-    }
-    detail.draw(with: CGRect(x: box.minX + 8, y: y, width: width, height: lines * line), options: options.union(.truncatesLastVisibleLine), context: nil)
-    if showFiles { put(step.files, rgb(0xA9ACE6), y + lines * line + 1) }
-    return box.minY - gap
   }
 
   static func sample(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil) -> CMSampleBuffer? {
