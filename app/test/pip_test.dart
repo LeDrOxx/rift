@@ -70,7 +70,7 @@ void main() {
     ]);
     var s = pipSnapshot(c, locked: false);
     expect((s.title, s.status, s.tone, s.latest, s.hidden), ('shop', 'Editing main.dart', PipTone.working, 2, 0));
-    expect(rows(s), ['user|You|Show me screenshot', 'tool|Rift|app status', 'message||Now the header', 'tool|Read|cat lib/a.dart', 'tool|Bash|sleep 150', 'tool|Edit|main.dart']);
+    expect(rows(s), ['user|You|Show me screenshot', 'tool|Rift|app status', 'message||Now the header', 'tool|Read|a.dart', 'tool|Bash|sleep 150', 'tool|Edit|main.dart']);
     expect(s.rows[3].failed, true);
     expect((s.rows.last.added, s.rows.last.removed), (3, 1));
 
@@ -92,7 +92,7 @@ void main() {
 
     var r = last(bash('cd /code/shop && npm test', 'Run the tests'));
     expect((r.kind, r.label, r.text), (PipRowKind.step, 'Run the tests', '\$ npm test'));
-    expect(last(bash('cat lib/a.dart lib/b.dart')).files, 'a.dart, b.dart');
+    expect(last(bash('flutter test test/a.dart test/b.dart')).files, 'a.dart, b.dart');
     expect(last(bash('x' * 900)).text.length, lessThan(310));
 
     c.state = 'waiting';
@@ -101,6 +101,21 @@ void main() {
     c.items.last.resolution = 'allow';
     r = last(ChatItem(ItemKind.question, id: 'q', data: {'questions': [{'question': 'Which one?'}]}));
     expect((r.label, r.text), ('Question', 'Which one?'));
+  });
+
+  test('commands that only read or edit files show just the names', () {
+    String last(ChatItem it) => rows(pipSnapshot(chat()..items.add(it), locked: false)).last;
+    expect(last(bash('cat lib/core/a.dart', 'Read the code')), 'tool|Read|a.dart');
+    expect(last(bash('cd .. && grep -n "x.dart|y; z" protocol/PROTOCOL.md 2>&1 | head -5')), 'tool|Read|PROTOCOL.md');
+    expect(last(bash("sed -n '1,9p' 'lib/a.dart'; sed -n 1,80p lib/b.dart lib/c.dart lib/a.dart")), 'tool|Read|b.dart, c.dart, +1');
+    expect(last(bash("sed -i '' 's/a/b/' lib/a.dart")), 'tool|Edit|a.dart');
+    expect(last(bash('python3 fix.py')..files = [patch('lib/a.dart', 2, 1)]), 'tool|Edit|a.dart');
+    // Here the command matters.
+    expect(last(bash('flutter test test/a.dart')), 'step||\$ flutter test test/a.dart');
+    expect(last(bash('cat a.dart && npm test')), 'step||\$ cat a.dart && npm test');
+    // So does all of what Claude asks for.
+    final c = chat(state: 'waiting')..items.add(ChatItem(ItemKind.permission, id: 'p', text: 'Bash', data: {'input': {'command': 'cat lib/a.dart'}}));
+    expect(rows(pipSnapshot(c, locked: false)).last, 'step||\$ cat lib/a.dart');
   });
 
   test('app lock hides everything but a generic status', () {

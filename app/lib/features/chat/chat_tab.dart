@@ -443,6 +443,28 @@ List<String> commandFiles(ChatItem it, ChatController chat) {
 final _writeCmd = RegExp(r'''(?:^|[;&|(]\s*|\s)(?:sed\s+(?:-\w*\s+)*-i|perl\s+(?:-\w*\s+)*-\w*i|tee\b|mv\b|cp\b|rm\b|touch\b|patch\b|git\s+(?:apply|checkout|restore|mv|rm)\b|dart\s+format\b|prettier\b.*--write)|[^<>&2]>{1,2}\s*[\w./]''');
 bool _writesFiles(ChatItem it) => _writeCmd.hasMatch((it.data['command'] ?? '').toString().replaceAll(RegExp(r'[12]?>\s*/dev/null|2>&1'), ''));
 
+const _filePrograms = {
+  'cat', 'sed', 'head', 'tail', 'less', 'more', 'nl', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'awk', 'cut', 'sort', 'uniq', 'tr', 'diff', //
+  'tee', 'cp', 'mv', 'touch', 'perl', 'cd', 'ls', 'pwd', 'echo', 'printf', 'sleep', 'true',
+};
+
+/// Names of the files a command changed, or names when all it does is read or edit files (`cat`,
+/// `sed`, `grep`…). Empty when the command itself matters more, like `flutter test test/a.dart`.
+List<String> bashFileNames(ChatItem it) {
+  if (it.files.isNotEmpty) return {for (final f in it.files) baseName(f.path)}.toList();
+  final cmd = '${it.data['command'] ?? ''}';
+  if (cmd.contains('<<')) return const [];
+  // Quoted text is mostly search patterns, which may hold separators and file names.
+  final bare = cmd.replaceAll(RegExp(r""""(?:\\.|[^"\\])*"|'[^']*'"""), '""').replaceAll(RegExp(r'\d?>&\d|&>'), ' ');
+  for (final part in bare.split(RegExp(r'[|&;\n]+'))) {
+    final program = part.trim().split(RegExp(r'\s+')).first;
+    if (program.isNotEmpty && !_filePrograms.contains(program)) return const [];
+  }
+  Set<String> names(String s) => {for (final m in _cmdFile.allMatches(s)) baseName(m.group(1)!)};
+  final found = names(bare);
+  return (found.isEmpty ? names(cmd) : found).toList();
+}
+
 /// Files a Bash command changed: name, +/− counts; tap for the diff.
 /// The program a shell command really runs: `cd x; python3 - <<EOF …` → `python3`.
 String _program(String cmd) {
