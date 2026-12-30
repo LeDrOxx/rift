@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../features/chat/attachment_view.dart';
 import '../features/chat/chat_controller.dart';
 import '../features/chat/edit_diff.dart';
 import '../features/chat/message_text.dart';
@@ -19,7 +20,7 @@ typedef PipFile = ({String name, int added, int removed});
 /// What the floating window shows.
 @immutable
 class PipSnapshot {
-  const PipSnapshot({required this.title, required this.status, required this.tone, this.text = '', this.message = -1, this.fromStart = false, this.files = const [], this.moreFiles = 0, this.since});
+  const PipSnapshot({required this.title, required this.status, required this.tone, this.text = '', this.message = -1, this.fromStart = false, this.files = const [], this.moreFiles = 0, this.image, this.moreImages = 0, this.since});
   final String title;
   final String status;
   final String text;
@@ -32,6 +33,10 @@ class PipSnapshot {
   /// The latest changed files, and how many more there are.
   final List<PipFile> files;
   final int moreFiles;
+
+  /// The newest image a tool returned (its attachment ref), and how many more there are.
+  final String? image;
+  final int moreImages;
   final PipTone tone;
   final DateTime? since;
 
@@ -40,14 +45,16 @@ class PipSnapshot {
         'fromStart': fromStart,
         'files': [for (final f in files) {'name': f.name, 'added': f.added, 'removed': f.removed}],
         'moreFiles': moreFiles,
+        'image': image,
+        'moreImages': moreImages,
         'tone': tone.name, 'since': since?.millisecondsSinceEpoch};
 
   @override
   bool operator ==(Object other) =>
       other is PipSnapshot && other.title == title && other.status == status && other.text == text && other.tone == tone && other.since == since &&
-      other.message == message && other.fromStart == fromStart && other.moreFiles == moreFiles && listEquals(other.files, files);
+      other.message == message && other.fromStart == fromStart && other.moreFiles == moreFiles && other.image == image && other.moreImages == moreImages && listEquals(other.files, files);
   @override
-  int get hashCode => Object.hash(title, status, text, tone, since, message, fromStart, moreFiles, Object.hashAll(files));
+  int get hashCode => Object.hash(title, status, text, tone, since, message, fromStart, moreFiles, image, moreImages, Object.hashAll(files));
 }
 
 /// At least this much of a long message is sent, which more than fills the window.
@@ -57,7 +64,8 @@ const _maxFiles = 2;
 
 /// With the app lock on ([locked]) only a generic status shows: the window is visible to anyone
 /// holding the phone.
-PipSnapshot pipSnapshot(ChatController c, {required bool locked}) {
+/// Images in [broken] couldn't be loaded and are left out.
+PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> broken = const {}}) {
   final end = c.items.reversed.where((i) => i.kind == ItemKind.result || i.kind == ItemKind.error || i.kind == ItemKind.user).firstOrNull;
   final (status, tone) = !c.client.connected
       ? ('Reconnecting', PipTone.offline)
@@ -71,6 +79,7 @@ PipSnapshot pipSnapshot(ChatController c, {required bool locked}) {
   final ended = !c.busy;
   final (text, message) = locked ? ('', -1) : _latestReply(c, fromStart: ended);
   final files = locked ? const <PipFile>[] : _changedFiles(c);
+  final images = locked ? const <String>[] : _images(c).where((r) => !broken.contains(r)).toList();
   return PipSnapshot(
     title: locked || c.general ? 'Claude' : baseName(c.project),
     status: status,
@@ -80,6 +89,8 @@ PipSnapshot pipSnapshot(ChatController c, {required bool locked}) {
     fromStart: ended,
     files: files.take(_maxFiles).toList(),
     moreFiles: files.length > _maxFiles ? files.length - _maxFiles : 0,
+    image: images.lastOrNull,
+    moreImages: images.isEmpty ? 0 : images.length - 1,
     since: tone == PipTone.working ? c.busySince : null,
   );
 }
@@ -122,10 +133,18 @@ List<PipFile> _changedFiles(ChatController c) {
     it.children.forEach(tool);
   }
 
-  final from = c.items.lastIndexWhere((i) => i.kind == ItemKind.user) + 1;
-  c.items.skip(from).where((i) => i.kind == ItemKind.tool).forEach(tool);
+  _turnTools(c).forEach(tool);
   return out.values.toList().reversed.toList();
 }
+
+Iterable<ChatItem> _turnTools(ChatController c) => c.items.skip(c.items.lastIndexWhere((i) => i.kind == ItemKind.user) + 1).where((i) => i.kind == ItemKind.tool);
+
+/// Images tools returned in this turn (screenshots, image files Claude read), oldest first.
+Set<String> _images(ChatController c) => {
+      for (final it in _turnTools(c).expand((t) => [t, ...t.children]))
+        for (final a in attachmentRefs(it.images))
+          if (a.isImage) a.ref,
+    };
 
 /// The floating window (Picture-in-Picture) that follows a working chat after leaving Rift.
 /// iOS draws it natively (`ChatPip.swift`); on Android it's the app itself, showing `PipView`.
@@ -145,6 +164,11 @@ class PipService extends ChangeNotifier {
   bool armed = false;
 
   final snapshot = ValueNotifier<PipSnapshot?>(null);
+
+  /// The loaded image; shown while it's the snapshot's.
+  final image = ValueNotifier<({String ref, Uint8List bytes})?>(null);
+  String? _loading;
+  final _broken = <String>{};
 
   ChatController? _chat;
   bool _locked = false;
@@ -213,6 +237,7 @@ class PipService extends ChangeNotifier {
     _chat?.removeListener(_changed);
     _chat?.client.removeListener(_changed);
     _chat = null;
+    _broken.clear();
   }
 
   /// Android: a picker opened by Rift isn't the user leaving it.
@@ -267,10 +292,30 @@ class PipService extends ChangeNotifier {
   void _push() {
     final c = _chat;
     if (c == null) return;
-    final next = pipSnapshot(c, locked: _locked);
+    final next = pipSnapshot(c, locked: _locked, broken: _broken);
     if (next == snapshot.value) return;
     snapshot.value = next;
     unawaited(_send('update', next.toJson()));
+    final ref = next.image;
+    if (ref != null && ref != image.value?.ref && ref != _loading) unawaited(_load(c, ref));
+  }
+
+  Future<void> _load(ChatController c, String ref) async {
+    _loading = ref;
+    try {
+      final bytes = await c.attachmentBytes(ref);
+      // A newer image (or none) is wanted by now.
+      if (_loading != ref || snapshot.value?.image != ref) return;
+      image.value = (ref: ref, bytes: bytes);
+      // iOS makes the thumbnail natively: Flutter can't use the GPU in the background.
+      if (Platform.isIOS) await _send('image', {'ref': ref, 'bytes': bytes});
+    } catch (_) {
+      // Offline is temporary: the next change tries again.
+      if (c.client.connected && identical(c, _chat)) _broken.add(ref);
+    } finally {
+      if (_loading == ref) _loading = null;
+      _changed();
+    }
   }
 
   Future<void> _send(String method, Object? args) async {
@@ -287,6 +332,7 @@ class PipService extends ChangeNotifier {
     _unfollow();
     Prefs.lockChanged.removeListener(_readLock);
     snapshot.dispose();
+    image.dispose();
     super.dispose();
   }
 }

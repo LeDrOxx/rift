@@ -83,8 +83,8 @@ class RunnerTests: XCTestCase {
 }
 
 class ChatPipTests: XCTestCase {
-  private func image(_ args: [String: Any]) throws -> CIImage {
-    CIImage(cvPixelBuffer: try XCTUnwrap(ChatPipFrame.pixels(ChatPip.Content(args))))
+  private func image(_ args: [String: Any], _ thumbnail: UIImage? = nil) throws -> CIImage {
+    CIImage(cvPixelBuffer: try XCTUnwrap(ChatPipFrame.pixels(ChatPip.Content(args), thumbnail: thumbnail)))
   }
 
   func testFrames() throws {
@@ -99,8 +99,28 @@ class ChatPipTests: XCTestCase {
       ("4-done-files", done.merging(["files": files]) { $1 }),
       ("5-done-short", done.merging(["text": "All set.", "files": [files[0]]]) { $1 }),
     ]
-    for (name, args) in frames {
-      let frame = try image(args)
+    // A phone and a desktop screenshot, through the same path as real ones.
+    let shots = try [CGSize(width: 1206, height: 2622), CGSize(width: 2880, height: 1800)].map { size in
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      let png = UIGraphicsImageRenderer(size: size, format: format).pngData { ctx in
+        UIColor.systemTeal.setFill()
+        ctx.fill(CGRect(origin: .zero, size: size))
+        UIColor.white.setFill()
+        ctx.fill(CGRect(x: size.width * 0.1, y: size.height * 0.1, width: size.width * 0.8, height: size.height * 0.2))
+      }
+      return try XCTUnwrap(ChatPipFrame.thumbnail(png))
+    }
+    XCTAssertLessThanOrEqual(shots[0].size.height, 456)
+    let withImage: [String: Any] = ["image": "a", "moreImages": 2]
+    let pictures: [(String, [String: Any], UIImage?)] = [
+      ("6-phone", base.merging(withImage) { $1 }, shots[0]),
+      ("7-desktop-files", base.merging(["image": "a", "files": files, "moreFiles": 2]) { $1 }, shots[1]),
+      ("8-phone-files-done", done.merging(["image": "a", "moreImages": 2, "files": files]) { $1 }, shots[0]),
+      ("9-loading", base.merging(["image": "a"]) { $1 }, nil),
+    ]
+    for (name, args, picture) in frames.map({ ($0.0, $0.1, nil) }) + pictures {
+      let frame = try image(args, picture)
       XCTAssertEqual(frame.extent.size, CGSize(width: ChatPipFrame.size.width * 3, height: ChatPipFrame.size.height * 3))
       let shot = XCTAttachment(image: UIImage(cgImage: try XCTUnwrap(CIContext().createCGImage(frame, from: frame.extent))))
       shot.name = name
