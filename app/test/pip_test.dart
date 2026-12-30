@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rift/core/file_icon_images.dart';
+import 'package:rift/core/file_icons.dart';
 import 'package:rift/core/pip.dart';
 import 'package:rift/core/rpc_client.dart';
 import 'package:rift/core/storage.dart';
@@ -29,6 +31,21 @@ class ImageChat extends ChatController {
   }
 }
 
+/// Has a theme icon for Dart files only.
+class IconClient extends RiftClient {
+  IconClient() : super(host: 'localhost', token: 't') {
+    state = ConnState.connected;
+  }
+  @override
+  Future<dynamic> call(String method, [Map<String, dynamic>? params, Duration timeout = const Duration(seconds: 30)]) async => {
+        'icons': {
+          for (final n in params!['names'] as List)
+            if ('$n'.endsWith('.dart'))
+              n: {'kind': 'img', 'src': 'data:image/svg+xml;base64,${base64Encode(utf8.encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h20v20h-20z" fill="#0000ff"/></svg>'))}'},
+        },
+      };
+}
+
 final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
 
 ChatItem shot(String ref) => ChatItem(ItemKind.tool, text: 'Read')..images = [{'ref': ref, 'kind': 'image'}];
@@ -52,7 +69,7 @@ void main() {
   List<Map> updates() => [for (final c in calls) if (c.method == 'update') c.arguments as Map];
   Future<void> native(WidgetTester t, bool active) => t.binding.defaultBinaryMessenger.handlePlatformMessage('rift/pip', const StandardMethodCodec().encodeMethodCall(MethodCall('changed', active)), (_) {});
 
-  List<String> rows(PipSnapshot s) => [for (final r in s.rows) '${r.kind.name}|${r.label}|${r.text}'];
+  List<String> rows(PipSnapshot s) => [for (final r in s.rows) '${r.kind.name}|${r.label}|${r.text.isEmpty ? r.files.replaceAll('\n', ', ') : r.text}'];
   ChatItem bash(String cmd, [String? desc]) => ChatItem(ItemKind.tool, text: 'Bash', data: {'command': cmd, 'description': ?desc});
   ChatItem edit(FilePatch p) => ChatItem(ItemKind.tool, text: 'Edit', data: {'file_path': p.path})..patch = p;
 
@@ -92,7 +109,7 @@ void main() {
 
     var r = last(bash('cd /code/shop && npm test', 'Run the tests'));
     expect((r.kind, r.label, r.text), (PipRowKind.step, 'Run the tests', '\$ npm test'));
-    expect(last(bash('flutter test test/a.dart test/b.dart')).files, 'a.dart, b.dart');
+    expect(last(bash('flutter test test/a.dart test/b.dart')).files, 'a.dart\nb.dart');
     expect(last(bash('x' * 900)).text.length, lessThan(310));
 
     c.state = 'waiting';
@@ -153,7 +170,7 @@ void main() {
       edit(patch('lib/failed.dart', 7, 7))..isError = true,
       edit(patch('lib/a.dart', 10, 20)),
     ]);
-    expect(pipSnapshot(c, locked: false).changes, (names: '3 files · a.dart, c.txt, b.dart', added: 19, removed: 22));
+    expect(pipSnapshot(c, locked: false).changes, (label: '3 files', files: 'a.dart\nc.txt\nb.dart', added: 19, removed: 22));
   });
 
   test('a busy turn: the message and the newest steps stay in view', () {
@@ -187,6 +204,48 @@ void main() {
     await t.pump(const Duration(milliseconds: 260));
     expect(pip.snapshot.value!.image, 'b');
     expect(c.asked, ['b', 'bad']);
+    await t.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('file icons: badges first, then the theme\'s, kept through a reconnect', (t) async {
+    final client = IconClient();
+    FileIcons.instance.attach(client);
+    addTearDown(() => FileIcons.instance.attach(null));
+    var changed = 0;
+    final sent = <String>[];
+    final icons = FileIconImages(canDraw: () => true, send: (id, _) async => sent.add(id), onChanged: () => changed++);
+    addTearDown(icons.dispose);
+    Future<void> settle() => t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+
+    await t.runAsync(() async {
+      expect(icons.idFor('main.dart'), null);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    });
+    await settle();
+    icons.idFor('main.dart');
+    await settle();
+    final themed = icons.idFor('main.dart')!;
+    expect(themed, startsWith('img '));
+    expect(icons.idFor('other.dart'), isNotNull);
+    // No icon in the theme: the badge.
+    icons.idFor('a.ts');
+    await settle();
+    expect(icons.idFor('a.ts'), startsWith('badge TS'));
+    expect(sent.toSet(), icons.images.keys.toSet());
+    expect(changed, sent.length);
+
+    // The SVG is really in the image: its blue fills the middle.
+    final px = await t.runAsync(() => icons.images[themed]!.toByteData());
+    const middle = (24 * FileIconImages.pixels + 24) * 4;
+    expect([for (var i = 0; i < 4; i++) px!.getUint8(middle + i)], [0, 0, 255, 255]);
+
+    FileIcons.instance.attach(null);
+    expect(icons.idFor('main.dart'), themed);
+
+    // The window names each file's icon.
+    final c = chat()..items.addAll([bash('cat lib/main.dart lib/a.ts lib/b.zzz'), edit(patch('lib/main.dart', 1, 0))]);
+    expect(pipSnapshot(c, locked: false, icon: (n) => n == 'a.ts' ? 'ts' : n == 'main.dart' ? 'dart' : null).icons, {'main.dart': 'dart', 'a.ts': 'ts'});
+    expect(pipSnapshot(c, locked: true, icon: (_) => 'x').icons, isEmpty);
     await t.pump(const Duration(seconds: 1));
   });
 
@@ -248,6 +307,7 @@ void main() {
       pipRow(PipRowKind.user, 'long ' * 40, label: 'You'),
       pipRow(PipRowKind.message, 'word ' * 200),
       pipRow(PipRowKind.tool, 'long_name' * 20, label: 'Edit', added: 1234, removed: 567),
+      pipRow(PipRowKind.tool, '', files: '${'long_name' * 20}.dart\nb.dart\n+3', label: 'Read'),
       pipRow(PipRowKind.step, '\$ ${'npm test ' * 40}', label: 'Run ' * 30, files: 'a.dart', mono: true),
     ];
     for (final size in const [Size(150, 125), Size(420, 350)]) {
@@ -256,7 +316,7 @@ void main() {
         await t.pumpWidget(MaterialApp(
           home: PipView(
             image: png,
-            snapshot: PipSnapshot(title: 'shop' * 30, status: 'Editing ' * 9, tone: PipTone.working, rows: all, latest: 1, message: done ? 1 : 2, fromStart: done, changes: (names: 'a, ' * 60, added: 1, removed: 2), image: 'a', moreImages: 3, since: DateTime.now()),
+            snapshot: PipSnapshot(title: 'shop' * 30, status: 'Editing ' * 9, tone: PipTone.working, rows: all, latest: 1, message: done ? 1 : 2, fromStart: done, changes: (label: '9 files', files: 'a.dart\n' * 60, added: 1, removed: 2), image: 'a', moreImages: 3, since: DateTime.now()),
           ),
         ));
         await t.pump(const Duration(milliseconds: 400));

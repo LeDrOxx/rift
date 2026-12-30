@@ -39,10 +39,12 @@ final class ChatPip: NSObject {
     var hidden = 0
     var message = -1
     var fromStart = false
-    /// Changed files: label, added and removed.
+    /// Changed files: label, files, added and removed.
     var changes: Row?
     var image: String?
     var moreImages = 0
+    /// Icon ids by file name.
+    var icons: [String: String] = [:]
     var since: Date?
 
     init() {}
@@ -55,9 +57,10 @@ final class ChatPip: NSObject {
       hidden = a["hidden"] as? Int ?? 0
       message = a["message"] as? Int ?? -1
       fromStart = a["fromStart"] as? Bool ?? false
-      changes = (a["changes"] as? [String: Any]).map { Row($0.merging(["text": $0["names"] ?? ""]) { $1 }) }
+      changes = (a["changes"] as? [String: Any]).map(Row.init)
       image = a["image"] as? String
       moreImages = a["moreImages"] as? Int ?? 0
+      icons = a["icons"] as? [String: String] ?? [:]
       since = (a["since"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
     }
   }
@@ -72,6 +75,8 @@ final class ChatPip: NSObject {
   private var fade: Timer?
   private var textAlpha: CGFloat = 1
   private var thumbnail: (ref: String, image: UIImage)?
+  /// File icons by id. Flutter makes each one once, while it can.
+  private var icons: [String: UIImage] = [:]
   private var savedAudio: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
 
   init(channel: FlutterMethodChannel) {
@@ -98,6 +103,11 @@ final class ChatPip: NSObject {
       let newMessage = next.message != content.message && next.latest >= 0
       content = next
       if newMessage && active { fadeIn() } else { draw() }
+      result(nil)
+    case "icon":
+      if let args = call.arguments as? [String: Any], let id = args["id"] as? String, let data = (args["bytes"] as? FlutterStandardTypedData)?.data {
+        icons[id] = ChatPipFrame.thumbnail(data)
+      }
       result(nil)
     case "image":
       result(nil)
@@ -205,7 +215,7 @@ final class ChatPip: NSObject {
   }
 
   private func draw() {
-    guard let layer, let frame = ChatPipFrame.sample(content, textAlpha: textAlpha, thumbnail: thumbnail?.ref == content.image ? thumbnail?.image : nil) else { return }
+    guard let layer, let frame = ChatPipFrame.sample(content, textAlpha: textAlpha, thumbnail: thumbnail?.ref == content.image ? thumbnail?.image : nil, icons: icons) else { return }
     if #available(iOS 17.0, *) {
       let renderer = layer.sampleBufferRenderer
       if renderer.status == .failed || renderer.requiresFlushToResumeDecoding { renderer.flush() }
@@ -269,6 +279,7 @@ enum ChatPipFrame {
   private static let code: CGFloat = 16
   private static let gap: CGFloat = 3
   private static let inset: CGFloat = 5
+  private static let iconSize: CGFloat = 13
   private static let more = "Open Rift to read more"
 
   private static let text = rgb(0xECEAF2)
@@ -305,7 +316,7 @@ enum ChatPipFrame {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
   }
 
-  static func pixels(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil) -> CVPixelBuffer? {
+  static func pixels(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil, icons: [String: UIImage] = [:]) -> CVPixelBuffer? {
     let w = Int(size.width * scale), h = Int(size.height * scale)
     var out: CVPixelBuffer?
     let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary
@@ -321,7 +332,7 @@ enum ChatPipFrame {
     ctx.scaleBy(x: scale, y: -scale)
     UIGraphicsPushContext(ctx)
     defer { UIGraphicsPopContext() }
-    paint(c, ctx, textAlpha, thumbnail)
+    paint(c, ctx, textAlpha, thumbnail, icons)
     return buffer
   }
 
@@ -438,6 +449,20 @@ enum ChatPipFrame {
     return w
   }
 
+  /// File names on one line, each with its icon, as far as they fit.
+  private static func putFiles(_ files: String, _ font: UIFont, _ color: UIColor, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ icon: (String) -> UIImage?) {
+    var x = x
+    let end = x + width
+    for name in files.components(separatedBy: "\n") {
+      guard end - x >= 30 else { return }
+      if let image = icon(name) {
+        image.draw(in: CGRect(x: x, y: y + (row - iconSize) / 2, width: iconSize, height: iconSize))
+        x += iconSize + 4
+      }
+      x += put(name, font, color, x, y, end - x) + 9
+    }
+  }
+
   /// "+12 −3", ending at `x`; returns where it starts.
   private static func counts(_ r: ChatPip.Content.Row, _ x: CGFloat, _ y: CGFloat) -> CGFloat {
     var x = x
@@ -448,10 +473,11 @@ enum ChatPipFrame {
     return x
   }
 
-  private static func paint(_ c: ChatPip.Content, _ ctx: CGContext, _ textAlpha: CGFloat, _ thumbnail: UIImage?) {
+  private static func paint(_ c: ChatPip.Content, _ ctx: CGContext, _ textAlpha: CGFloat, _ thumbnail: UIImage?, _ icons: [String: UIImage]) {
     rgb(0x16161A).setFill()
     ctx.fill(CGRect(origin: .zero, size: size))
     let width = size.width - pad * 2, right = size.width - pad
+    let icon = { (name: String) in c.icons[name].flatMap { icons[$0] } }
 
     // The status first, then the time; the project's name takes what's left.
     let statusFont = UIFont.systemFont(ofSize: 16, weight: .semibold)
@@ -467,7 +493,8 @@ enum ChatPipFrame {
     if let changes = c.changes {
       bottom -= row
       let x = counts(changes, right, bottom)
-      put(changes.text, small, text, pad, bottom, x - pad - 4)
+      let label = changes.label.isEmpty ? 0 : put(changes.label, small, dim, pad, bottom, 90) + 8
+      putFiles(changes.files, small, text, pad + label, bottom, x - pad - label - 4, icon)
       bottom -= 6
       rgb(0x303038).setFill()
       ctx.fill(CGRect(x: pad, y: bottom, width: width, height: 1))
@@ -532,17 +559,18 @@ enum ChatPipFrame {
         let height = CGFloat(p.lines) * code
         let font = r.mono ? mono : plainStep
         wrapped(r.text, font, text, code).draw(with: CGRect(x: pad + 8, y: at - lift(font, code), width: body - 16, height: height), options: options.union(.truncatesLastVisibleLine), context: nil)
-        if p.files { put(r.files, small, accent, pad + 8, at + height, body - 16) }
+        if p.files { putFiles(r.files, small, accent, pad + 8, at + height, body - 16, icon) }
       default:
         let end = counts(r, pad + body, y)
         let label = put(r.label, small, r.failed ? failure : r.kind == "user" ? accent : dim, pad, y, 90)
-        put(r.text, r.mono ? mono : small, text.withAlphaComponent(0.85), pad + label + 7, y, end - pad - label - 9)
+        let color = text.withAlphaComponent(0.85), x = pad + label + 7, room = end - pad - label - 9
+        if r.text.isEmpty { putFiles(r.files, small, color, x, y, room, icon) } else { put(r.text, r.mono ? mono : small, color, x, y, room) }
       }
     }
   }
 
-  static func sample(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil) -> CMSampleBuffer? {
-    guard let buffer = pixels(c, textAlpha: textAlpha, thumbnail: thumbnail) else { return nil }
+  static func sample(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil, icons: [String: UIImage] = [:]) -> CMSampleBuffer? {
+    guard let buffer = pixels(c, textAlpha: textAlpha, thumbnail: thumbnail, icons: icons) else { return nil }
     var format: CMVideoFormatDescription?
     CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer, formatDescriptionOut: &format)
     guard let format else { return nil }

@@ -10,11 +10,14 @@ import '../../core/theme.dart';
 
 /// Rift inside Android's floating window. Same layout as `ChatPipFrame` in `ChatPip.swift` (iOS).
 class PipView extends StatefulWidget {
-  const PipView({super.key, required this.snapshot, this.image});
+  const PipView({super.key, required this.snapshot, this.image, this.icons = const {}});
   final PipSnapshot? snapshot;
 
   /// The snapshot's image, once loaded.
   final Uint8List? image;
+
+  /// The snapshot's file icons, by id.
+  final Map<String, ui.Image> icons;
   @override
   State<PipView> createState() => _PipViewState();
 }
@@ -70,7 +73,7 @@ class _PipViewState extends State<PipView> with SingleTickerProviderStateMixin {
     return ColoredBox(
       color: RiftColors.bg,
       // Laid out at one size and scaled, so it looks the same however large the window is.
-      child: s == null ? null : FittedBox(child: CustomPaint(size: PipPainter.size, painter: PipPainter(s, picture: _picture, fade: _fade, now: DateTime.now()))),
+      child: s == null ? null : FittedBox(child: CustomPaint(size: PipPainter.size, painter: PipPainter(s, picture: _picture, icons: widget.icons, fade: _fade, now: DateTime.now()))),
     );
   }
 }
@@ -92,14 +95,16 @@ class PipPiece {
 }
 
 class PipPainter extends CustomPainter {
-  PipPainter(this.s, {this.picture, required this.fade, required this.now}) : super(repaint: fade);
+  PipPainter(this.s, {this.picture, this.icons = const {}, required this.fade, required this.now}) : super(repaint: fade);
   final PipSnapshot s;
   final ui.Image? picture;
+  final Map<String, ui.Image> icons;
   final Animation<double> fade;
   final DateTime now;
 
   static const size = Size(300, 250);
   static const pad = 13.0, top = 37.0, line = 18.0, row = 17.0, code = 16.0, gap = 3.0, inset = 5.0;
+  static const _icon = 13.0;
   static const _more = 'Open Rift to read more';
 
   static const _message = TextStyle(fontSize: 14, height: line / 14, color: RiftColors.text);
@@ -217,6 +222,20 @@ class PipPainter extends CustomPainter {
       return x;
     }
 
+    /// File names on one line, each with its icon, as far as they fit.
+    void putFiles(String files, TextStyle style, double x, double y, double width) {
+      final end = x + width;
+      for (final name in files.split('\n')) {
+        final icon = icons[s.icons[name]];
+        if (end - x < 30) return;
+        if (icon != null) {
+          canvas.drawImageRect(icon, Rect.fromLTWH(0, 0, icon.width.toDouble(), icon.height.toDouble()), Rect.fromLTWH(x, y + (row - _icon) / 2, _icon, _icon), Paint()..filterQuality = FilterQuality.medium);
+          x += _icon + 4;
+        }
+        x += put(name, style, x, y, end - x) + 9;
+      }
+    }
+
     const right = 300 - pad, width = 300 - pad * 2;
     final tint = _tint(s.tone);
     final since = s.since;
@@ -232,7 +251,8 @@ class PipPainter extends CustomPainter {
     if (s.changes case final c?) {
       bottom -= row;
       final x = counts(c.added, c.removed, right, bottom);
-      put(c.names, _small.copyWith(color: RiftColors.text), pad, bottom, x - pad - 4);
+      final label = c.label.isEmpty ? 0 : put(c.label, _small, pad, bottom, 90) + 8;
+      putFiles(c.files, _small.copyWith(color: RiftColors.text), pad + label, bottom, x - pad - label - 4);
       bottom -= 6;
       canvas.drawRect(Rect.fromLTWH(pad, bottom, width, 1), Paint()..color = RiftColors.border);
       bottom -= 6;
@@ -282,7 +302,7 @@ class PipPainter extends CustomPainter {
             final end = counts(r.added, r.removed, pad + body, y);
             final label = put(r.label, _small.copyWith(color: r.failed ? RiftColors.error : r.kind == PipRowKind.user ? RiftColors.accentText : RiftColors.textDim), pad, y, 90);
             final style = r.mono ? _mono.copyWith(height: row / 11.5) : _small;
-            put(r.text, style.copyWith(color: RiftColors.text.withValues(alpha: 0.85)), pad + label + 7, y, end - pad - label - 9);
+            (r.text.isEmpty ? putFiles : put)(r.text.isEmpty ? r.files : r.text, style.copyWith(color: RiftColors.text.withValues(alpha: 0.85)), pad + label + 7, y, end - pad - label - 9);
           case PipRowKind.step:
             canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(pad, y, body, p.height), const Radius.circular(7)), Paint()..color = RiftColors.panel);
             var at = y + inset;
@@ -292,7 +312,7 @@ class PipPainter extends CustomPainter {
             }
             final t = _text(r.text, r.mono ? _mono : _plainStep, body - 16, lines: p.lines)..paint(canvas, Offset(pad + 8, at));
             t.dispose();
-            if (p.files) put(r.files, _small.copyWith(color: RiftColors.accentText), pad + 8, at + p.lines * code, body - 16);
+            if (p.files) putFiles(r.files, _small.copyWith(color: RiftColors.accentText), pad + 8, at + p.lines * code, body - 16);
         }
       }
       y += p.height + gap;
@@ -346,7 +366,7 @@ class _PipHostState extends State<PipHost> {
               listenable: Listenable.merge([pip.snapshot, pip.image]),
               builder: (_, _) {
                 final s = pip.snapshot.value, image = pip.image.value;
-                return PipView(snapshot: s, image: image != null && image.ref == s?.image ? image.bytes : null);
+                return PipView(snapshot: s, image: image != null && image.ref == s?.image ? image.bytes : null, icons: pip.icons.images);
               },
             ),
         ]);

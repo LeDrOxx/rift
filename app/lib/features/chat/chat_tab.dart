@@ -1728,11 +1728,18 @@ const _badges = <String, (String, Color, Color)>{
 /// A file's icon: the computer's VS Code icon theme when the agent has it, else its type badge.
 Widget fileBadge(String name, {double size = 16}) => FileIconView(name, size: size, fallback: _typeBadge(name, size: size));
 
-/// A file's type badge (a plain document icon for unknown types).
-Widget _typeBadge(String name, {double size = 16}) {
+Iterable<String> get badgeTypes => _badges.keys;
+
+/// Label, background and text colour of a file's type badge, or null for unknown types.
+(String, Color, Color)? fileBadgeOf(String name) {
   final n = name.toLowerCase();
   final ext = n.contains('.') ? n.substring(n.lastIndexOf('.') + 1) : '';
-  final b = _badges[ext] ?? (n == 'pubspec.lock' ? _badges['yaml'] : null);
+  return _badges[ext] ?? (n == 'pubspec.lock' ? _badges['yaml'] : null);
+}
+
+/// A file's type badge (a plain document icon for unknown types).
+Widget _typeBadge(String name, {double size = 16}) {
+  final b = fileBadgeOf(name);
   if (b == null) return AppIcon(AppIcons.file, size: size, color: RiftColors.textDim);
   final (label, bg, fg) = b;
   return Container(
