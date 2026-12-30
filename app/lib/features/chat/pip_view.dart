@@ -77,19 +77,28 @@ class _PipViewState extends State<PipView> {
                 ]),
                 const SizedBox(height: 7),
                 Expanded(
-                  // A new message fades in, so it's noticed.
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(
-                      child: TweenAnimationBuilder<double>(
-                        key: ValueKey(s.message),
-                        tween: Tween(begin: 0.1, end: 1),
-                        duration: const Duration(milliseconds: 300),
-                        builder: (_, v, child) => Opacity(opacity: v, child: child),
-                        child: _Message(text: s.text, fromStart: s.fromStart),
+                  child: LayoutBuilder(builder: (context, box) {
+                    final textWidth = box.maxWidth - (s.image == null ? 0 : _Thumbnail.maxWidth + 10);
+                    final step = s.step == null ? null : _StepLayout.fit(context, s.step!, box.biggest, _Message.linesOf(context, s.text, textWidth), hasImage: s.image != null);
+                    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Expanded(
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Expanded(
+                            // A new message fades in, so it's noticed.
+                            child: TweenAnimationBuilder<double>(
+                              key: ValueKey(s.message),
+                              tween: Tween(begin: 0.1, end: 1),
+                              duration: const Duration(milliseconds: 300),
+                              builder: (_, v, child) => Opacity(opacity: v, child: child),
+                              child: _Message(text: s.text, fromStart: s.fromStart),
+                            ),
+                          ),
+                          if (s.image != null) ...[const SizedBox(width: 10), _Thumbnail(bytes: widget.image, more: s.moreImages)],
+                        ]),
                       ),
-                    ),
-                    if (s.image != null) ...[const SizedBox(width: 10), _Thumbnail(bytes: widget.image, more: s.moreImages)],
-                  ]),
+                      if (step != null) ...[const SizedBox(height: 8), _StepBox(step: s.step!, layout: step)],
+                    ]);
+                  }),
                 ),
                 if (s.files.isNotEmpty) ...[
                   const SizedBox(height: 6),
@@ -116,10 +125,14 @@ class _Message extends StatelessWidget {
 
   static const _line = 19.5;
 
+  static TextStyle _style(BuildContext context) => DefaultTextStyle.of(context).style.merge(const TextStyle(fontSize: 15, height: _line / 15, color: RiftColors.text));
+
+  static int linesOf(BuildContext context, String text, double width) => text.isEmpty ? 0 : _countLines(context, text, _style(context), width);
+
   @override
   Widget build(BuildContext context) {
     if (text.isEmpty) return const SizedBox.expand();
-    final style = DefaultTextStyle.of(context).style.merge(const TextStyle(fontSize: 15, height: _line / 15, color: RiftColors.text));
+    final style = _style(context);
     return LayoutBuilder(builder: (context, box) {
       final lines = (box.maxHeight / _line).floor().clamp(1, 20);
       final painter = TextPainter(text: TextSpan(text: text, style: style), textDirection: Directionality.of(context), maxLines: lines)..layout(maxWidth: box.maxWidth);
@@ -149,18 +162,79 @@ class _Message extends StatelessWidget {
   }
 }
 
+int _countLines(BuildContext context, String text, TextStyle style, double width) {
+  final painter = TextPainter(text: TextSpan(text: text, style: style), textDirection: Directionality.of(context), maxLines: 20)..layout(maxWidth: width);
+  final lines = painter.computeLineMetrics().length;
+  painter.dispose();
+  return lines;
+}
+
+/// How much of the step fits. The message keeps three lines (two when crowded); the command comes
+/// first, then its description, the files it names, and more lines of the command.
+class _StepLayout {
+  const _StepLayout(this.lines, this.title, this.files);
+  final int lines;
+  final bool title;
+  final bool files;
+
+  static const pad = 6.0, line = 16.0, row = 17.0;
+
+  static TextStyle style(BuildContext context) =>
+      DefaultTextStyle.of(context).style.merge(const TextStyle(fontFamily: 'monospace', fontSize: 12, height: line / 12, letterSpacing: 0, color: RiftColors.text));
+
+  static _StepLayout? fit(BuildContext context, PipStep step, Size box, int messageLines, {required bool hasImage}) {
+    double room(int most) {
+      final kept = messageLines.clamp(0, most) * _Message._line;
+      return box.height - (hasImage && kept < 60 ? 60 : kept) - 8 - pad * 2;
+    }
+
+    var left = room(3);
+    if (left < line) left = room(2);
+    if (left < line) return null;
+    left -= line;
+    final title = step.title.isNotEmpty && left >= row;
+    if (title) left -= row;
+    final files = step.files.isNotEmpty && left >= row;
+    if (files) left -= row;
+    final wanted = _countLines(context, step.detail, style(context), box.width - 16);
+    return _StepLayout((1 + left ~/ line).clamp(1, wanted.clamp(1, 4)), title, files);
+  }
+}
+
+class _StepBox extends StatelessWidget {
+  const _StepBox({required this.step, required this.layout});
+  final PipStep step;
+  final _StepLayout layout;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget row(String s, Color c) => SizedBox(height: _StepLayout.row, child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, height: 1.25, color: c)));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: _StepLayout.pad),
+      decoration: BoxDecoration(color: RiftColors.panel, borderRadius: BorderRadius.circular(7)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (layout.title) row(step.title, RiftColors.textDim),
+        SizedBox(height: layout.lines * _StepLayout.line, child: Text(step.detail, maxLines: layout.lines, overflow: TextOverflow.ellipsis, style: _StepLayout.style(context))),
+        if (layout.files) row(step.files, RiftColors.accentText),
+      ]),
+    );
+  }
+}
+
 /// The newest image, beside the message; an empty box until it's loaded, so the text doesn't jump.
 class _Thumbnail extends StatelessWidget {
   const _Thumbnail({required this.bytes, required this.more});
   final Uint8List? bytes;
   final int more;
 
+  static const maxWidth = 104.0;
+
   @override
   Widget build(BuildContext context) {
     final bytes = this.bytes;
     const empty = SizedBox(width: 60, height: 60, child: ColoredBox(color: RiftColors.panel));
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 104),
+      constraints: const BoxConstraints(maxWidth: maxWidth),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(6),
         child: Stack(children: [

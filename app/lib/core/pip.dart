@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../features/chat/attachment_view.dart';
 import '../features/chat/chat_controller.dart';
+import '../features/chat/chat_tab.dart';
 import '../features/chat/edit_diff.dart';
 import '../features/chat/message_text.dart';
 import '../features/chat/working_line.dart';
@@ -15,12 +16,14 @@ import 'storage.dart';
 
 enum PipTone { working, waiting, done, error, offline }
 
+/// What a tool is doing: a command with its description and the files it names, a search, a web page.
+typedef PipStep = ({String title, String detail, String files});
 typedef PipFile = ({String name, int added, int removed});
 
 /// What the floating window shows.
 @immutable
 class PipSnapshot {
-  const PipSnapshot({required this.title, required this.status, required this.tone, this.text = '', this.message = -1, this.fromStart = false, this.files = const [], this.moreFiles = 0, this.image, this.moreImages = 0, this.since});
+  const PipSnapshot({required this.title, required this.status, required this.tone, this.text = '', this.message = -1, this.fromStart = false, this.files = const [], this.moreFiles = 0, this.image, this.moreImages = 0, this.step, this.since});
   final String title;
   final String status;
   final String text;
@@ -37,6 +40,7 @@ class PipSnapshot {
   /// The newest image a tool returned (its attachment ref), and how many more there are.
   final String? image;
   final int moreImages;
+  final PipStep? step;
   final PipTone tone;
   final DateTime? since;
 
@@ -47,14 +51,15 @@ class PipSnapshot {
         'moreFiles': moreFiles,
         'image': image,
         'moreImages': moreImages,
+        'step': step == null ? null : {'title': step!.title, 'detail': step!.detail, 'files': step!.files},
         'tone': tone.name, 'since': since?.millisecondsSinceEpoch};
 
   @override
   bool operator ==(Object other) =>
       other is PipSnapshot && other.title == title && other.status == status && other.text == text && other.tone == tone && other.since == since &&
-      other.message == message && other.fromStart == fromStart && other.moreFiles == moreFiles && other.image == image && other.moreImages == moreImages && listEquals(other.files, files);
+      other.message == message && other.fromStart == fromStart && other.moreFiles == moreFiles && other.image == image && other.moreImages == moreImages && other.step == step && listEquals(other.files, files);
   @override
-  int get hashCode => Object.hash(title, status, text, tone, since, message, fromStart, moreFiles, image, moreImages, Object.hashAll(files));
+  int get hashCode => Object.hash(title, status, text, tone, since, message, fromStart, moreFiles, image, moreImages, step, Object.hashAll(files));
 }
 
 /// At least this much of a long message is sent, which more than fills the window.
@@ -91,6 +96,7 @@ PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> bro
     moreFiles: files.length > _maxFiles ? files.length - _maxFiles : 0,
     image: images.lastOrNull,
     moreImages: images.isEmpty ? 0 : images.length - 1,
+    step: locked || ended ? null : _currentStep(c),
     since: tone == PipTone.working ? c.busySince : null,
   );
 }
@@ -135,6 +141,38 @@ List<PipFile> _changedFiles(ChatController c) {
 
   _turnTools(c).forEach(tool);
   return out.values.toList().reversed.toList();
+}
+
+/// The step Claude is on, or asks to take. It stays until the next one, so quick steps don't flicker.
+/// Null when the status says it all already ("Editing main.dart").
+PipStep? _currentStep(ChatController c) {
+  if (c.state == 'waiting') {
+    final ask = c.items.reversed.where((i) => i.kind == ItemKind.permission && i.resolution == null).firstOrNull;
+    final input = ask?.data['input'];
+    if (ask == null || input is! Map) return null;
+    return _step(ChatItem(ItemKind.tool, text: ask.text, data: Map<String, dynamic>.from(input)), c, asking: true);
+  }
+  final last = c.items.lastOrNull;
+  return last?.kind == ItemKind.tool ? _step(last!, c) : null;
+}
+
+const _saidByStatus = {'Read', 'Edit', 'MultiEdit', 'NotebookEdit', 'Write'};
+const _maxDetail = 300;
+
+PipStep? _step(ChatItem it, ChatController c, {bool asking = false}) {
+  final bash = it.text == 'Bash';
+  if (const {'TodoWrite', 'AskUserQuestion', 'ExitPlanMode'}.contains(it.text) || (!asking && _saidByStatus.contains(it.text))) return null;
+  var detail = toolSummary(it.text, it.data).trim();
+  // Where it runs matters less than what runs.
+  if (bash) detail = detail.replaceFirst(RegExp(r'^cd\s+("[^"]*"|\S+?)\s*(&&|;|\n)\s*'), '');
+  if (detail.isEmpty) return null;
+  if (detail.length > _maxDetail) detail = '${String.fromCharCodes(detail.runes.take(_maxDetail))}…';
+  final names = bash ? {for (final f in commandFiles(it, c)) baseName(f)} : const <String>{};
+  return (
+    title: bash ? '${it.data['description'] ?? ''}'.trim() : toolLabel(it.text),
+    detail: bash ? '\$ $detail' : detail,
+    files: [...names.take(3), if (names.length > 3) '+${names.length - 3}'].join(', '),
+  );
 }
 
 Iterable<ChatItem> _turnTools(ChatController c) => c.items.skip(c.items.lastIndexWhere((i) => i.kind == ItemKind.user) + 1).where((i) => i.kind == ItemKind.tool);

@@ -19,6 +19,14 @@ final class ChatPip: NSObject {
     var moreFiles = 0
     var image: String?
     var moreImages = 0
+    var step: Step?
+
+    /// What a tool is doing: a command, its description and the files it names.
+    struct Step: Equatable {
+      let title: String
+      let detail: String
+      let files: String
+    }
 
     struct File: Equatable {
       let name: String
@@ -39,6 +47,9 @@ final class ChatPip: NSObject {
       }
       image = args["image"] as? String
       moreImages = args["moreImages"] as? Int ?? 0
+      step = (args["step"] as? [String: Any]).map {
+        Step(title: $0["title"] as? String ?? "", detail: $0["detail"] as? String ?? "", files: $0["files"] as? String ?? "")
+      }
       moreFiles = args["moreFiles"] as? Int ?? 0
       since = (args["since"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
     }
@@ -349,6 +360,16 @@ enum ChatPipFrame {
     }
 
     let top: CGFloat = 59
+    let wrap = NSMutableParagraphStyle()
+    wrap.minimumLineHeight = lineHeight
+    wrap.maximumLineHeight = lineHeight
+    let text = NSAttributedString(string: c.text, attributes: [
+      .font: UIFont.systemFont(ofSize: 15), .foregroundColor: rgb(0xECEAF2).withAlphaComponent(textAlpha), .paragraphStyle: wrap,
+    ])
+    if let step = c.step {
+      let messageLines = c.text.isEmpty ? 0 : lineCount(text, c.image == nil ? width : width - 114, lineHeight)
+      bottom = paint(step, ctx, top: top, bottom: bottom, messageLines: messageLines, hasImage: c.image != nil)
+    }
     var textWidth = width
     if c.image != nil {
       // Beside the message; an empty box until it's loaded, so the text doesn't jump.
@@ -376,14 +397,7 @@ enum ChatPipFrame {
     }
 
     guard !c.text.isEmpty else { return }
-    let wrap = NSMutableParagraphStyle()
-    wrap.minimumLineHeight = lineHeight
-    wrap.maximumLineHeight = lineHeight
-    let text = NSAttributedString(string: c.text, attributes: [
-      .font: UIFont.systemFont(ofSize: 15), .foregroundColor: rgb(0xECEAF2).withAlphaComponent(textAlpha), .paragraphStyle: wrap,
-    ])
-    let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
-    let total = (text.boundingRect(with: CGSize(width: textWidth, height: .greatestFiniteMagnitude), options: options, context: nil).height / lineHeight).rounded()
+    let total = lineCount(text, textWidth, lineHeight)
     // Whole lines, so none is cut in half.
     var lines = max(1, ((bottom - top) / lineHeight).rounded(.down))
     let cut = total > lines
@@ -402,6 +416,57 @@ enum ChatPipFrame {
       text.draw(with: CGRect(x: box.minX, y: cut ? box.maxY - height : box.minY, width: textWidth, height: height), options: options, context: nil)
     }
     ctx.restoreGState()
+  }
+
+  private static let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+
+  private static func lineCount(_ text: NSAttributedString, _ width: CGFloat, _ height: CGFloat) -> CGFloat {
+    (text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: options, context: nil).height / height).rounded()
+  }
+
+  /// The step's box above `bottom`, in the room the message leaves: the message keeps three lines (two
+  /// when crowded); the command comes first, then its description, the files it names, and more lines
+  /// of the command. Returns the new bottom for the message.
+  private static func paint(_ step: ChatPip.Content.Step, _ ctx: CGContext, top: CGFloat, bottom: CGFloat, messageLines: CGFloat, hasImage: Bool) -> CGFloat {
+    let inset: CGFloat = 6, line: CGFloat = 16, row: CGFloat = 17, gap: CGFloat = 8
+    func room(_ most: CGFloat) -> CGFloat {
+      bottom - top - max(min(messageLines, most) * lineHeight, hasImage ? 60 : 0) - gap - inset * 2
+    }
+    var left = room(3)
+    if left < line { left = room(2) }
+    guard left >= line else { return bottom }
+    left -= line
+    let showTitle = !step.title.isEmpty && left >= row
+    if showTitle { left -= row }
+    let showFiles = !step.files.isEmpty && left >= row
+    if showFiles { left -= row }
+
+    let style = NSMutableParagraphStyle()
+    style.minimumLineHeight = line
+    style.maximumLineHeight = line
+    let detail = NSAttributedString(string: step.detail, attributes: [
+      .font: UIFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: rgb(0xECEAF2), .paragraphStyle: style,
+    ])
+    let width = size.width - pad * 2 - 16
+    let lines = max(1, min(1 + (left / line).rounded(.down), lineCount(detail, width, line), 4))
+    let height = inset * 2 + lines * line + (showTitle ? row : 0) + (showFiles ? row : 0)
+    let box = CGRect(x: pad, y: bottom - height, width: size.width - pad * 2, height: height)
+    rgb(0x25252B).setFill()
+    UIBezierPath(roundedRect: box, cornerRadius: 7).fill()
+
+    let one = NSMutableParagraphStyle()
+    one.lineBreakMode = .byTruncatingTail
+    func put(_ s: String, _ color: UIColor, _ y: CGFloat) {
+      (s as NSString).draw(in: CGRect(x: box.minX + 8, y: y, width: width, height: row), withAttributes: [.font: UIFont.systemFont(ofSize: 12.5), .foregroundColor: color, .paragraphStyle: one])
+    }
+    var y = box.minY + inset
+    if showTitle {
+      put(step.title, rgb(0x9D9BA9), y)
+      y += row
+    }
+    detail.draw(with: CGRect(x: box.minX + 8, y: y, width: width, height: lines * line), options: options.union(.truncatesLastVisibleLine), context: nil)
+    if showFiles { put(step.files, rgb(0xA9ACE6), y + lines * line + 1) }
+    return box.minY - gap
   }
 
   static func sample(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil) -> CMSampleBuffer? {
