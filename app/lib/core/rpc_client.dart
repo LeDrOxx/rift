@@ -86,12 +86,24 @@ class RiftClient extends ChangeNotifier {
     await _connect();
   }
 
+  /// Opens the socket, or closes it if that takes too long: left alone it could still connect later
+  /// and stay open unused, which the computer would see as one more phone.
+  static Future<WebSocketChannel> _open(String host, String? ip) async {
+    final ch = openChannel(host, ip);
+    try {
+      await ch.ready.timeout(const Duration(seconds: 12));
+      return ch;
+    } catch (_) {
+      unawaited(ch.ready.then((_) => ch.sink.close(), onError: (_) => null));
+      rethrow;
+    }
+  }
+
   Future<void> _connect() async {
     if (_disposed || state == ConnState.connecting || state == ConnState.connected || state == ConnState.unpaired) return;
     _set(ConnState.connecting);
     try {
-      final ch = openChannel(host, ip);
-      await ch.ready.timeout(const Duration(seconds: 12));
+      final ch = await _open(host, ip);
       _ch = ch;
       _sub = ch.stream.listen(_onMessage, onDone: _onClosed, onError: (_) => _onClosed());
       final r = await call('hello', {'protocolVersion': protocolVersion, 'token': token, 'lastSeq': _lastSeq}, const Duration(seconds: 15));
@@ -256,8 +268,7 @@ class RiftClient extends ChangeNotifier {
 
   /// One-off pairing: hello (no token) → pair.claim → token.
   static Future<String> pair({required String host, required String code, required String deviceName, String? ip}) async {
-    final ch = openChannel(host, ip);
-    await ch.ready.timeout(const Duration(seconds: 12));
+    final ch = await _open(host, ip);
     final pending = <int, Completer<dynamic>>{};
     final sub = ch.stream.listen((raw) {
       final m = jsonDecode(raw as String) as Map<String, dynamic>;

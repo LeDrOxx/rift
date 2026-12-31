@@ -69,6 +69,20 @@ afterAll(async () => {
 });
 
 describe('server', () => {
+  it('leaves connections that never signed in out of the list, then closes them', async () => {
+    const c = new Client();
+    await c.open();
+    const s = server as any;
+    expect(s.conns.size).toBeGreaterThan(0);
+    expect(s.signedIn()).toEqual([]);
+    const closed = new Promise((r) => c.ws.once('close', r));
+    s.heartbeat();
+    expect(s.conns.size).toBeGreaterThan(0);
+    for (const conn of s.conns.values()) Object.assign(conn, { alive: true, connectedAt: Date.now() - 61_000 });
+    s.heartbeat();
+    await closed;
+  });
+
   it('rejects unauthenticated calls and wrong protocol versions', async () => {
     const c = await new Client();
     await c.open();

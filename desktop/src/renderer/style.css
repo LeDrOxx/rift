@@ -57,7 +57,6 @@ pre {
   width: 216px;
   flex: none;
   background: rgba(15, 9, 24, 0.35);
-  backdrop-filter: blur(30px) saturate(140%);
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -142,17 +141,24 @@ pre {
   font-size: 12px;
 }
 
-/* ---- orbit mark ---- */
+/* ---- orbit mark ----
+   60 steps a second: smooth, without the double work of a 120 Hz screen. It only turns while the
+   window has focus (`unfocused` is set in app.tsx). Don't put `backdrop-filter` on the panels: they
+   sit on a plain gradient, and every frame of this would blur them all again (3x the GPU use). */
 .orbit .orbit-outer,
 .orbit .orbit-inner {
   transform-origin: 50px 50px;
 }
 .orbit.live .orbit-outer {
-  animation: spin 24s linear infinite;
+  animation: spin 24s steps(1440) infinite;
 }
 .orbit.live .orbit-inner {
-  animation: spin 12s linear infinite reverse;
+  animation: spin 12s steps(720) infinite reverse;
 }
+.unfocused .orbit * {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: reduce) { .orbit * { animation: none !important; } }
 
 /* ---- hero (overview) ---- */
 .hero {
@@ -184,13 +190,6 @@ pre {
 }
 .hero.is-live .hero-art::before {
   opacity: 1;
-  animation: pulse 3.5s ease-in-out infinite;
-}
-@keyframes pulse {
-  50% {
-    transform: scale(1.08);
-    opacity: 0.7;
-  }
 }
 .hero-title {
   font-size: 28px;
@@ -257,7 +256,6 @@ h3 {
 
 .card {
   background: var(--card);
-  backdrop-filter: blur(20px);
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 18px 20px;

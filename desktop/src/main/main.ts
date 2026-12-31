@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import qrcode from 'qrcode-generator';
 import { adminRequest } from '../../../shared/agentLocal';
-import type { Action, ActionList, AgentInfo, AppInfo, PairLink, PreviewCheckResult, PreviewTarget, SetupStep, Settings } from '../common/api';
+import type { Action, ActionList, AgentInfo, AppInfo, PairLink, PreviewCheckResult, PreviewTarget, RunningDevice, SetupStep, Settings } from '../common/api';
 import { AgentController } from './agent';
 import { DesktopChat, registerChatIpc } from './chat';
 import { diagnosticsReport, redact } from './diagnostics';
@@ -84,6 +84,9 @@ function createWindow(showOnReady = true): void {
     minWidth: 760,
     minHeight: 560,
     show: false,
+    // A window that was never shown counts as visible and keeps animating (~50% CPU after a hidden
+    // start at login). Only then: with this off, 'ready-to-show' never fires.
+    paintWhenInitiallyHidden: showOnReady,
     title: 'Rift',
     backgroundColor: '#1b1227',
     titleBarStyle: IS_MAC ? 'hiddenInset' : 'default',
@@ -158,6 +161,7 @@ function updateTray(): void {
   if (!tray) {
     tray = new Tray(trayImage(info));
     tray.on('click', () => (IS_MAC ? tray?.popUpContextMenu() : showWindow()));
+    tray.on('mouse-enter', () => void agent.refreshDevices());
   }
   tray.setImage(trayImage(info));
   const attention = needsAttention();
@@ -171,10 +175,21 @@ function updateTray(): void {
     : phones.length
       ? phones.map((p) => ({ label: `${p.name} connected`, click: () => showWindow('phone') }))
       : [{ label: 'No phone connected', enabled: false }];
+  const devices = running ? (info.devices ?? []) : [];
+  const open = devices.filter((d) => !d.closing);
+  const deviceItems: Electron.MenuItemConstructorOptions[] = devices.length
+    ? [
+        { type: 'separator' },
+        { label: 'Running Devices', enabled: false },
+        ...devices.map((d) => (d.closing ? { label: `${d.name} is shutting down…`, enabled: false } : { label: `Shut Down ${d.name}`, click: () => void shutdownDevices([d]) })),
+        ...(open.length > 1 ? [{ label: 'Shut Down All Devices', click: () => void shutdownDevices(open) }] : []),
+      ]
+    : [];
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: stateLabel(info), enabled: false },
       ...phoneItems,
+      ...deviceItems,
       ...(attention ? [{ label: 'Finish setting up…', click: () => showWindow('setup') }] : []),
       { type: 'separator' },
       { label: 'Open Rift', click: () => showWindow('dashboard') },
@@ -190,6 +205,11 @@ function updateTray(): void {
       { label: 'Quit Rift', click: () => quit() },
     ]),
   );
+}
+
+async function shutdownDevices(devices: RunningDevice[]): Promise<void> {
+  const failed = (await Promise.all(devices.map((d) => agent.shutdownDevice(d.id).then(() => '', (e: Error) => `${d.name}: ${e.message}`)))).filter(Boolean);
+  if (failed.length) void dialog.showMessageBox({ type: 'error', message: 'Could not shut down the device', detail: failed.join('\n') });
 }
 
 function quit(): void {

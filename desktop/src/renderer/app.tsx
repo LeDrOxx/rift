@@ -1254,4 +1254,10 @@ function App() {
   );
 }
 
+// The logo only turns while someone is using the window (see .orbit in style.css).
+const syncFocus = () => document.documentElement.classList.toggle('unfocused', !document.hasFocus());
+window.addEventListener('focus', syncFocus);
+window.addEventListener('blur', syncFocus);
+syncFocus();
+
 render(<App />, document.getElementById('app')!);
