@@ -183,28 +183,91 @@ class ChatController extends ChangeNotifier {
     return f;
   }
 
-  Future<void> start() async {
-    _sub = client.events.where((e) => e.sessionId == sessionId).listen((e) {
-      final dup = e.seq > 0 && _seen.contains(e.seq);
-      final before = items.length;
-      _apply(e);
-      // Events replayed after a reconnect are old: they appear without animation.
-      if (e.ts <= 0 || DateTime.now().millisecondsSinceEpoch - e.ts < _speakMaxAgeMs) {
-        for (final it in items.skip(before)) {
-          it.fresh = true;
-        }
-      }
-      if (!dup) _maybeSpeak(e);
-      notifyListeners();
+  /// Opens a chat with one request: `session.open`, `session.resumeLast` or `session.start`, whose
+  /// reply brings the newest messages along. The chat can show right away; older ones follow.
+  static Future<ChatController> open(RiftClient client, String method, Map<String, dynamic> params, {required String project}) async {
+    // Listening starts before the request, so nothing Claude does meanwhile is lost.
+    ChatController? chat;
+    final early = <RiftEvent>[];
+    final sub = client.events.listen((e) {
+      final c = chat;
+      c == null ? early.add(e) : c._onEvent(e);
     });
-    await _loadTranscript();
     try {
-      _applyOpen(await client.call('session.open', {'id': sessionId}) as Map);
-    } catch (_) {}
+      final s = await client.call(method, {...params, 'transcript': _firstPage}) as Map;
+      final c = ChatController(client, s['id'] as String, project: s['project'] as String? ?? project).._sub = sub;
+      chat = c;
+      client.watchSession(c.sessionId);
+      c._begin(s, early.where((e) => e.sessionId == c.sessionId).toList());
+      return c;
+    } catch (_) {
+      unawaited(sub.cancel());
+      rethrow;
+    }
+  }
+
+  /// Items sent with the opening reply: a few screens' worth.
+  static const _firstPage = 40;
+
+  /// Done once the chat knows its history (or that it has none).
+  late final Future<void> ready;
+
+  void _begin(Map opened, List<RiftEvent> early) {
+    final page = opened['transcript'];
+    if (page is Map && (page['items'] as List).isNotEmpty) {
+      for (final raw in page['items'] as List) {
+        _append(_transcriptItem(Map<String, dynamic>.from(raw as Map)));
+      }
+      final start = (page['start'] as num?)?.toInt() ?? 0;
+      _olderBefore = start > 0 ? start : null;
+      hasMore = start > 0;
+      _applyEarly(early);
+      _applyOpen(opened);
+      ready = Future.value();
+      unawaited(loadMore());
+    } else {
+      // A new chat, or an older agent that doesn't send the page along.
+      _applyEarly(early);
+      _applyOpen(opened);
+      ready = page is Map ? loadMore() : _loadTranscript();
+    }
     _wasConnected = client.connected;
     client.addListener(_onConnChanged);
     // Display names for the composer's model chip (best effort; the label falls back to prettyModel).
     unawaited(loadModels().catchError((Object _) {}));
+  }
+
+  /// Events that arrived while the chat was opening. The transcript may already have their messages.
+  void _applyEarly(List<RiftEvent> early) {
+    final recent = items.length > 10 ? items.sublist(items.length - 10) : List.of(items);
+    for (final e in early) {
+      final kind = switch (e.type) { 'user.message' => ItemKind.user, 'assistant.message' => ItemKind.assistant, _ => null };
+      if (kind != null && recent.any((it) => it.kind == kind && it.text.trim() == (e.map['text'] as String? ?? '').trim())) {
+        if (e.seq > 0) _seen.add(e.seq);
+        // Drop the partial copy that streamed in just before.
+        if (kind == ItemKind.assistant && _streaming != null) {
+          items.remove(_streaming);
+          _streaming = null;
+        }
+        continue;
+      }
+      _apply(e);
+    }
+  }
+
+  void _onEvent(RiftEvent e) {
+    if (e.sessionId != sessionId) return;
+    final dup = e.seq > 0 && _seen.contains(e.seq);
+    final before = items.length;
+    _apply(e);
+    // Events replayed after a reconnect are old: they appear without animation.
+    if (e.ts <= 0 || DateTime.now().millisecondsSinceEpoch - e.ts < _speakMaxAgeMs) {
+      for (final it in items.skip(before)) {
+        it.fresh = true;
+      }
+    }
+    if (!dup) _maybeSpeak(e);
+    notifyListeners();
   }
 
   bool _wasConnected = false;
@@ -214,7 +277,10 @@ class ChatController extends ChangeNotifier {
   /// again, so the chat doesn't stay stuck on "working".
   void _onConnChanged() {
     final now = client.connected;
-    if (now && !_wasConnected) unawaited(_resync());
+    if (now && !_wasConnected) {
+      unawaited(_resync());
+      if (_olderBefore != null) unawaited(loadMore());
+    }
     _wasConnected = now;
   }
 
@@ -279,27 +345,7 @@ class ChatController extends ChangeNotifier {
         return;
       }
       for (final raw in r) {
-        final m = Map<String, dynamic>.from(raw as Map);
-        switch (m['kind']) {
-          case 'user':
-            items.add(ChatItem(ItemKind.user, text: m['text'] as String? ?? '', data: userAttachments(m)));
-          case 'assistant':
-            items.add(ChatItem(ItemKind.assistant, text: m['text'] as String? ?? ''));
-          case 'tool':
-            final it = ChatItem(ItemKind.tool, id: m['id'] as String?, text: m['name'] as String? ?? 'tool', data: _map(m['input']))
-              ..output = m['output'] as String?
-              ..isError = m['isError'] == true
-              ..patch = FilePatch.tryParse(m['patch'])
-              ..files = [for (final f in (m['changed'] as List? ?? const [])) ?FilePatch.tryParse(f)]
-              ..moreFiles = (m['more'] as num?)?.toInt() ?? 0
-              ..images = m['attachments'] as List? ?? const []
-              ..done = true;
-            for (final f in it.files) {
-              _notePath(f.path);
-            }
-            _noteTool(it);
-            _add(it);
-        }
+        _append(_transcriptItem(Map<String, dynamic>.from(raw as Map)));
       }
       hasMore = false;
     } catch (_) {
@@ -311,8 +357,70 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  static ChatItem? _transcriptItem(Map<String, dynamic> m) => switch (m['kind']) {
+        'user' => ChatItem(ItemKind.user, text: m['text'] as String? ?? '', data: userAttachments(m)),
+        'assistant' => ChatItem(ItemKind.assistant, text: m['text'] as String? ?? ''),
+        'tool' => ChatItem(ItemKind.tool, id: m['id'] as String?, text: m['name'] as String? ?? 'tool', data: _map(m['input']))
+          ..output = m['output'] as String?
+          ..isError = m['isError'] == true
+          ..patch = FilePatch.tryParse(m['patch'])
+          ..files = [for (final f in (m['changed'] as List? ?? const [])) ?FilePatch.tryParse(f)]
+          ..moreFiles = (m['more'] as num?)?.toInt() ?? 0
+          ..images = m['attachments'] as List? ?? const []
+          ..done = true,
+        _ => null,
+      };
+
+  void _append(ChatItem? it) {
+    if (it == null) return;
+    _noteFiles(it);
+    _add(it);
+  }
+
+  void _noteFiles(ChatItem it) {
+    if (it.kind != ItemKind.tool) return;
+    for (final f in it.files) {
+      _notePath(f.path);
+    }
+    _noteTool(it);
+  }
+
+  /// Where the loaded part of the transcript starts, while its older part isn't loaded yet.
+  int? _olderBefore;
+
+  /// Puts the older part of the transcript in front of what's shown.
+  Future<void> _loadOlder(int before) async {
+    loading = true;
+    notifyListeners();
+    try {
+      final r = await client.call('session.transcript', {'id': sessionId, 'before': before}) as List;
+      if (_disposed) return;
+      final older = <ChatItem>[];
+      // Names seen in newer messages win over older ones.
+      final newer = Map.of(_paths);
+      for (final raw in r) {
+        final it = _transcriptItem(Map<String, dynamic>.from(raw as Map));
+        if (it == null || (it.id != null && _byId.containsKey(it.id))) continue;
+        if (it.id != null) _byId[it.id!] = it;
+        _noteFiles(it);
+        older.add(it);
+      }
+      _paths.addAll(newer);
+      items.insertAll(0, older);
+      _olderBefore = null;
+      hasMore = false;
+    } catch (_) {
+      // Tried again when scrolling up, or after a reconnect.
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> loadMore() async {
     if (loading || !hasMore) return;
+    final before = _olderBefore;
+    if (before != null) return _loadOlder(before);
     loading = true;
     notifyListeners();
     try {
@@ -582,12 +690,19 @@ class ChatController extends ChangeNotifier {
   /// True when the chat has an AskUserQuestion row, which shows the answers itself.
   bool get hasQuestionRow => items.any((i) => i.kind == ItemKind.tool && i.text == 'AskUserQuestion');
 
+  /// Replies can still arrive after the chat was closed.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
     speechActive = false;
     _disposed = true;
     PipService.instance.detach(this, gone: true);
     client.removeListener(_onConnChanged);
+    if (_sub != null) client.unwatchSession(sessionId);
     _sub?.cancel();
     super.dispose();
   }

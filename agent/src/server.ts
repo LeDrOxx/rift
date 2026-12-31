@@ -25,7 +25,7 @@ import { Projects } from './projects.js';
 import { QuotaGuard } from './quota.js';
 import { RpcError } from './rpcError.js';
 import { ServiceRunner, rankOf } from './services.js';
-import { SessionManager, attachmentRef } from './sessions.js';
+import { SessionManager, attachmentRef, type TranscriptPage } from './sessions.js';
 import { ChromeBrowser, normalizeUrl, normalizeViewport, urlAllowed, VIEWPORT_PRESETS, type BrowserPage, type BrowserState } from './stream/browser.js';
 import { BrowserSource } from './stream/browserSource.js';
 import { IdbSource } from './stream/idbSource.js';
@@ -180,7 +180,13 @@ export class RiftServer {
       }
       res.writeHead(404).end();
     });
-    const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+    const wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: 16 * 1024 * 1024,
+      // Transcripts shrink to about a third. Small messages (typing, streamed text) go as they are,
+      // and no compression state is kept between messages.
+      perMessageDeflate: { threshold: 2048, zlibDeflateOptions: { level: 3 }, serverNoContextTakeover: true, clientNoContextTakeover: true },
+    });
     this.http.on('upgrade', (req, socket, head) => {
       if (req.url !== '/ws' || !this.tailnetIdentityOk(req)) {
         socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
@@ -384,8 +390,10 @@ export class RiftServer {
           : p.client === 'desktop' || dev.name.startsWith('Rift Desktop')
             ? 'desktop'
             : 'phone';
-    // Replay what this phone missed while disconnected (durable events only).
-    const missed = typeof p.lastSeq === 'number' && p.lastSeq >= 0 ? this.bus.since(p.lastSeq, 2000) : [];
+    // Replay what this phone missed while disconnected (durable events only), for the chats it has
+    // open when it names them: the others are read from their transcript once opened.
+    const replaySessions = Array.isArray(p.replaySessions) ? p.replaySessions.slice(0, 50).map(String) : undefined;
+    const missed = typeof p.lastSeq === 'number' && p.lastSeq >= 0 ? this.bus.since(p.lastSeq, 2000, replaySessions) : [];
     setImmediate(() => missed.forEach((ev) => this.send(conn, { jsonrpc: '2.0', method: 'event', params: ev })));
     return {
       paired: true,
@@ -667,14 +675,15 @@ export class RiftServer {
       'session.list': (p) => this.sessions.list(this.sessionDir(p)),
       /** Every session loaded on the computer, across projects and free chats (for the Active list). */
       'session.active': () => this.sessions.liveSessions().filter((s) => s.state !== 'closed').map((s) => s.summary()),
-      'session.start': (p, conn) => {
+      'session.start': async (p, conn) => {
         const project = this.sessionDir(p);
         const s = this.sessions.start(project, p.resumeSdkId ? String(p.resumeSdkId) : undefined);
         this.focus(project, s.id, conn);
-        return s.summary();
+        const page = await this.transcriptPage(s.id, p);
+        return { ...s.summary(), ...page };
       },
       /** Opens the project's last session (or a new one) — used when entering a workspace. */
-      'session.resumeLast': (p) => {
+      'session.resumeLast': async (p) => {
         const project = this.sessionDir(p);
         const last = this.projects.lastSession(project);
         let s;
@@ -685,12 +694,14 @@ export class RiftServer {
         }
         s ??= this.sessions.start(project);
         this.projects.setLastSession(project, s.id);
-        return { ...s.summary(), pending: this.pendingOf(s.id) };
+        const page = await this.transcriptPage(s.id, p);
+        return { ...s.summary(), ...page, pending: this.pendingOf(s.id) };
       },
-      'session.open': (p, conn) => {
+      'session.open': async (p, conn) => {
         const s = this.sessions.ensure(String(p.id));
         this.focus(s.project, s.id, conn);
-        return { ...s.summary(), pending: this.pendingOf(s.id) };
+        const page = await this.transcriptPage(s.id, p);
+        return { ...s.summary(), ...page, pending: this.pendingOf(s.id) };
       },
       'session.send': async (p) => {
         if (!claudeAvailable()) throw new RpcError('NO_CLAUDE', "Claude Code isn't installed on this computer. Install it and sign in to chat; devices and previews work without it.");
@@ -722,7 +733,7 @@ export class RiftServer {
         this.sessions.ensure(String(p.id)).configure({ model: p.model, effort: p.effort, permissionMode: p.permissionMode }),
       'session.models': (p) => this.sessions.ensure(String(p.id)).models(),
       'session.commands': (p) => this.sessions.ensure(String(p.id)).commands(),
-      'session.transcript': (p) => this.sessions.transcript(String(p.id)),
+      'session.transcript': (p) => this.sessions.transcript(String(p.id), undefined, Number.isInteger(p.before) ? p.before : undefined),
       'session.history': (p) => this.bus.history(String(p.id), p.beforeSeq ?? undefined, Math.min(Number(p.limit ?? 200), 500)),
       'session.close': (p) => {
         this.sessions.get(String(p.id)).close('user');
@@ -957,6 +968,16 @@ export class RiftServer {
     if (this.projects.lastSession(project) === sessionId) return;
     this.projects.setLastSession(project, sessionId);
     this.bus.publish('session.focus', { sessionId, by: conn.client }, { project });
+  }
+
+  /**
+   * The newest `transcript` items, for clients that ask for them while opening a chat: one round
+   * trip instead of two, and the chat shows before its older part is sent. Read before the reply's
+   * state and pending prompts, so those are the latest.
+   */
+  private async transcriptPage(id: string, p: any): Promise<{ transcript?: TranscriptPage }> {
+    if (!Number.isInteger(p.transcript) || p.transcript <= 0) return {};
+    return { transcript: await this.sessions.transcriptTail(id, Math.min(p.transcript, 600)) };
   }
 
   private pendingOf(sessionId: string) {
