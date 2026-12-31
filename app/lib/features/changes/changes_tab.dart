@@ -11,7 +11,9 @@ import '../../core/rpc_client.dart';
 import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../files/download.dart';
 import '../files/file_viewer.dart';
+import '../home/start_actions.dart' show newFolder;
 import 'code_view.dart';
 import 'graph_view.dart';
 import '../../core/host.dart';
@@ -520,19 +522,44 @@ class _FileBrowserState extends ConsumerState<FileBrowser> {
   @override
   void initState() {
     super.initState();
-    ref.read(clientProvider)!.call('fs.list', {'project': widget.project, 'path': widget.path}).then((r) => setState(() => _entries = (r as List).cast<Map>()), onError: (e) => setState(() => _error = friendlyError(e)));
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await ref.read(clientProvider)!.call('fs.list', {'project': widget.project, 'path': widget.path});
+      if (mounted) setState(() => _entries = (r as List).cast<Map>());
+    } catch (e) {
+      if (mounted) setState(() => _error = friendlyError(e));
+    }
+  }
+
+  Future<void> _newFolder() async {
+    try {
+      final path = await newFolder(context, ref.read(clientProvider)!, widget.path, project: widget.project);
+      if (path == null || !mounted) return;
+      unawaited(_load());
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => FileBrowser(project: widget.project, path: path)));
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.path.isEmpty ? baseName(widget.project) : widget.path, style: const TextStyle(fontSize: 15))),
+      appBar: AppBar(
+        title: Text(widget.path.isEmpty ? baseName(widget.project) : widget.path, style: const TextStyle(fontSize: 15)),
+        actions: [IconButton(tooltip: 'New folder', icon: const AppIcon(AppIcons.plus), onPressed: _newFolder)],
+      ),
       body: _error != null
           ? Center(
               child: Text(_error!, style: const TextStyle(color: RiftColors.error)),
             )
           : _entries == null
           ? const SkeletonList(rows: 14, leading: 20)
+          : _entries!.isEmpty
+          ? const Center(child: Text('Empty folder', style: TextStyle(color: RiftColors.textDim)))
           : ListView(
               children: [
                 for (final e in _entries!)
@@ -543,6 +570,7 @@ class _FileBrowserState extends ConsumerState<FileBrowser> {
                         : fileBadge('${e['name']}', size: 20),
                     title: Text('${e['name']}'),
                     trailing: e['dir'] == true ? const AppIcon(AppIcons.chevronRight, color: RiftColors.textDim) : Text(_size(e['size']), style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
+                    onLongPress: e['dir'] == true ? null : () => downloadFile(context, FileSource.project(ref.read(clientProvider)!, widget.project, '${e['path']}')),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => e['dir'] == true ? FileBrowser(project: widget.project, path: '${e['path']}') : FileScreen(project: widget.project, path: '${e['path']}'),
@@ -579,7 +607,10 @@ class _FileScreenState extends ConsumerState<FileScreen> {
       : FileSource.project(ref.read(clientProvider)!, widget.project!, widget.path);
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(_src.name, style: const TextStyle(fontSize: 15))),
+    appBar: AppBar(
+      title: Text(_src.name, style: const TextStyle(fontSize: 15)),
+      actions: [DownloadButton(source: _src)],
+    ),
     body: FileViewer(source: _src),
   );
 }

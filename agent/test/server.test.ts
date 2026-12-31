@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeAll, afterAll } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -106,6 +106,14 @@ describe('server', () => {
     await expect(c.call('projects.open', { path: '/etc' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     const opened = await c.call('projects.open', { path: repo });
     expect(opened.project.kind).toBe('flutter');
+
+    // new folders in a project, never outside it
+    expect(await c.call('fs.mkdir', { project: repo, path: '', name: 'docs' })).toEqual({ path: 'docs' });
+    expect(await c.call('fs.mkdir', { project: repo, path: 'docs', name: 'img' })).toEqual({ path: 'docs/img' });
+    symlinkSync(root, join(repo, 'docs', 'out'));
+    await expect(c.call('fs.mkdir', { project: repo, path: 'docs/out', name: 'x' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(c.call('fs.mkdir', { project: repo, path: '..', name: 'x' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    rmSync(join(repo, 'docs'), { recursive: true });
 
     // history: a repo without commits, and hashes only
     expect(await c.call('changes.log', { project: repo })).toMatchObject({ isRepo: true, commits: [], hasMore: false });

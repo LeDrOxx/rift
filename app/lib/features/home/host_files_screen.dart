@@ -9,6 +9,9 @@ import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../changes/changes_tab.dart' show FileScreen;
+import '../files/download.dart';
+import '../files/file_viewer.dart' show FileSource;
+import 'start_actions.dart' show newFolder;
 
 /// Browse the computer's files: the home folder on a Mac (or Linux), the drives on Windows.
 /// Read-only; any folder can be opened as a project. Pops with that project's path.
@@ -50,6 +53,15 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
     }
   }
 
+  Future<void> _newFolder() async {
+    try {
+      final path = await newFolder(context, ref.read(clientProvider)!, _path);
+      if (path != null && mounted) await _go(path);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
   Future<void> _openAsProject(String path) async {
     try {
       final r = await ref.read(clientProvider)!.call('host.openFolder', {'path': path});
@@ -57,14 +69,6 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
     } catch (e) {
       if (mounted) showError(context, e);
     }
-  }
-
-  /// `/Users/me/Workspace` → `~/Workspace`; Windows paths stay as they are.
-  String _label(String p) {
-    if (p.isEmpty) return 'This PC';
-    final home = Host.home;
-    if (home != null && p.startsWith(home)) return '~${p.substring(home.length)}';
-    return p;
   }
 
   @override
@@ -79,8 +83,9 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(_label(_path), style: const TextStyle(fontSize: 15), overflow: TextOverflow.ellipsis),
+          title: Text(hostPathLabel(_path), style: const TextStyle(fontSize: 15), overflow: TextOverflow.ellipsis),
           actions: [
+            if (_path.isNotEmpty) IconButton(tooltip: 'New folder', icon: const AppIcon(AppIcons.plus), onPressed: _newFolder),
             PopupMenuButton<String>(
               icon: const AppIcon(AppIcons.moreVertical),
               onSelected: (v) {
@@ -134,7 +139,7 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
         title: Text('${e['name']}', overflow: TextOverflow.ellipsis),
         trailing: dir ? const AppIcon(AppIcons.chevronRight, color: RiftColors.textDim) : Text(_size(e['size']), style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
         onTap: dir ? () => _go(path) : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => FileScreen(project: null, path: path))),
-        onLongPress: dir && !drive ? () => _folderMenu(e) : null,
+        onLongPress: drive ? null : dir ? () => _folderMenu(e) : () => downloadFile(context, FileSource.host(ref.read(clientProvider)!, path)),
       ),
     );
   }

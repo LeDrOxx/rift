@@ -44,6 +44,10 @@ import WidgetKit
       FlutterMethodChannel(name: "rift/share", binaryMessenger: registrar.messenger())
         .setMethodCallHandler(SharedMessage.handle)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftFiles") {
+      FlutterMethodChannel(name: "rift/files", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler(FileSaver.handle)
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "RiftSpeech") {
       FlutterMethodChannel(name: "rift/speech", binaryMessenger: registrar.messenger())
         .setMethodCallHandler { call, result in
@@ -59,6 +63,38 @@ import WidgetKit
         }
     }
   }
+}
+
+/// Saves a downloaded file where the user picks in Files. Answers false when they back out.
+final class FileSaver: NSObject, UIDocumentPickerDelegate {
+  /// Kept while the picker is open, which doesn't hold on to its delegate.
+  private static var current: FileSaver?
+  private let result: FlutterResult
+
+  private init(_ result: @escaping FlutterResult) { self.result = result }
+
+  static func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    guard call.method == "save" else { return result(FlutterMethodNotImplemented) }
+    guard let path = call.arguments as? String,
+      let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow),
+      var top = window.rootViewController
+    else { return result(FlutterError(code: "save", message: "Couldn't open Files", details: nil)) }
+    while let next = top.presentedViewController { top = next }
+    current?.finish(false)
+    let saver = FileSaver(result)
+    current = saver
+    let picker = UIDocumentPickerViewController(forExporting: [URL(fileURLWithPath: path)], asCopy: true)
+    picker.delegate = saver
+    top.present(picker, animated: true)
+  }
+
+  private func finish(_ saved: Bool) {
+    FileSaver.current = nil
+    result(saved)
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish(true) }
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(false) }
 }
 
 /// A message for the share sheet. Each app gets the richest form it takes: HTML for Mail, styled text

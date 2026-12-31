@@ -14,12 +14,16 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.provider.DocumentsContract
 import android.util.Rational
+import android.webkit.MimeTypeMap
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -38,6 +42,10 @@ class MainActivity : FlutterFragmentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private var pip: MethodChannel? = null
     private var pipArmed = false
+
+    /** The downloaded file being saved, while the user picks where. */
+    private var saving: Pair<File, MethodChannel.Result>? = null
+    private val savePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { saveTo(it.data?.data) }
     private var pipMinimal = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,6 +70,10 @@ class MainActivity : FlutterFragmentActivity() {
             } catch (e: Exception) {
                 result.error("share", "Couldn't open the share sheet", null)
             }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/files").setMethodCallHandler { call, result ->
+            if (call.method != "save") return@setMethodCallHandler result.notImplemented()
+            save(File(call.arguments as String), result)
         }
         pip = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/pip").apply {
             setMethodCallHandler { call, result ->
@@ -131,6 +143,36 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    /** Asks where to keep [file] and copies it there. Answers false when the user backs out. */
+    private fun save(file: File, result: MethodChannel.Result) {
+        saving?.second?.success(false)
+        saving = file to result
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+        try {
+            savePicker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, file.name))
+        } catch (e: Exception) {
+            saving = null
+            result.error("save", "This phone has no app to save files with", null)
+        }
+    }
+
+    private fun saveTo(uri: Uri?) {
+        val (file, result) = saving ?: return
+        saving = null
+        if (uri == null) return result.success(false)
+        worker.execute {
+            val error = try {
+                contentResolver.openOutputStream(uri, "w")!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+                null
+            } catch (e: Exception) {
+                // Half a file is worse than none.
+                runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
+                e
+            }
+            main.post { if (error == null) result.success(true) else result.error("save", "Couldn't save the file. Is there enough space?", null) }
         }
     }
 

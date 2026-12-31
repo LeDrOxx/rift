@@ -12,6 +12,7 @@ import '../../core/storage.dart';
 import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../changes/branches_sheet.dart';
 import '../changes/changes_tab.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_tab.dart';
@@ -164,6 +165,12 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     }
   }
 
+  Future<void> _branches() async {
+    final branch = await showBranches(context, ref.read(clientProvider)!, _info!.path);
+    // The Changes tab reloads on the computer's own update.
+    if (branch != null && mounted) setState(() => _branch = branch);
+  }
+
   Future<void> _newSession() async {
     if (_chat?.busy == true && !await confirm(context, 'Start a new session?', 'Claude is still working in the current one. It keeps running on the ${Host.word}.', ok: 'New session')) return;
     await _open(fresh: true);
@@ -190,10 +197,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     // No iOS swipe-back on the preview tab: edge swipes there go to the device/page.
     return NoSwipeBack(disabled: _tab == 2, child: Scaffold(
       appBar: AppBar(
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(info?.name ?? baseName(widget.project), style: const TextStyle(fontSize: 16)),
-          if (_branch != null) Text('⎇ $_branch', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
-        ]),
+        title: _Title(name: info?.name ?? baseName(widget.project), branch: _branch, onBranches: info == null ? null : _branches),
         actions: [
           if (_tab == 2 && mode == 'both' && info != null)
             Padding(
@@ -262,6 +266,39 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         ],
       ),
     ));
+  }
+}
+
+/// Project name over its branch; tapping it lists the branches.
+class _Title extends StatelessWidget {
+  const _Title({required this.name, required this.branch, required this.onBranches});
+  final String name;
+  final String? branch;
+  final VoidCallback? onBranches;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16));
+    if (branch == null) return title;
+    return Semantics(
+      button: true,
+      hint: 'Switch branch',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onBranches,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            title,
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(child: Text('⎇ $branch', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: RiftColors.textDim))),
+              const SizedBox(width: 3),
+              const AppIcon(AppIcons.chevronDown, size: 12, color: RiftColors.textDim),
+            ]),
+          ]),
+        ),
+      ),
+    );
   }
 }
 

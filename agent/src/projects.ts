@@ -2,8 +2,9 @@ import { existsSync, openSync, readSync, closeSync, readdirSync, realpathSync, s
 import { homedir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { expandHome, type RiftConfig } from './config.js';
+import { addAllowedRoot, expandHome, saveConfig, type RiftConfig } from './config.js';
 import { detectFramework } from './frameworks.js';
+import { assertHostPath } from './hostFiles.js';
 import { homeDir, isWithin } from './paths.js';
 import { run, runOk, TOOLS } from './proc.js';
 import { RpcError } from './rpcError.js';
@@ -32,7 +33,7 @@ const MARKERS: Array<[(dir: string) => boolean, ProjectInfo['kind']]> = [
 ];
 
 export class Projects {
-  constructor(private db: DatabaseSync, private cfg: RiftConfig) {}
+  constructor(private db: DatabaseSync, private cfg: RiftConfig, private save: (cfg: RiftConfig) => void = saveConfig) {}
 
   private roots(): string[] {
     return this.cfg.allowedRoots
@@ -78,6 +79,16 @@ export class Projects {
     } catch {
       return false;
     }
+  }
+
+  /** The user picked this folder: from now on Rift may open it. */
+  allow(p: string): string {
+    const real = assertHostPath(p);
+    if (!this.isAllowed(real)) {
+      if (!addAllowedRoot(this.cfg, real)) throw new RpcError('FORBIDDEN', 'Pick a folder inside your home folder or a drive, not the top level');
+      this.save(this.cfg);
+    }
+    return this.assertAllowed(real);
   }
 
   kindOf(dir: string): ProjectInfo['kind'] | null {
@@ -169,13 +180,15 @@ export class Projects {
     return this.open(dir);
   }
 
+  /** Into any folder the user can browse to. Only the new project becomes allowed, not all of `root`. */
   async clone(root: string, url: string, name?: string): Promise<ProjectInfo> {
     if (!/^(https:\/\/|git@)[\w.@:/~-]+$/.test(url)) throw new RpcError('BAD_URL', 'Use an https:// or git@ URL');
     const folder = name ?? basename(url).replace(/\.git$/, '');
     if (!/^[\w.-]+$/.test(folder) || folder.startsWith('.')) throw new RpcError('BAD_NAME', 'Invalid folder name');
-    const dir = join(this.assertAllowed(root), folder);
+    const dir = join(this.isAllowed(root) ? this.assertAllowed(root) : assertHostPath(root), folder);
     if (existsSync(dir)) throw new RpcError('EXISTS', 'Folder already exists');
     await runOk(TOOLS.git, ['clone', '--', url, dir], { timeout: 600_000 });
+    if (!this.isAllowed(dir)) this.allow(dir);
     return this.open(dir);
   }
 }

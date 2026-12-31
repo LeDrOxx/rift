@@ -12,6 +12,7 @@ import '../../core/rpc_client.dart';
 import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import 'branches_sheet.dart';
 import 'changes_tab.dart';
 import '../../core/app_icons.dart';
 
@@ -177,6 +178,18 @@ class _GraphViewState extends ConsumerState<GraphView> {
     }
   }
 
+  /// Runs a branch switch, which reports its own outcome, then reloads.
+  Future<void> _switch(Future<String?> Function() change) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final branch = await change();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (branch == null) return;
+    widget.onChanged();
+    await _load();
+  }
+
   /// Commits reachable from HEAD among those loaded (for "is this on my branch").
   Set<String> _onHead() {
     final head = _repo.head ?? _commits.where((c) => c.refs.any((r) => r.current)).firstOrNull?.sha;
@@ -207,8 +220,8 @@ class _GraphViewState extends ConsumerState<GraphView> {
 
     final items = <_Action>[
       _Action(AppIcons.gitDiff, 'View changes', () async => _open(c)),
-      for (final b in locals.where((b) => b.name != cur)) _Action(AppIcons.gitBranch, 'Check out ${b.name}', () => _try('git.checkout', {'ref': b.name, 'kind': 'branch'}, done: 'On ${b.name}')),
-      for (final r in remotes) _Action(AppIcons.cloudDownload, 'Check out ${r.name}', () => _try('git.checkout', {'ref': r.name, 'kind': 'remote'}, done: 'Checked out ${r.name}')),
+      for (final b in locals.where((b) => b.name != cur)) _Action(AppIcons.gitBranch, 'Check out ${b.name}', () => _switch(() => switchBranch(context, _c, _p, b.name))),
+      for (final r in remotes) _Action(AppIcons.cloudDownload, 'Check out ${r.name}', () => _switch(() => switchBranch(context, _c, _p, r.name, remote: true))),
       if (locals.isEmpty && !isHead) _Action(AppIcons.gitCheckout, 'Check out this commit (detached)', () => _try('git.checkout', {'ref': c.sha, 'kind': 'commit'}, done: 'Detached at ${c.shortSha}')),
       _Action(AppIcons.plus, 'New branch here…', () => _newBranch(c)),
       _Action(AppIcons.tag, 'New tag here…', () => _newTag(c)),
@@ -403,6 +416,7 @@ class _GraphViewState extends ConsumerState<GraphView> {
       _BranchBar(
         repo: _repo,
         busy: _busy,
+        onBranches: () => _switch(() => showBranches(context, _c, _p)),
         onFetch: () => _try('git.fetch', {}, done: 'Fetched', timeout: const Duration(minutes: 3)),
         onPull: () => _try('git.pull', {}, done: 'Pulled', timeout: const Duration(minutes: 3)),
         onPush: () async {
@@ -526,9 +540,10 @@ class _Action {
 
 /// Current branch, its upstream with ahead/behind counts, and fetch / pull / push.
 class _BranchBar extends StatelessWidget {
-  const _BranchBar({required this.repo, required this.busy, required this.onFetch, required this.onPull, required this.onPush});
+  const _BranchBar({required this.repo, required this.busy, required this.onBranches, required this.onFetch, required this.onPull, required this.onPush});
   final RepoState repo;
   final bool busy;
+  final VoidCallback onBranches;
   final VoidCallback onFetch;
   final VoidCallback onPull;
   final VoidCallback onPush;
@@ -538,29 +553,41 @@ class _BranchBar extends StatelessWidget {
     final where = repo.branch ?? (repo.head == null ? 'No commits' : 'Detached at ${repo.head!.substring(0, 7)}');
     final sync = repo.upstream == null ? (repo.branch == null ? '' : 'No upstream') : '${repo.upstream}${repo.ahead > 0 ? '  ↑${repo.ahead}' : ''}${repo.behind > 0 ? '  ↓${repo.behind}' : ''}';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
       child: Row(
         children: [
-          const AppIcon(AppIcons.gitBranch, size: 18, color: RiftColors.accentText),
-          const SizedBox(width: 8),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  where,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                if (sync.isNotEmpty)
-                  Text(
-                    sync,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11, color: RiftColors.textDim),
+            child: Semantics(
+              button: true,
+              hint: 'Switch branch',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: busy ? null : onBranches,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      children: [
+                        const AppIcon(AppIcons.gitBranch, size: 18, color: RiftColors.accentText),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(where, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                              if (sync.isNotEmpty) Text(sync, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const AppIcon(AppIcons.chevronDown, size: 16, color: RiftColors.textDim),
+                      ],
+                    ),
                   ),
-              ],
+                ),
+              ),
             ),
           ),
           IconButton(visualDensity: VisualDensity.compact, tooltip: 'Fetch', icon: const AppIcon(AppIcons.sync), onPressed: busy ? null : onFetch),
