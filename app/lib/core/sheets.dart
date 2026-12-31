@@ -30,9 +30,10 @@ typedef SheetAction = ({String label, VoidCallback? onPressed, SheetActionStyle 
 
 /// Full-width buttons, the main one first, closing with Cancel.
 class SheetButtons extends StatelessWidget {
-  const SheetButtons(this.actions, {super.key, this.cancel = true});
+  const SheetButtons(this.actions, {super.key, this.cancel = true, this.cancelLabel = 'Cancel'});
   final List<SheetAction> actions;
   final bool cancel;
+  final String cancelLabel;
 
   static const _size = Size.fromHeight(48);
   static final _shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
@@ -66,7 +67,7 @@ class SheetButtons extends StatelessWidget {
             TextButton(
               style: TextButton.styleFrom(minimumSize: _size, shape: _shape, textStyle: _label, foregroundColor: RiftColors.textDim),
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
+              child: Text(cancelLabel),
             ),
         ]),
       );

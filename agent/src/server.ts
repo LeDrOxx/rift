@@ -41,7 +41,7 @@ import { ProjectWatcher } from './watcher.js';
 import { FileIconService } from './fileIcons.js';
 import { homeDir } from './paths.js';
 import { assertReadablePath, browseHost, readHostFile } from './hostFiles.js';
-import { readRaw } from './fileRaw.js';
+import { readChunk, readRaw } from './fileRaw.js';
 import { SystemStats } from './stats.js';
 import { loadPty, Terminals, type TerminalSink } from './terminal.js';
 
@@ -651,6 +651,7 @@ export class RiftServer {
       'host.browse': (p) => browseHost(p.path ? String(p.path) : undefined, !!p.hidden, p.folders ? (d) => this.projects.kindOf(d) : undefined),
       'host.read': (p) => readHostFile(String(p.path ?? '')),
       'host.raw': (p) => readRaw(assertReadablePath(p.path)),
+      'host.chunk': (p) => readChunk(assertReadablePath(p.path), p.offset, p.length),
       /** Opens a browsed folder as a project, adding it to the allowed folders if needed. */
       'host.openFolder': (p) => ({ path: this.projects.allow(p.path) }),
 
@@ -660,6 +661,10 @@ export class RiftServer {
       'fs.raw': (p) => {
         const rel = git.safeRel(this.project(p), String(p.path));
         return readRaw(join(this.project(p), rel), rel);
+      },
+      'fs.chunk': (p) => {
+        const rel = git.safeRel(this.project(p), String(p.path));
+        return readChunk(join(this.project(p), rel), p.offset, p.length, rel);
       },
       /** @-mention search: files and folders ranked by name match. */
       'fs.search': async (p) => git.searchFiles(this.project(p), String(p.query ?? ''), Math.min(Number(p.limit ?? 30), 100)),

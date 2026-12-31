@@ -11,6 +11,7 @@ import '../../core/rpc_client.dart';
 import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../files/download.dart';
 import '../files/file_viewer.dart';
 import 'code_view.dart';
 import 'graph_view.dart';
@@ -543,6 +544,7 @@ class _FileBrowserState extends ConsumerState<FileBrowser> {
                         : fileBadge('${e['name']}', size: 20),
                     title: Text('${e['name']}'),
                     trailing: e['dir'] == true ? const AppIcon(AppIcons.chevronRight, color: RiftColors.textDim) : Text(_size(e['size']), style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
+                    onLongPress: e['dir'] == true ? null : () => downloadFile(context, FileSource.project(ref.read(clientProvider)!, widget.project, '${e['path']}')),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => e['dir'] == true ? FileBrowser(project: widget.project, path: '${e['path']}') : FileScreen(project: widget.project, path: '${e['path']}'),
@@ -579,7 +581,10 @@ class _FileScreenState extends ConsumerState<FileScreen> {
       : FileSource.project(ref.read(clientProvider)!, widget.project!, widget.path);
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(_src.name, style: const TextStyle(fontSize: 15))),
+    appBar: AppBar(
+      title: Text(_src.name, style: const TextStyle(fontSize: 15)),
+      actions: [DownloadButton(source: _src)],
+    ),
     body: FileViewer(source: _src),
   );
 }

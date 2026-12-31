@@ -9,6 +9,8 @@ import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../changes/changes_tab.dart' show FileScreen;
+import '../files/download.dart';
+import '../files/file_viewer.dart' show FileSource;
 
 /// Browse the computer's files: the home folder on a Mac (or Linux), the drives on Windows.
 /// Read-only; any folder can be opened as a project. Pops with that project's path.
@@ -126,7 +128,7 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
         title: Text('${e['name']}', overflow: TextOverflow.ellipsis),
         trailing: dir ? const AppIcon(AppIcons.chevronRight, color: RiftColors.textDim) : Text(_size(e['size']), style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
         onTap: dir ? () => _go(path) : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => FileScreen(project: null, path: path))),
-        onLongPress: dir && !drive ? () => _folderMenu(e) : null,
+        onLongPress: drive ? null : dir ? () => _folderMenu(e) : () => downloadFile(context, FileSource.host(ref.read(clientProvider)!, path)),
       ),
     );
   }

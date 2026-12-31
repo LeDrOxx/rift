@@ -1,11 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:open_filex/open_filex.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -16,11 +13,11 @@ import '../../core/host.dart';
 import '../../core/rpc_client.dart';
 import '../../core/skeleton.dart';
 import '../../core/theme.dart';
-import '../../core/widgets.dart';
 import '../changes/code_view.dart';
 import '../chat/chat_controller.dart';
 import '../chat/image_copy.dart';
 import '../chat/rich_markdown.dart';
+import 'download.dart';
 
 /// How a file is shown: rendered where the phone can (images, PDFs, Markdown, HTML, SVG, CSV),
 /// highlighted source for text, and the phone's own viewer for the rest (audio, video, Office…).
@@ -81,6 +78,9 @@ class FileSource {
 
   /// `{content, truncated, binary}`
   Future<Map> text() => _text ??= (project == null ? client.call('host.read', {'path': path}) : client.call('fs.read', {'project': project, 'path': path})).then((r) => r as Map);
+
+  /// One piece of the file, whatever its size: `{name, mediaType, size, modified, data}`.
+  Future<Map> chunk(int offset, int length) async => await client.call(project == null ? 'host.chunk' : 'fs.chunk', {'project': ?project, 'path': path, 'offset': offset, 'length': length}) as Map;
 
   Future<RawFile> raw() => _raw ??= (project == null
           ? client.call('host.raw', {'path': path}, const Duration(minutes: 2))
@@ -400,38 +400,12 @@ List<List<String>> parseDelimited(String s, String sep) {
   return rows;
 }
 
-/// Files the phone can't draw itself (audio, video, Office, archives…): open them in the phone's
-/// own viewer (Quick Look on iOS, the matching app on Android).
-class _ExternalFile extends StatefulWidget {
+/// Files the phone can't draw itself (audio, video, Office, archives…): download them, then open or
+/// save them there.
+class _ExternalFile extends StatelessWidget {
   const _ExternalFile({required this.source, this.note});
   final FileSource source;
   final String? note;
-  @override
-  State<_ExternalFile> createState() => _ExternalFileState();
-}
-
-class _ExternalFileState extends State<_ExternalFile> {
-  bool _busy = false;
-
-  Future<void> _open() async {
-    setState(() => _busy = true);
-    try {
-      final raw = await widget.source.raw();
-      final dir = Directory('${(await getTemporaryDirectory()).path}/previews/${widget.source.path.hashCode.toUnsigned(32)}');
-      await dir.create(recursive: true);
-      final safe = raw.name.replaceAll(RegExp(r'[/\\:\x00-\x1f]'), '_');
-      final file = File('${dir.path}/${safe.isEmpty ? 'file' : safe}');
-      await file.writeAsBytes(raw.bytes, flush: true);
-      final res = await OpenFilex.open(file.path, type: raw.mediaType.isEmpty ? null : raw.mediaType);
-      if (res.type != ResultType.done && mounted) {
-        showError(context, res.type == ResultType.noAppToOpen ? 'No app on this phone can open ${raw.name}' : 'Could not open ${raw.name}');
-      }
-    } catch (e) {
-      if (mounted) showError(context, friendlyError(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
 
   @override
   Widget build(BuildContext context) => Center(
@@ -440,14 +414,14 @@ class _ExternalFileState extends State<_ExternalFile> {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         const AppIcon(AppIcons.file, size: 44, color: RiftColors.textDim),
         const SizedBox(height: 12),
-        Text(widget.source.name, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
+        Text(source.name, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
-        Text(widget.note ?? "Rift can't show this kind of file itself.", textAlign: TextAlign.center, style: const TextStyle(color: RiftColors.textDim, fontSize: 13)),
+        Text(note ?? "Rift can't show this kind of file itself.", textAlign: TextAlign.center, style: const TextStyle(color: RiftColors.textDim, fontSize: 13)),
         const SizedBox(height: 16),
         FilledButton.icon(
-          onPressed: _busy ? null : _open,
-          icon: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const AppIcon(AppIcons.externalLink, size: 16),
-          label: const Text('Open on this phone'),
+          onPressed: () => downloadFile(context, source),
+          icon: const AppIcon(AppIcons.cloudDownload, size: 16),
+          label: const Text('Download to this phone'),
         ),
       ]),
     ),
