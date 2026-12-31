@@ -213,7 +213,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               SettingsSwitch(
                 icon: AppIcons.message,
                 title: 'Floating chat window',
-                subtitle: 'Follow Claude in a small window when you leave Rift while it works.${_faceId ? ' With ${Biometrics.lockName} on, it only shows the status.' : ''}',
+                subtitle: 'Follow Claude in a small window when you leave Rift while it works.${_faceId ? ' It shows the chat without unlocking; opening Rift still asks.' : ''}',
                 value: pip.enabled,
                 onChanged: pip.setEnabled,
               ),

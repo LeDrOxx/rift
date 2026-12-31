@@ -101,21 +101,20 @@ const _minText = 600;
 const _cutStep = 1000;
 const _maxAfter = 14, _maxBefore = 10;
 
-/// With the app lock on ([locked]) only a generic status shows: the window is visible to anyone
-/// holding the phone. Images in [broken] couldn't be loaded and are left out. [icon] finds a file's icon.
-PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> broken = const {}, String? Function(String name)? icon}) {
+/// The same with the app lock on: the window can only be read, and opening Rift from it still asks
+/// to unlock. Images in [broken] couldn't be loaded and are left out. [icon] finds a file's icon.
+PipSnapshot pipSnapshot(ChatController c, {Set<String> broken = const {}, String? Function(String name)? icon}) {
   final end = c.items.reversed.where((i) => i.kind == ItemKind.result || i.kind == ItemKind.error || i.kind == ItemKind.user).firstOrNull;
   final (status, tone) = !c.client.connected
       ? ('Reconnecting', PipTone.offline)
       : c.state == 'waiting'
           ? ('Needs you', PipTone.waiting)
           : c.busy
-              ? (locked ? 'Working' : activityLabel(c), PipTone.working)
+              ? (activityLabel(c), PipTone.working)
               : end?.kind == ItemKind.error || (end?.kind == ItemKind.result && end?.data['isError'] == true)
                   ? ('Stopped', PipTone.error)
                   : ('Done', PipTone.done);
   final since = tone == PipTone.working ? c.busySince : null;
-  if (locked) return PipSnapshot(title: 'Claude', status: status, tone: tone, since: since);
 
   final rows = <PipRow>[];
   var latest = -1, message = -1;
@@ -327,7 +326,6 @@ class PipService extends ChangeNotifier {
   final _broken = <String>{};
 
   ChatController? _chat;
-  bool _locked = false;
   bool _leaveLater = false;
   int _holds = 0;
   Timer? _timer;
@@ -336,9 +334,7 @@ class PipService extends ChangeNotifier {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'changed') _setActive(call.arguments == true);
     });
-    Prefs.lockChanged.addListener(_readLock);
     enabled = await Prefs.floatingChat();
-    await _readLock();
     await refreshSupported();
   }
 
@@ -350,11 +346,6 @@ class PipService extends ChangeNotifier {
       supported = false;
     }
     notifyListeners();
-    _changed();
-  }
-
-  Future<void> _readLock() async {
-    _locked = await Prefs.faceIdLock() == true;
     _changed();
   }
 
@@ -455,7 +446,7 @@ class PipService extends ChangeNotifier {
   void _push() {
     final c = _chat;
     if (c == null) return;
-    final next = pipSnapshot(c, locked: _locked, broken: _broken, icon: icons.idFor);
+    final next = pipSnapshot(c, broken: _broken, icon: icons.idFor);
     if (next == snapshot.value) return;
     snapshot.value = next;
     unawaited(_send('update', next.toJson()));
@@ -493,7 +484,6 @@ class PipService extends ChangeNotifier {
   void dispose() {
     _timer?.cancel();
     _unfollow();
-    Prefs.lockChanged.removeListener(_readLock);
     snapshot.dispose();
     image.dispose();
     icons.dispose();
