@@ -84,13 +84,15 @@ class _ActionsScreenState extends ConsumerState<ActionsScreen> {
                         if (saved.isEmpty) const _Hint('No actions yet. Tap + to add one.') else const SectionHeader('On Home'),
                         if (saved.isNotEmpty && home.isEmpty) const _Hint('Drag an action here to show it on Home.'),
                       ]),
-                      footer: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                        child: Text(
-                          '${saved.isNotEmpty ? 'Hold and drag to reorder, or to move an action on or off Home. ' : ''}You can also ask Claude in a chat: "make me an action that…"',
-                          style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim),
+                      footer: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                          child: Text(
+                            '${saved.isNotEmpty ? 'Hold and drag to reorder, or to move an action on or off Home. ' : ''}You can also ask Claude in a chat: "make me an action that…"',
+                            style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim),
+                          ),
                         ),
-                      ),
+                      ]),
                       itemCount: saved.isEmpty ? 0 : rows.length,
                       // Rows start their own drags: the section title can't be dragged.
                       buildDefaultDragHandles: false,

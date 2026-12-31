@@ -611,7 +611,11 @@ export class RiftServer {
         return { ok: true };
       },
       'actions.run': (p) => this.actions.run(p.id, { confirmed: p.confirmed === true, ...(typeof p.on === 'boolean' ? { on: p.on } : {}) }),
-      'actions.stop': (p) => this.actions.stop(p.id),
+      'actions.stop': (p) => this.actions.stop(p.id, p.close === true),
+      'actions.input': (p) => {
+        this.actions.input(p.id, p.text);
+        return { ok: true };
+      },
       'actions.log': (p) => this.actions.output(p.id),
       'actions.apps': () => listApps(),
       'actions.shortcuts': () => listShortcuts(),
@@ -1094,6 +1098,7 @@ export class RiftServer {
           case '/actions/delete':
           case '/actions/run':
           case '/actions/stop':
+          case '/actions/input':
           case '/actions/log':
           case '/actions/file':
           case '/actions/apps':

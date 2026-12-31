@@ -41,7 +41,38 @@ Future<void> runAction(BuildContext context, WidgetRef ref, RiftAction a) async 
   }
 }
 
+/// Stops an action. For one in a Terminal window, asks whether that should close too.
+Future<void> stopAction(BuildContext context, WidgetRef ref, RiftAction a) async {
+  var close = false;
+  // On Windows the window goes with the script.
+  if (a.run?.window == true && Host.os == 'darwin') {
+    final answer = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Stop "${a.name}"?'),
+        content: Text('It runs in a $terminalWord window on your ${Host.word}. Close that window too?'),
+        actionsOverflowButtonSpacing: 4,
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Stop, keep window')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Stop and close window')),
+        ],
+      ),
+    );
+    if (answer == null || !context.mounted) return;
+    close = answer;
+  }
+  try {
+    await ref.read(actionsProvider.notifier).stop(a.id!, close: close);
+  } catch (e) {
+    if (context.mounted) showError(context, e);
+  }
+}
+
 (Color, String) runLabel(ActionRun? r) => switch (r?.state) {
+      'running' when r!.waiting => (RiftColors.warning, 'Waiting for your answer'),
+      'running' when r!.warning != null => (RiftColors.error, 'Running · needs attention'),
+      'done' when r!.warning != null => (RiftColors.error, 'Done · needs attention'),
       'running' => (RiftColors.added, 'Running…'),
       'done' => (RiftColors.textDim, 'Done${r!.endedAt != null ? ' · ${agoLabel(r.endedAt!)}' : ''}'),
       'failed' => (RiftColors.error, 'Failed${r!.endedAt != null ? ' · ${agoLabel(r.endedAt!)}' : ''}'),
@@ -64,8 +95,22 @@ Future<void> showActionSheet(BuildContext context, String id) => showModalBottom
       context: context,
       isScrollControlled: true,
       backgroundColor: RiftColors.bg,
-      builder: (_) => FractionallySizedBox(heightFactor: 0.8, child: ActionSheetView(id: id)),
+      builder: (_) => _AboveKeyboard(child: ActionSheetView(id: id)),
     );
+
+/// Most of the screen, and all that is left of it while the keyboard is up.
+class _AboveKeyboard extends StatelessWidget {
+  const _AboveKeyboard({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(top: keyboard > 0 ? MediaQuery.viewPaddingOf(context).top : 0, bottom: keyboard),
+      child: FractionallySizedBox(heightFactor: keyboard > 0 ? 1 : 0.8, child: child),
+    );
+  }
+}
 
 class ActionSheetView extends ConsumerStatefulWidget {
   const ActionSheetView({super.key, required this.id});
@@ -76,6 +121,15 @@ class ActionSheetView extends ConsumerStatefulWidget {
 
 class _ActionSheetViewState extends ConsumerState<ActionSheetView> {
   List<String>? _lines;
+
+  /// The line a script hasn't finished, often a question, and whether it hides the answer.
+  String _partial = '';
+  bool _hidden = false;
+
+  /// The run the lines belong to.
+  int? _startedAt;
+  final _reply = TextEditingController();
+  final _replyFocus = FocusNode();
   StreamSubscription? _sub;
 
   @override
@@ -87,6 +141,8 @@ class _ActionSheetViewState extends ConsumerState<ActionSheetView> {
   @override
   void dispose() {
     _sub?.cancel();
+    _reply.dispose();
+    _replyFocus.dispose();
     super.dispose();
   }
 
@@ -102,18 +158,76 @@ class _ActionSheetViewState extends ConsumerState<ActionSheetView> {
         setState(() {
           _lines!.addAll([for (final l in (e.map['lines'] as List?) ?? const []) '$l']);
           if (_lines!.length > 500) _lines!.removeRange(0, _lines!.length - 500);
+          _partial = e.map['partial'] as String? ?? '';
+          _hidden = e.map['hidden'] == true;
         });
       } else if (e.type == 'action.state' && (e.map['run'] as Map?)?['state'] == 'running') {
-        setState(() => _lines = []);
+        // Also sent when a run gains a warning or can be typed into: only a new one starts empty.
+        final started = ((e.map['run'] as Map)['startedAt'] as num?)?.toInt();
+        if (started == _startedAt) return;
+        setState(() {
+          _startedAt = started;
+          _lines = [];
+          _partial = '';
+          _hidden = false;
+        });
       }
     });
     try {
       final r = await c.call('actions.log', {'id': widget.id}) as Map;
-      if (mounted) setState(() => _lines = [for (final l in r['lines'] as List) '$l']);
+      if (mounted) {
+        setState(() {
+          _lines = [for (final l in r['lines'] as List) '$l'];
+          _partial = r['partial'] as String? ?? '';
+          _hidden = r['hidden'] == true;
+          _startedAt = ((r['run'] as Map?)?['startedAt'] as num?)?.toInt();
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _lines = []);
     }
   }
+
+  Future<void> _type(String text) async {
+    try {
+      await ref.read(actionsProvider.notifier).type(widget.id, text);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  void _send() {
+    final text = _reply.text;
+    _reply.clear();
+    _replyFocus.requestFocus();
+    unawaited(_type('$text\r'));
+  }
+
+  Widget _replyBar() => Container(
+        padding: EdgeInsets.fromLTRB(12, 8, 8, 8 + MediaQuery.paddingOf(context).bottom),
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: RiftColors.border))),
+        child: Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _reply,
+              focusNode: _replyFocus,
+              obscureText: _hidden,
+              autocorrect: false,
+              enableSuggestions: false,
+              textCapitalization: TextCapitalization.none,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
+              textInputAction: TextInputAction.send,
+              // Keeps the keyboard up for the next question.
+              onEditingComplete: _send,
+              style: const TextStyle(fontFamily: monoFont, fontSize: 14),
+              decoration: InputDecoration(isDense: true, hintText: _hidden ? 'Hidden answer, such as a password' : 'Answer the script'),
+            ),
+          ),
+          TextButton(onPressed: () => _type('\x03'), child: const Text('Ctrl-C')),
+          IconButton.filled(tooltip: 'Send', icon: const AppIcon(AppIcons.send, size: 18), onPressed: _send),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -135,7 +249,7 @@ class _ActionSheetViewState extends ConsumerState<ActionSheetView> {
     final live = a.live(state.live);
     final (color, label) = a.kind == 'control' ? actionStatus(a, state.live) : runLabel(a.run);
     final done = a.oneWay && live?.on == true;
-    final lines = (_lines ?? const <String>[]).reversed.toList();
+    final lines = [...?_lines, if (_partial.trim().isNotEmpty) _partial].reversed.toList();
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 8, 0),
@@ -161,9 +275,7 @@ class _ActionSheetViewState extends ConsumerState<ActionSheetView> {
           Expanded(child: Text(label, style: TextStyle(fontSize: 13, color: color, fontWeight: FontWeight.w600))),
           if (a.running && !a.stepped)
             OutlinedButton.icon(
-              onPressed: () => ref.read(actionsProvider.notifier).stop(a.id!).catchError((Object e) {
-                if (context.mounted) showError(context, e);
-              }),
+              onPressed: () => stopAction(context, ref, a),
               icon: const AppIcon(AppIcons.stop, size: 18, color: RiftColors.error),
               label: const Text('Stop'),
             )
@@ -175,15 +287,15 @@ class _ActionSheetViewState extends ConsumerState<ActionSheetView> {
             ),
         ]),
       ),
-      if (a.run?.state == 'failed' && a.run?.error != null)
+      if (a.run?.warning ?? (a.run?.state == 'failed' ? a.run?.error : null) case final problem?)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Align(alignment: Alignment.centerLeft, child: Text(a.run!.error!, style: const TextStyle(fontSize: 13, color: RiftColors.error))),
+          child: Align(alignment: Alignment.centerLeft, child: Text(problem, style: const TextStyle(fontSize: 13, color: RiftColors.error))),
         ),
       const Divider(height: 1),
       Expanded(
         child: lines.isEmpty
-            ? Center(child: Text(_lines == null ? 'Loading…' : a.window ? 'Runs in a $terminalWord window on your ${Host.word}.\nIts output is there.' : 'No output', textAlign: TextAlign.center, style: const TextStyle(color: RiftColors.textDim)))
+            ? Center(child: Text(_lines == null ? 'Loading…' : a.run?.window == true && Host.os == 'win32' ? 'Runs in a $terminalWord window on your ${Host.word}.\nIts output is there.' : a.running ? 'No output yet' : 'No output', textAlign: TextAlign.center, style: const TextStyle(color: RiftColors.textDim)))
             : Stack(children: [
                 // Newest line in view, like a terminal; short output starts at the top.
                 Align(
@@ -213,6 +325,7 @@ class _ActionSheetViewState extends ConsumerState<ActionSheetView> {
                 ),
               ]),
       ),
+      if (a.running && a.run!.input) _replyBar(),
     ]);
   }
 }

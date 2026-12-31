@@ -165,7 +165,7 @@ export interface Action {
   cwd?: string;
   /** Scripts only; no limit when absent or null. */
   timeoutSec?: number | null;
-  /** Scripts only: runs in a terminal window, and its output is there. */
+  /** Scripts only: runs in a terminal window. */
   window?: boolean;
   confirm: boolean;
   pinned: boolean;
@@ -185,6 +185,14 @@ export interface ActionRun {
   startedAt: number;
   endedAt?: number;
   error?: string;
+  /** What the script turned out to need, also while it still runs. */
+  warning?: string;
+  /** It runs in a terminal window. */
+  window?: boolean;
+  /** `actionInput` can type into it. */
+  input?: boolean;
+  /** It seems to wait for an answer. */
+  waiting?: boolean;
 }
 
 /** Sound, lock and display now; a field is missing when the computer can't tell. */
@@ -257,12 +265,18 @@ export interface RiftApi {
   onNavigate(cb: (view: string) => void): () => void;
   actions(): Promise<ActionList>;
   saveAction(a: Partial<Action>): Promise<Action>;
+  /** Asks whether a script should really run where it can't be answered. */
+  confirmBackground(): Promise<boolean>;
   /** Asks first; false when the user cancels. */
   deleteAction(id: string): Promise<boolean>;
   /** Asks first when the action wants that; false when the user cancels. `on`: the state Mute should end up in. */
   runAction(id: string, on?: boolean): Promise<boolean>;
+  /** For one in a terminal window, asks first whether that should close too. */
   stopAction(id: string): Promise<void>;
-  actionLog(id: string): Promise<{ lines: string[]; run?: ActionRun }>;
+  /** `partial`: the line it hasn't finished, often a question; `hidden`: the answer won't be shown. */
+  actionLog(id: string): Promise<{ lines: string[]; partial?: string; hidden?: boolean; run?: ActionRun }>;
+  /** Types into a script in a terminal window. */
+  actionInput(id: string, text: string): Promise<void>;
   installedApps(): Promise<{ id: string; name: string }[]>;
   appleShortcuts(): Promise<string[]>;
   /** Folder dialog for a script; the folder becomes one of Rift's allowed folders. */

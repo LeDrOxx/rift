@@ -366,6 +366,7 @@ class ActionOptions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = form;
+    final actions = ref.watch(actionsProvider);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const _Caption('Where it shows up'),
       const SizedBox(height: 8),
@@ -379,8 +380,23 @@ class ActionOptions extends ConsumerWidget {
       OptionCard(children: [
         _switch('Ask before running', f.asks ? 'Always on: Rift loses your ${Host.word} after this' : 'Good for anything you can\'t undo', f.confirm || f.asks, f.asks ? null : (v) => f.confirm = v),
         if (f.goal == ActionGoal.script) ...[
-          if (f.window || ref.watch(actionsProvider).window)
-            _switch('Open a $terminalWord window', f.window ? 'Watch it and type on your ${Host.word}' : 'Off: runs in the background, output in Rift', f.window, (v) => f.window = v),
+          if (actions.window)
+            ListTile(
+              title: const Text('Where it runs'),
+              subtitle: Text(f.window ? 'You can watch it and answer it' : "It can't ask you anything", style: _hint),
+              trailing: DropdownButton<bool>(
+                value: f.window,
+                underline: const SizedBox.shrink(),
+                items: [
+                  DropdownMenuItem(value: true, child: Text('$terminalWord window')),
+                  const DropdownMenuItem(value: false, child: Text('Background')),
+                ],
+                onChanged: (v) async {
+                  if (v == null || v == f.window) return;
+                  if (v || await _confirmBackground(context) && context.mounted) f.update(() => f.window = v);
+                },
+              ),
+            ),
           ListTile(
             title: const Text('Folder'),
             subtitle: Text(f.cwd == null ? (f.file != null ? "The script's folder" : 'The home folder') : baseName(f.cwd!), maxLines: 1, overflow: TextOverflow.ellipsis, style: _hint),
@@ -408,6 +424,31 @@ class ActionOptions extends ConsumerWidget {
       ]),
     ]);
   }
+
+  static Future<bool> _confirmBackground(BuildContext context) async =>
+      await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (c) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Text('Run it in the background?', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              const Text(
+                "If the script needs your input, such as a name, a yes or no, or a password, it won't work: there is nowhere to type the answer.",
+                style: TextStyle(fontSize: 14.5, height: 1.4, color: RiftColors.textDim),
+              ),
+              const SizedBox(height: 20),
+              FilledButton(onPressed: () => Navigator.pop(c, false), child: Text('Keep $terminalWord window')),
+              const SizedBox(height: 4),
+              TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Run in background')),
+            ]),
+          ),
+        ),
+      ) ??
+      false;
 
   static const _hint = TextStyle(fontSize: 12.5, color: RiftColors.textDim);
 
