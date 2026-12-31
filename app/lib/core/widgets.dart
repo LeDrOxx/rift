@@ -11,6 +11,8 @@ import 'theme.dart';
 import 'host.dart';
 import 'app_icons.dart';
 
+export 'sheets.dart';
+
 /// Offline / reconnecting strip shown at the top of every screen.
 class ConnectionBanner extends ConsumerWidget {
   const ConnectionBanner({super.key});
@@ -168,25 +170,6 @@ class _Strip extends StatelessWidget {
 void showError(BuildContext context, Object e) {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError(e))));
-}
-
-Future<bool> confirm(BuildContext context, String title, String body, {String ok = 'OK', bool destructive = false}) async {
-  final r = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      title: Text(title),
-      content: Text(body),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-        FilledButton(
-          style: destructive ? FilledButton.styleFrom(backgroundColor: RiftColors.error) : null,
-          onPressed: () => Navigator.pop(c, true),
-          child: Text(ok),
-        ),
-      ],
-    ),
-  );
-  return r ?? false;
 }
 
 class SectionHeader extends StatelessWidget {

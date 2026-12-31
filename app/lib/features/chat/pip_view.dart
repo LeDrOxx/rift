@@ -22,15 +22,28 @@ class PipView extends StatefulWidget {
   State<PipView> createState() => _PipViewState();
 }
 
-class _PipViewState extends State<PipView> with SingleTickerProviderStateMixin {
+class _PipViewState extends State<PipView> with TickerProviderStateMixin {
   late final Timer _second;
   /// A new message fades in, so it's noticed.
   late final _fade = AnimationController(vsync: this, duration: const Duration(milliseconds: 300), value: 1, lowerBound: 0.1);
+  /// The dot pulses while Claude works, so a long step doesn't look stuck.
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 600), value: 1, lowerBound: 0.15, animationBehavior: AnimationBehavior.preserve);
   ui.Image? _picture;
+
+  void _setPulse() {
+    final on = widget.snapshot?.tone == PipTone.working;
+    if (on == _pulse.isAnimating) return;
+    if (on) {
+      _pulse.repeat(reverse: true);
+    } else {
+      _pulse.value = 1;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _setPulse();
     _second = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
     unawaited(_decode());
   }
@@ -38,6 +51,7 @@ class _PipViewState extends State<PipView> with SingleTickerProviderStateMixin {
   @override
   void didUpdateWidget(PipView old) {
     super.didUpdateWidget(old);
+    _setPulse();
     if (widget.snapshot?.message != old.snapshot?.message) _fade.forward(from: 0.1);
     if (!identical(widget.image, old.image)) unawaited(_decode());
   }
@@ -63,6 +77,7 @@ class _PipViewState extends State<PipView> with SingleTickerProviderStateMixin {
   void dispose() {
     _second.cancel();
     _fade.dispose();
+    _pulse.dispose();
     _picture?.dispose();
     super.dispose();
   }
@@ -73,7 +88,22 @@ class _PipViewState extends State<PipView> with SingleTickerProviderStateMixin {
     return ColoredBox(
       color: RiftColors.bg,
       // Laid out at one size and scaled, so it looks the same however large the window is.
-      child: s == null ? null : FittedBox(child: CustomPaint(size: PipPainter.size, painter: PipPainter(s, picture: _picture, icons: widget.icons, fade: _fade, now: DateTime.now()))),
+      child: s == null ? null : FittedBox(
+        child: SizedBox.fromSize(
+          size: PipPainter.sizeOf(s),
+          child: Stack(fit: StackFit.expand, children: [
+            RepaintBoundary(child: CustomPaint(painter: PipPainter(s, picture: _picture, icons: widget.icons, fade: _fade, now: DateTime.now()))),
+            // On its own, so pulsing doesn't lay out all the text again.
+            Positioned(
+              left: PipPainter.pad,
+              top: 15.5,
+              width: 8,
+              height: 8,
+              child: FadeTransition(opacity: _pulse, child: DecoratedBox(decoration: BoxDecoration(shape: BoxShape.circle, color: PipPainter.tint(s.tone)))),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -102,14 +132,15 @@ class PipPainter extends CustomPainter {
   final Animation<double> fade;
   final DateTime now;
 
-  static const size = Size(300, 250);
+  /// `MainActivity` gives Android the same shapes.
+  static Size sizeOf(PipSnapshot s) => Size(300, s.minimal ? 150 : 250);
   static const pad = 13.0, top = 37.0, line = 18.0, row = 17.0, code = 16.0, gap = 3.0, inset = 5.0;
   static const _icon = 13.0;
   static const _more = 'Open Rift to read more';
 
   static const _message = TextStyle(fontSize: 14, height: line / 14, color: RiftColors.text);
   static const _small = TextStyle(fontSize: 12.5, height: row / 12.5, color: RiftColors.textDim);
-  static const _mono = TextStyle(fontFamily: 'monospace', fontSize: 11.5, height: code / 11.5, color: RiftColors.text);
+  static const _mono = TextStyle(fontFamily: 'monospace', fontFamilyFallback: ['Menlo'], fontSize: 11.5, height: code / 11.5, color: RiftColors.text);
   static const _plainStep = TextStyle(fontSize: 13, height: code / 13, color: RiftColors.text);
 
   static TextPainter _text(String text, TextStyle style, double width, {int? lines, bool ellipsis = true}) => TextPainter(
@@ -190,7 +221,7 @@ class PipPainter extends CustomPainter {
     }
   }
 
-  static Color _tint(PipTone t) => switch (t) {
+  static Color tint(PipTone t) => switch (t) {
         PipTone.waiting => RiftColors.warning,
         PipTone.done => RiftColors.added,
         PipTone.error => RiftColors.error,
@@ -204,7 +235,7 @@ class PipPainter extends CustomPainter {
   }
 
   @override
-  void paint(Canvas canvas, Size _) {
+  void paint(Canvas canvas, Size size) {
     /// Draws one line and returns its width; [right] aligns it to end at [x].
     double put(String text, TextStyle style, double x, double y, double width, {bool right = false}) {
       final p = _text(text, style, width, lines: 1);
@@ -217,7 +248,7 @@ class PipPainter extends CustomPainter {
     /// "+12 −3", ending at [x]; returns where it starts.
     double counts(int added, int removed, double x, double y) {
       for (final (n, sign, color) in [(removed, '−', RiftColors.removed), (added, '+', RiftColors.added)]) {
-        if (n > 0) x -= put('$sign$n', _small.copyWith(fontFamily: 'monospace', fontSize: 12, height: row / 12, color: color), x, y, 80, right: true) + 6;
+        if (n > 0) x -= put('$sign$n', _small.copyWith(fontFamily: 'monospace', fontFamilyFallback: const ['Menlo'], fontSize: 12, height: row / 12, color: color), x, y, 80, right: true) + 6;
       }
       return x;
     }
@@ -237,15 +268,13 @@ class PipPainter extends CustomPainter {
     }
 
     const right = 300 - pad, width = 300 - pad * 2;
-    final tint = _tint(s.tone);
     final since = s.since;
     // The status first, then the time; the project's name takes what's left.
     var end = right;
     if (since != null) end -= put(elapsed(since, now), _small.copyWith(fontFeatures: const [FontFeature.tabularFigures()]), right, 11, 70, right: true) + 8;
-    final status = put(s.status, TextStyle(fontSize: 16, height: 21 / 16, fontWeight: FontWeight.w600, color: tint), pad + 15, 9, end - pad - 15);
+    final status = put(s.status, TextStyle(fontSize: 16, height: 21 / 16, fontWeight: FontWeight.w600, color: tint(s.tone)), pad + 15, 9, end - pad - 15);
     final room = end - pad - 15 - status - 10;
     if (room >= 40) put(s.title, _small, end, 11, room, right: true);
-    canvas.drawCircle(const Offset(pad + 4, 19.5), 4, Paint()..color = tint);
 
     var bottom = size.height - 11;
     if (s.changes case final c?) {

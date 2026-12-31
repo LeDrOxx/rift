@@ -44,7 +44,14 @@ export class EventBus extends EventEmitter {
     return row.s ?? 0;
   }
 
-  since(seq: number, limit = 1000): RiftEvent[] {
+  /** Durable events after `seq`; with `sessions`, only those chats' events. */
+  since(seq: number, limit = 1000, sessions?: string[]): RiftEvent[] {
+    if (sessions) {
+      if (!sessions.length) return [];
+      const marks = sessions.map(() => '?').join(', ');
+      const own = this.db.prepare(`SELECT * FROM events WHERE seq > ? AND session_id IN (${marks}) ORDER BY seq LIMIT ?`).all(Math.floor(seq), ...sessions, limit) as any[];
+      return own.map(toEvent);
+    }
     const rows = this.db.prepare('SELECT * FROM events WHERE seq > ? ORDER BY seq LIMIT ?').all(Math.floor(seq), limit) as any[];
     return rows.map(toEvent);
   }

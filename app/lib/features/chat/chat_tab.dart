@@ -8,6 +8,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/errors.dart';
 import '../../core/file_icons.dart';
+import '../../core/pinch_zoom.dart';
 import '../../core/providers.dart';
 import '../../core/skeleton.dart';
 import '../../core/theme.dart';
@@ -111,7 +112,9 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
               Positioned.fill(
                 // One selection area for the whole conversation, so a drag can run across
                 // paragraphs, replies split by tool calls, and messages.
-                child: MessageSelectionArea(
+                child: PinchZoom(
+                  controller: _scroll,
+                  child: MessageSelectionArea(
                     message: _touchedMessage,
                     child: ListView.builder(
                       controller: _scroll,
@@ -140,6 +143,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
                       },
                     ),
                   ),
+                ),
               ),
               // Fades away when the first message is sent.
               Positioned.fill(
@@ -1703,51 +1707,4 @@ class _JumpPill extends StatelessWidget {
           ),
         ),
       );
-}
-
-/// File type badges: a short label on a coloured tile. The same table is used by the VS Code and JetBrains web chat.
-const _badges = <String, (String, Color, Color)>{
-  'dart': ('D', Color(0xFF0175C2), Colors.white), 'ts': ('TS', Color(0xFF3178C6), Colors.white), 'tsx': ('TS', Color(0xFF3178C6), Colors.white),
-  'mts': ('TS', Color(0xFF3178C6), Colors.white), 'cts': ('TS', Color(0xFF3178C6), Colors.white),
-  'js': ('JS', Color(0xFFF7DF1E), Color(0xFF1B1B1B)), 'jsx': ('JS', Color(0xFFF7DF1E), Color(0xFF1B1B1B)),
-  'mjs': ('JS', Color(0xFFF7DF1E), Color(0xFF1B1B1B)), 'cjs': ('JS', Color(0xFFF7DF1E), Color(0xFF1B1B1B)),
-  'json': ('{}', Color(0xFFCBB43A), Color(0xFF1B1B1B)), 'jsonc': ('{}', Color(0xFFCBB43A), Color(0xFF1B1B1B)),
-  'yaml': ('Y', Color(0xFFCB171E), Colors.white), 'yml': ('Y', Color(0xFFCB171E), Colors.white), 'toml': ('T', Color(0xFF9C4221), Colors.white),
-  'md': ('M', Color(0xFF519ABA), Colors.white), 'mdx': ('M', Color(0xFF519ABA), Colors.white),
-  'kt': ('K', Color(0xFF7F52FF), Colors.white), 'kts': ('K', Color(0xFF7F52FF), Colors.white), 'java': ('J', Color(0xFFE76F00), Colors.white),
-  'gradle': ('G', Color(0xFF3E8E7E), Colors.white), 'swift': ('S', Color(0xFFF05138), Colors.white), 'py': ('Py', Color(0xFF3776AB), Colors.white),
-  'rb': ('Rb', Color(0xFFCC342D), Colors.white), 'go': ('Go', Color(0xFF00ADD8), Colors.white), 'rs': ('Rs', Color(0xFFCE422B), Colors.white),
-  'html': ('<>', Color(0xFFE34F26), Colors.white), 'xml': ('<>', Color(0xFFE37933), Colors.white), 'plist': ('<>', Color(0xFFE37933), Colors.white),
-  'css': ('#', Color(0xFF1572B6), Colors.white), 'scss': ('S', Color(0xFFCD6799), Colors.white),
-  'sh': ('>_', Color(0xFF4EAA25), Colors.white), 'zsh': ('>_', Color(0xFF4EAA25), Colors.white), 'bash': ('>_', Color(0xFF4EAA25), Colors.white),
-  'sql': ('Q', Color(0xFFD8A05A), Color(0xFF1B1B1B)), 'lock': ('L', Color(0xFF7A7A7A), Colors.white), 'txt': ('T', Color(0xFF7A7A7A), Colors.white),
-  'png': ('▣', Color(0xFF26A69A), Colors.white), 'jpg': ('▣', Color(0xFF26A69A), Colors.white), 'jpeg': ('▣', Color(0xFF26A69A), Colors.white),
-  'gif': ('▣', Color(0xFF26A69A), Colors.white), 'webp': ('▣', Color(0xFF26A69A), Colors.white), 'svg': ('▣', Color(0xFF26A69A), Colors.white),
-};
-
-/// A file's icon: the computer's VS Code icon theme when the agent has it, else its type badge.
-Widget fileBadge(String name, {double size = 16}) => FileIconView(name, size: size, fallback: _typeBadge(name, size: size));
-
-Iterable<String> get badgeTypes => _badges.keys;
-
-/// Label, background and text colour of a file's type badge, or null for unknown types.
-(String, Color, Color)? fileBadgeOf(String name) {
-  final n = name.toLowerCase();
-  final ext = n.contains('.') ? n.substring(n.lastIndexOf('.') + 1) : '';
-  return _badges[ext] ?? (n == 'pubspec.lock' ? _badges['yaml'] : null);
-}
-
-/// A file's type badge (a plain document icon for unknown types).
-Widget _typeBadge(String name, {double size = 16}) {
-  final b = fileBadgeOf(name);
-  if (b == null) return AppIcon(AppIcons.file, size: size, color: RiftColors.textDim);
-  final (label, bg, fg) = b;
-  return Container(
-    constraints: BoxConstraints(minWidth: size, minHeight: size),
-    height: size,
-    padding: const EdgeInsets.symmetric(horizontal: 3),
-    alignment: Alignment.center,
-    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(4)),
-    child: Text(label, style: TextStyle(fontSize: size * 0.56, height: 1, fontWeight: FontWeight.w800, color: fg, letterSpacing: -0.2)),
-  );
 }

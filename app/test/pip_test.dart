@@ -85,7 +85,7 @@ void main() {
       bash('sleep 150'),
       edit(patch('lib/main.dart', 3, 1)),
     ]);
-    var s = pipSnapshot(c, locked: false);
+    var s = pipSnapshot(c);
     expect((s.title, s.status, s.tone, s.latest, s.hidden), ('shop', 'Editing main.dart', PipTone.working, 2, 0));
     expect(rows(s), ['user|You|Show me screenshot', 'tool|Rift|app status', 'message||Now the header', 'tool|Read|a.dart', 'tool|Bash|sleep 150', 'tool|Edit|main.dart']);
     expect(s.rows[3].failed, true);
@@ -93,18 +93,49 @@ void main() {
 
     c.state = 'idle';
     c.items.add(ChatItem(ItemKind.result));
-    s = pipSnapshot(c, locked: false);
+    s = pipSnapshot(c);
     expect((s.status, s.fromStart), ('Done', true));
     c.items.addAll([ChatItem(ItemKind.result, data: {'isError': true}), ChatItem(ItemKind.changes)]);
-    expect(pipSnapshot(c, locked: false).status, 'Stopped');
-    expect(pipSnapshot(chat(online: false), locked: false).status, 'Reconnecting');
+    expect(pipSnapshot(c).status, 'Stopped');
+    expect(pipSnapshot(chat(online: false)).status, 'Reconnecting');
+  });
+
+  test('minimal: the status and what Claude says, nothing else', () {
+    final c = chat()..items.addAll([ChatItem(ItemKind.assistant, text: 'old'), ChatItem(ItemKind.user, text: 'Fix it'), edit(patch('lib/a.dart', 3, 1)), shot('a')]);
+    var s = pipSnapshot(c, minimal: true);
+    expect(rows(s), ['user|You|Fix it'], reason: 'nothing said yet');
+    c.items.addAll([ChatItem(ItemKind.assistant, text: 'Found **it**'), bash('npm test'), ChatItem(ItemKind.assistant, text: 'Now the test'), edit(patch('lib/main.dart', 3, 1))]);
+    s = pipSnapshot(c, minimal: true);
+    expect(rows(s), ['message||Found it', 'message||Now the test']);
+    expect((s.status, s.latest, s.hidden, s.changes, s.image, s.toJson()['minimal']), ('Editing main.dart', 1, 0, null, null, true));
+    expect(s == pipSnapshot(c), false);
+
+    c.state = 'waiting';
+    c.items.add(ChatItem(ItemKind.permission, id: 'p', text: 'Bash', data: {'input': {'command': 'git push'}}));
+    s = pipSnapshot(c, minimal: true);
+    expect((rows(s).last, s.latest), ('step||\$ git push', 1), reason: 'what it waits for still shows');
+  });
+
+  testWidgets('the style is kept, and an armed window changes at once', (t) async {
+    await pip.init();
+    pip.attach(chat());
+    await t.pump();
+    expect(updates().last['minimal'], false);
+    await pip.setMinimal(true);
+    await t.pump(const Duration(milliseconds: 260));
+    expect(updates().last['minimal'], true);
+    final next = PipService();
+    await next.init();
+    expect(next.minimal, true);
+    next.dispose();
+    await t.pump(const Duration(seconds: 1));
   });
 
   test('the command being run, and what Claude asks for, in detail', () {
     final c = chat();
     PipRow last(ChatItem it) {
       c.items.add(it);
-      return pipSnapshot(c, locked: false).rows.last;
+      return pipSnapshot(c).rows.last;
     }
 
     var r = last(bash('cd /code/shop && npm test', 'Run the tests'));
@@ -121,7 +152,7 @@ void main() {
   });
 
   test('commands that only read or edit files show just the names', () {
-    String last(ChatItem it) => rows(pipSnapshot(chat()..items.add(it), locked: false)).last;
+    String last(ChatItem it) => rows(pipSnapshot(chat()..items.add(it))).last;
     expect(last(bash('cat lib/core/a.dart', 'Read the code')), 'tool|Read|a.dart');
     expect(last(bash('cd .. && grep -n "x.dart|y; z" protocol/PROTOCOL.md 2>&1 | head -5')), 'tool|Read|PROTOCOL.md');
     expect(last(bash("sed -n '1,9p' 'lib/a.dart'; sed -n 1,80p lib/b.dart lib/c.dart lib/a.dart")), 'tool|Read|b.dart, c.dart, +1');
@@ -132,21 +163,14 @@ void main() {
     expect(last(bash('cat a.dart && npm test')), 'step||\$ cat a.dart && npm test');
     // So does all of what Claude asks for.
     final c = chat(state: 'waiting')..items.add(ChatItem(ItemKind.permission, id: 'p', text: 'Bash', data: {'input': {'command': 'cat lib/a.dart'}}));
-    expect(rows(pipSnapshot(c, locked: false)).last, 'step||\$ cat lib/a.dart');
-  });
-
-  test('app lock hides everything but a generic status', () {
-    final c = chat();
-    c.items.addAll([ChatItem(ItemKind.user, text: 'secret'), ChatItem(ItemKind.assistant, text: 'secret'), edit(patch('secret.dart', 1, 0)), shot('secret'), bash('secret')]);
-    expect(pipSnapshot(c, locked: true).toJson().toString(), isNot(contains('secret')));
-    expect(pipSnapshot(c, locked: true).status, 'Working');
+    expect(rows(pipSnapshot(c)).last, 'step||\$ cat lib/a.dart');
   });
 
   test('long replies: the end while writing, else the start', () {
     final it = ChatItem(ItemKind.assistant, text: 'The answer ${'word ' * 600}the end');
     final c = chat()..items.add(it);
     String text() {
-      final s = pipSnapshot(c, locked: false);
+      final s = pipSnapshot(c);
       return s.rows[s.latest].text;
     }
 
@@ -170,7 +194,7 @@ void main() {
       edit(patch('lib/failed.dart', 7, 7))..isError = true,
       edit(patch('lib/a.dart', 10, 20)),
     ]);
-    expect(pipSnapshot(c, locked: false).changes, (label: '3 files', files: 'a.dart\nc.txt\nb.dart', added: 19, removed: 22));
+    expect(pipSnapshot(c).changes, (label: '3 files', files: 'a.dart\nc.txt\nb.dart', added: 19, removed: 22));
   });
 
   test('a busy turn: the message and the newest steps stay in view', () {
@@ -178,7 +202,7 @@ void main() {
     for (var i = 0; i < 30; i++) {
       c.items.add(bash('step $i'));
     }
-    final s = pipSnapshot(c, locked: false);
+    final s = pipSnapshot(c);
     expect((s.latest, s.hidden, s.rows.length), (1, 16, 16));
     const room = 190.0;
     final pieces = PipPainter.arrange(s, 274, room);
@@ -194,7 +218,6 @@ void main() {
     await pip.init();
     final c = ImageChat(RiftClient(host: 'localhost', token: 't')..state = ConnState.connected)..state = 'running';
     c.items.addAll([shot('old'), ChatItem(ItemKind.user, text: 'go'), shot('a'), shot('b')]);
-    expect(pipSnapshot(c, locked: true).image, null);
     pip.attach(c);
     await t.pump(const Duration(seconds: 1));
     expect((pip.snapshot.value!.image, pip.snapshot.value!.moreImages, pip.image.value!.ref), ('b', 1, 'b'));
@@ -244,8 +267,7 @@ void main() {
 
     // The window names each file's icon.
     final c = chat()..items.addAll([bash('cat lib/main.dart lib/a.ts lib/b.zzz'), edit(patch('lib/main.dart', 1, 0))]);
-    expect(pipSnapshot(c, locked: false, icon: (n) => n == 'a.ts' ? 'ts' : n == 'main.dart' ? 'dart' : null).icons, {'main.dart': 'dart', 'a.ts': 'ts'});
-    expect(pipSnapshot(c, locked: true, icon: (_) => 'x').icons, isEmpty);
+    expect(pipSnapshot(c, icon: (n) => n == 'a.ts' ? 'ts' : n == 'main.dart' ? 'dart' : null).icons, {'main.dart': 'dart', 'a.ts': 'ts'});
     await t.pump(const Duration(seconds: 1));
   });
 
@@ -300,6 +322,25 @@ void main() {
     expect(arms(), isEmpty);
   });
 
+  testWidgets('the dot pulses only while Claude works', (t) async {
+    Future<Set<double>> seen(PipTone tone) async {
+      await t.pumpWidget(MaterialApp(home: PipView(snapshot: PipSnapshot(title: 'shop', status: 'x', tone: tone))));
+      final out = <double>{};
+      for (var i = 0; i < 12; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+        out.add(t.widget<FadeTransition>(find.descendant(of: find.byType(PipView), matching: find.byType(FadeTransition))).opacity.value);
+      }
+      return out;
+    }
+
+    expect((await seen(PipTone.working)).reduce((a, b) => a < b ? a : b), lessThan(0.3));
+    for (final tone in [PipTone.waiting, PipTone.done, PipTone.error, PipTone.offline]) {
+      expect(await seen(tone), {1.0}, reason: tone.name);
+    }
+    expect((await seen(PipTone.working)).length, greaterThan(4), reason: 'starts again');
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('paints every kind of row at any size', (t) async {
     addTearDown(t.view.reset);
     t.view.devicePixelRatio = 1;
@@ -312,11 +353,11 @@ void main() {
     ];
     for (final size in const [Size(150, 125), Size(420, 350)]) {
       t.view.physicalSize = size;
-      for (final done in [false, true]) {
+      for (final (done, minimal) in [(false, false), (true, false), (false, true), (true, true)]) {
         await t.pumpWidget(MaterialApp(
           home: PipView(
             image: png,
-            snapshot: PipSnapshot(title: 'shop' * 30, status: 'Editing ' * 9, tone: PipTone.working, rows: all, latest: 1, message: done ? 1 : 2, fromStart: done, changes: (label: '9 files', files: 'a.dart\n' * 60, added: 1, removed: 2), image: 'a', moreImages: 3, since: DateTime.now()),
+            snapshot: PipSnapshot(title: 'shop' * 30, status: 'Editing ' * 9, tone: PipTone.working, rows: all, latest: 1, message: done ? 1 : 2, fromStart: done, changes: (label: '9 files', files: 'a.dart\n' * 60, added: 1, removed: 2), image: 'a', moreImages: 3, since: DateTime.now(), minimal: minimal),
           ),
         ));
         await t.pump(const Duration(milliseconds: 400));

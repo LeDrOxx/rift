@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/skeleton.dart';
 import '../../core/speech.dart';
+import '../../core/sheets.dart';
 import '../../core/theme.dart';
-import 'settings_widgets.dart';
 
 /// Speaks a sample right away, cutting off the one before.
 Future<void> sampleVoice(SpeechService sp) async {

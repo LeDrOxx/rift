@@ -64,23 +64,21 @@ class _GeneralChatScreenState extends ConsumerState<GeneralChatScreen> {
       return;
     }
     try {
-      final Map s;
-      if (fresh || resumeSdkId != null) {
-        s = await c.call('session.start', {'project': home, 'resumeSdkId': ?resumeSdkId}) as Map;
-      } else if (sessionId != null) {
-        s = await c.call('session.open', {'id': sessionId}) as Map;
-      } else {
-        s = await c.call('session.resumeLast', {'project': home}) as Map;
-      }
+      final (method, params) = fresh || resumeSdkId != null
+          ? ('session.start', {'project': home, 'resumeSdkId': ?resumeSdkId})
+          : sessionId != null
+              ? ('session.open', {'id': sessionId})
+              : ('session.resumeLast', {'project': home});
+      final chat = await ChatController.open(c, method, params, project: home);
+      if (!mounted) return chat.dispose();
       _chat?.dispose();
-      final chat = ChatController(c, s['id'] as String, project: home);
       _chat = chat;
       setState(() => _error = null);
-      await chat.start();
       chat.speechActive = true;
       final first = widget.firstMessage?.trim();
       if (!_sentFirst && first != null && first.isNotEmpty) {
         _sentFirst = true;
+        await chat.ready;
         await chat.send(first);
       }
       if (mounted) setState(() {});
@@ -150,7 +148,7 @@ class _GeneralChatScreenState extends ConsumerState<GeneralChatScreen> {
             onPressed: chat == null
                 ? null
                 : () async {
-                    if (chat.busy && !await confirm(context, 'Start a new chat?', 'Claude is still working in this one. It keeps running on your ${Host.word}.')) return;
+                    if (chat.busy && !await confirm(context, 'Start a new chat?', 'Claude is still working in this one. It keeps running on your ${Host.word}.', ok: 'New chat')) return;
                     await _open(fresh: true);
                   },
           ),

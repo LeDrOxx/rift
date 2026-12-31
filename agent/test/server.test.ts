@@ -144,6 +144,18 @@ describe('server', () => {
     await c2.call('hello', { protocolVersion: 1, token, lastSeq: last });
     await new Promise((r) => setTimeout(r, 100));
     expect(c2.events.map((e) => e.type)).toContain('turn.result');
+    expect((c2.ws as any).extensions).toContain('permessage-deflate');
+
+    // …only for the chats the phone names, when it does
+    server.bus.publish('turn.result', { subtype: 'success' }, { sessionId: 's2', project: repo });
+    for (const [replaySessions, seen] of [[['s2'], ['s2']], [[], []]] as const) {
+      const c3 = new Client();
+      await c3.open();
+      await c3.call('hello', { protocolVersion: 1, token, lastSeq: last, replaySessions });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(c3.events.filter((e) => e.type === 'turn.result').map((e) => e.sessionId)).toEqual(seen);
+      c3.ws.close();
+    }
 
     // quota guard blocks prompting
     server.quota.onRateLimit({ status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 600 });

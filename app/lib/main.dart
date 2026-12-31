@@ -5,9 +5,10 @@ import 'package:app_links/app_links.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:local_auth/local_auth.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'core/app_lock.dart';
+import 'core/biometrics.dart';
 import 'core/deep_link.dart';
 import 'core/widget_bridge.dart';
 import 'core/speech.dart';
@@ -96,9 +97,14 @@ class RiftApp extends ConsumerStatefulWidget {
 class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
   final _links = AppLinks();
   StreamSubscription<Uri>? _linkSub;
-  bool _locked = true;
-  bool _authing = false;
-  DateTime? _backgroundedAt;
+  final _lock = AppLock(
+    // Off until the user turns it on (they're asked once on the home screen).
+    enabled: () async => await Prefs.faceIdLock() == true,
+    prompt: Biometrics.ask,
+    ready: Biometrics.ready,
+    dismiss: Biometrics.dismiss,
+  );
+  bool _floating = false;
 
   @override
   void initState() {
@@ -108,7 +114,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
     WakelockPlus.enable();
     ref.read(widgetBridgeProvider);
     PipService.instance.addListener(_onPip);
-    _unlock();
+    _lock.start(WidgetsBinding.instance.lifecycleState);
     // The latest one: Android can start Rift with an old link, then deliver the one just tapped.
     _links.getLatestLink().then((u) => u != null ? _openLink(u) : null);
     _linkSub = _links.uriLinkStream.listen(_openLink);
@@ -119,6 +125,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     PipService.instance.removeListener(_onPip);
     _linkSub?.cancel();
+    _lock.dispose();
     super.dispose();
   }
 
@@ -157,7 +164,10 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
 
   /// Time in the floating window counts as time away: Android never reports `paused` for it.
   void _onPip() {
-    if (PipService.instance.active) _backgroundedAt ??= DateTime.now();
+    final floating = PipService.instance.active;
+    // Only when it starts: the service also notifies for other changes, just after coming back.
+    if (floating && !_floating) _lock.onFloating();
+    _floating = floating;
   }
 
   @override
@@ -166,40 +176,11 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
     if (s == AppLifecycleState.resumed) {
       WakelockPlus.enable();
       client?.setForeground(true);
-      final away = _backgroundedAt == null ? Duration.zero : DateTime.now().difference(_backgroundedAt!);
-      _backgroundedAt = null;
       unawaited(PipService.instance.refreshSupported());
-      if (away > const Duration(seconds: 60)) {
-        setState(() => _locked = true);
-        _unlock();
-      }
     } else {
-      // Only `paused` starts the away timer: coming back to the foreground passes through
-      // hidden → inactive, which would otherwise reset it and skip the Face ID lock.
-      if (s == AppLifecycleState.paused) _backgroundedAt ??= DateTime.now();
       client?.setForeground(false);
     }
-  }
-
-  Future<void> _unlock() async {
-    if (_authing) return;
-    // Off until the user turns it on (they're asked once on the home screen).
-    if (await Prefs.faceIdLock() != true) {
-      if (mounted) setState(() => _locked = false);
-      return;
-    }
-    _authing = true;
-    try {
-      final auth = LocalAuthentication();
-      final can = await auth.isDeviceSupported();
-      final ok = !can || await auth.authenticate(localizedReason: 'Unlock Rift — it can run code on your ${Host.word}');
-      if (mounted && ok) setState(() => _locked = false);
-    } catch (_) {
-      // No biometrics/passcode configured: don't lock the user out.
-      if (mounted) setState(() => _locked = false);
-    } finally {
-      _authing = false;
-    }
+    _lock.onLifecycle(s);
   }
 
   @override
@@ -214,19 +195,7 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
       builder: (context, child) => LegacyMaterialBridge(child: _pipHost(Stack(
         children: [
           child ?? const SizedBox(),
-          if (_locked)
-            Positioned.fill(
-              child: ColoredBox(
-                color: RiftColors.bg,
-                child: Center(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const AppIcon(AppIcons.lock, size: 48, color: RiftColors.textDim),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(onPressed: _unlock, icon: const AppIcon(AppIcons.scanFace), label: const Text('Unlock Rift')),
-                  ]),
-                ),
-              ),
-            ),
+          Positioned.fill(child: LockScreen(lock: _lock)),
         ],
       ))),
     );
@@ -234,6 +203,38 @@ class _RiftAppState extends ConsumerState<RiftApp> with WidgetsBindingObserver {
 
   /// Only Android shows Rift itself in the floating window; iOS draws it natively.
   Widget _pipHost(Widget app) => Platform.isAndroid ? PipHost(child: app) : app;
+}
+
+/// Covers Rift while it's locked.
+class LockScreen extends StatelessWidget {
+  const LockScreen({super.key, required this.lock});
+  final AppLock lock;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: lock,
+        builder: (context, _) => !lock.locked
+            ? const SizedBox.shrink()
+            : ColoredBox(
+                color: RiftColors.bg,
+                child: !lock.canAsk
+                    ? const SizedBox.expand()
+                    : Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(32),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            const AppIcon(AppIcons.lock, size: 48, color: RiftColors.textDim),
+                            const SizedBox(height: 16),
+                            FilledButton.icon(onPressed: lock.unlock, icon: const AppIcon(AppIcons.scanFace), label: const Text('Unlock Rift')),
+                            if (lock.problem != null) ...[
+                              const SizedBox(height: 12),
+                              Text(lock.problem!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, height: 1.4, color: RiftColors.textDim)),
+                            ],
+                          ]),
+                        ),
+                      ),
+              ),
+      );
 }
 
 /// Dragging any scroll view (chat, lists, sheets) closes the keyboard, like Messages.

@@ -46,18 +46,14 @@ Future<void> stopAction(BuildContext context, WidgetRef ref, RiftAction a) async
   var close = false;
   // On Windows the window goes with the script.
   if (a.run?.window == true && Host.os == 'darwin') {
-    final answer = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('Stop "${a.name}"?'),
-        content: Text('It runs in a $terminalWord window on your ${Host.word}. Close that window too?'),
-        actionsOverflowButtonSpacing: 4,
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Stop, keep window')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Stop and close window')),
-        ],
-      ),
+    final answer = await chooseAction<bool>(
+      context,
+      title: 'Stop "${a.name}"?',
+      body: 'It runs in a $terminalWord window on your ${Host.word}. Close that window too?',
+      actions: [
+        (label: 'Stop and close window', value: true, style: SheetActionStyle.primary),
+        (label: 'Stop, keep window', value: false, style: SheetActionStyle.secondary),
+      ],
     );
     if (answer == null || !context.mounted) return;
     close = answer;

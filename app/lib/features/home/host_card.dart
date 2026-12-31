@@ -33,6 +33,21 @@ String _rate(num bps) {
   return '${bps.round()} B/s';
 }
 
+enum TempTone { normal, warm, hot }
+
+/// How warm the computer is. The degrees decide when they're known: macOS keeps calling itself
+/// "nominal" well past 90°C, until it slows down.
+(String, TempTone) tempLevel(num? celsius, String? thermal) {
+  // Rounded like the number shown, so 75°C never reads "Normal".
+  if (celsius?.round() case final c?) return c >= 85 ? ('Hot', TempTone.hot) : c >= 75 ? ('Warm', TempTone.warm) : ('Normal', TempTone.normal);
+  return switch (thermal) {
+    'fair' => ('Warm', TempTone.warm),
+    'serious' => ('Hot', TempTone.hot),
+    'critical' => ('Critical', TempTone.hot),
+    _ => ('Normal', TempTone.normal),
+  };
+}
+
 /// The computer at the top of the home screen: name, connection and live stats (battery, network,
 /// CPU, temperature). Polls `system.stats` every 2 s while shown and connected.
 class HostCard extends ConsumerStatefulWidget {
@@ -170,9 +185,13 @@ class _StatsRow extends StatelessWidget {
     }
     if (s?.cpu != null) tiles.add(_Stat(icon: AppIcons.cpu, color: RiftColors.secondary, value: '${s!.cpu!.round()}%', label: 'CPU'));
     if (s?.tempC != null || s?.thermal != null) {
-      final color = switch (s!.thermal) { 'serious' || 'critical' => RiftColors.error, 'fair' => RiftColors.warning, _ => RiftColors.added };
-      final word = switch (s.thermal) { 'fair' => 'Warm', 'serious' => 'Hot', 'critical' => 'Critical', _ => 'Normal' };
-      tiles.add(_Stat(icon: AppIcons.thermometer, color: color, value: s.tempC != null ? '${s.tempC!.round()}°C' : word, label: s.tempC != null ? 'Temp · $word' : 'Thermal'));
+      final (word, tone) = tempLevel(s!.tempC, s.thermal);
+      final color = switch (tone) { TempTone.normal => RiftColors.added, TempTone.warm => RiftColors.warning, TempTone.hot => RiftColors.error };
+      // Warm and Hot color their word too; Normal stays quiet.
+      final wordColor = tone == TempTone.normal ? null : color;
+      tiles.add(s.tempC != null
+          ? _Stat(icon: AppIcons.thermometer, color: color, value: '${s.tempC!.round()}°C', label: 'Temp · $word', labelColor: wordColor)
+          : _Stat(icon: AppIcons.thermometer, color: color, value: word, label: 'Thermal', valueColor: wordColor));
     }
     if (tiles.isEmpty) {
       return const Skeleton(
@@ -184,9 +203,11 @@ class _StatsRow extends StatelessWidget {
 }
 
 class _Stat extends StatelessWidget {
-  const _Stat({required this.icon, required this.color, required this.value, required this.label});
+  const _Stat({required this.icon, required this.color, required this.value, required this.label, this.valueColor, this.labelColor});
   final AppIconData icon;
   final Color color;
+  final Color? valueColor;
+  final Color? labelColor;
   final String value;
   final String label;
   @override
@@ -197,8 +218,8 @@ class _Stat extends StatelessWidget {
           AppIcon(icon, size: 16, color: color),
           const SizedBox(width: 6),
           Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
-            Text(label, style: const TextStyle(fontSize: 10.5, color: RiftColors.textDim)),
+            Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: valueColor, fontFeatures: const [FontFeature.tabularFigures()])),
+            Text(label, style: TextStyle(fontSize: 10.5, color: labelColor ?? RiftColors.textDim)),
           ]),
         ]),
       );

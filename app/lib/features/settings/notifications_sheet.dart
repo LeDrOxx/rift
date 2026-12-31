@@ -7,8 +7,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/app_icons.dart';
 import '../../core/host.dart';
+import '../../core/sheets.dart';
 import '../../core/theme.dart';
-import 'settings_widgets.dart';
 
 /// Getting pushes on this phone: install ntfy, subscribe to the private topic, send a test.
 class NotificationsSheet extends StatefulWidget {

@@ -233,6 +233,21 @@ describe('git', () => {
   });
 });
 
+describe('transcript pages', () => {
+  it('splits a conversation into its newest items and the rest, without gaps or repeats', async () => {
+    const { SessionManager } = await import('../src/sessions.js');
+    const all = Array.from({ length: 700 }, (_, i) => ({ kind: 'user' as const, text: String(i) }));
+    const mgr = Object.assign(Object.create(SessionManager.prototype), { allItems: async () => all });
+    const tail = await mgr.transcriptTail('s', 40);
+    expect(tail).toMatchObject({ start: 660 });
+    const older = await mgr.transcript('s', undefined, tail.start);
+    // Together they are the last 600, the same as asking for everything at once.
+    expect([...older, ...tail.items]).toEqual(all.slice(100));
+    expect(await mgr.transcript('s')).toEqual(all.slice(100));
+    expect((await mgr.transcriptTail('s', 800)).start).toBe(0);
+  });
+});
+
 describe('transcript', () => {
   it('strips attachment blocks from user text and keeps their paths', () => {
     const items = transcriptItems([

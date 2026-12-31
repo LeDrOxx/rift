@@ -38,7 +38,7 @@ typedef PipChanges = ({String label, String files, int added, int removed});
 class PipSnapshot {
   const PipSnapshot({
     required this.title, required this.status, required this.tone, this.rows = const [], this.latest = -1, this.hidden = 0,
-    this.message = -1, this.fromStart = false, this.changes, this.image, this.moreImages = 0, this.icons = const {}, this.since,
+    this.message = -1, this.fromStart = false, this.changes, this.image, this.moreImages = 0, this.icons = const {}, this.since, this.minimal = false,
   });
   final String title;
   final String status;
@@ -68,6 +68,9 @@ class PipSnapshot {
   final Map<String, String> icons;
   final DateTime? since;
 
+  /// The smaller window: the status and Claude's messages only.
+  final bool minimal;
+
   Map<String, Object?> toJson() => {
         'title': title,
         'status': status,
@@ -85,15 +88,16 @@ class PipSnapshot {
         'moreImages': moreImages,
         'icons': icons,
         'since': since?.millisecondsSinceEpoch,
+        'minimal': minimal,
       };
 
   @override
   bool operator ==(Object other) =>
       other is PipSnapshot && other.title == title && other.status == status && other.tone == tone && listEquals(other.rows, rows) &&
       other.latest == latest && other.hidden == hidden && other.message == message && other.fromStart == fromStart && other.changes == changes &&
-      other.image == image && other.moreImages == moreImages && mapEquals(other.icons, icons) && other.since == since;
+      other.image == image && other.moreImages == moreImages && mapEquals(other.icons, icons) && other.since == since && other.minimal == minimal;
   @override
-  int get hashCode => Object.hash(title, status, tone, Object.hashAll(rows), latest, hidden, message, fromStart, changes, image, moreImages, icons.length, since);
+  int get hashCode => Object.hash(title, status, tone, Object.hashAll(rows), latest, hidden, message, fromStart, changes, image, moreImages, icons.length, since, minimal);
 }
 
 /// At least this much of a long message is sent, which more than fills the window.
@@ -101,21 +105,21 @@ const _minText = 600;
 const _cutStep = 1000;
 const _maxAfter = 14, _maxBefore = 10;
 
-/// With the app lock on ([locked]) only a generic status shows: the window is visible to anyone
-/// holding the phone. Images in [broken] couldn't be loaded and are left out. [icon] finds a file's icon.
-PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> broken = const {}, String? Function(String name)? icon}) {
+/// The same with the app lock on: the window can only be read, and opening Rift from it still asks
+/// to unlock. Images in [broken] couldn't be loaded and are left out. [icon] finds a file's icon.
+/// [minimal] leaves out steps, files and images, but not what Claude is waiting for.
+PipSnapshot pipSnapshot(ChatController c, {Set<String> broken = const {}, String? Function(String name)? icon, bool minimal = false}) {
   final end = c.items.reversed.where((i) => i.kind == ItemKind.result || i.kind == ItemKind.error || i.kind == ItemKind.user).firstOrNull;
   final (status, tone) = !c.client.connected
       ? ('Reconnecting', PipTone.offline)
       : c.state == 'waiting'
           ? ('Needs you', PipTone.waiting)
           : c.busy
-              ? (locked ? 'Working' : activityLabel(c), PipTone.working)
+              ? (activityLabel(c), PipTone.working)
               : end?.kind == ItemKind.error || (end?.kind == ItemKind.result && end?.data['isError'] == true)
                   ? ('Stopped', PipTone.error)
                   : ('Done', PipTone.done);
   final since = tone == PipTone.working ? c.busySince : null;
-  if (locked) return PipSnapshot(title: 'Claude', status: status, tone: tone, since: since);
 
   final rows = <PipRow>[];
   var latest = -1, message = -1;
@@ -129,13 +133,18 @@ PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> bro
         latest = rows.length;
         message = i;
         rows.add(pipRow(PipRowKind.message, it.text));
-      case ItemKind.tool:
+      case ItemKind.tool when !minimal:
         final step = i == c.items.length - 1 && c.busy ? _step(it, c) : null;
         rows.add(step ?? _toolRow(it, c));
-      case ItemKind.error:
+      case ItemKind.error when !minimal:
         rows.add(pipRow(PipRowKind.tool, _line(it.text), label: 'Error', failed: true));
       default:
     }
+  }
+  // Until Claude says something, what it was asked.
+  if (minimal && latest >= 0) {
+    rows.removeWhere((r) => r.kind == PipRowKind.user);
+    latest = rows.length - 1;
   }
   if (c.state == 'waiting') {
     if (_asked(c) case final ask?) rows.add(ask);
@@ -152,8 +161,8 @@ PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> bro
     latest -= extra;
   }
 
-  final images = _images(c).where((r) => !broken.contains(r)).toList();
-  final changes = _changes(c);
+  final images = minimal ? const <String>[] : _images(c).where((r) => !broken.contains(r)).toList();
+  final changes = minimal ? null : _changes(c);
   final names = {for (final f in [...rows.map((r) => r.files), ?changes?.files]) ...f.split('\n')}.where((n) => n.isNotEmpty && !n.startsWith('+'));
   return PipSnapshot(
     title: c.general ? 'Claude' : baseName(c.project),
@@ -169,6 +178,7 @@ PipSnapshot pipSnapshot(ChatController c, {required bool locked, Set<String> bro
     moreImages: images.isEmpty ? 0 : images.length - 1,
     icons: {if (icon != null) for (final n in names) n: ?icon(n)},
     since: since,
+    minimal: minimal,
   );
 }
 
@@ -302,6 +312,9 @@ class PipService extends ChangeNotifier {
   bool supported = false;
   bool enabled = true;
 
+  /// The user's choice of window: see [PipSnapshot.minimal].
+  bool minimal = false;
+
   /// The window is open.
   bool active = false;
 
@@ -327,7 +340,6 @@ class PipService extends ChangeNotifier {
   final _broken = <String>{};
 
   ChatController? _chat;
-  bool _locked = false;
   bool _leaveLater = false;
   int _holds = 0;
   Timer? _timer;
@@ -336,9 +348,8 @@ class PipService extends ChangeNotifier {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'changed') _setActive(call.arguments == true);
     });
-    Prefs.lockChanged.addListener(_readLock);
     enabled = await Prefs.floatingChat();
-    await _readLock();
+    minimal = await Prefs.floatingChatMinimal();
     await refreshSupported();
   }
 
@@ -353,16 +364,18 @@ class PipService extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> _readLock() async {
-    _locked = await Prefs.faceIdLock() == true;
-    _changed();
-  }
-
   Future<void> setEnabled(bool v) async {
     enabled = v;
     notifyListeners();
     _changed();
     await Prefs.setFloatingChat(v);
+  }
+
+  Future<void> setMinimal(bool v) async {
+    minimal = v;
+    notifyListeners();
+    _changed();
+    await Prefs.setFloatingChatMinimal(v);
   }
 
   /// Follows [chat], the one on screen.
@@ -455,7 +468,7 @@ class PipService extends ChangeNotifier {
   void _push() {
     final c = _chat;
     if (c == null) return;
-    final next = pipSnapshot(c, locked: _locked, broken: _broken, icon: icons.idFor);
+    final next = pipSnapshot(c, broken: _broken, icon: icons.idFor, minimal: minimal);
     if (next == snapshot.value) return;
     snapshot.value = next;
     unawaited(_send('update', next.toJson()));
@@ -493,7 +506,6 @@ class PipService extends ChangeNotifier {
   void dispose() {
     _timer?.cancel();
     _unfollow();
-    Prefs.lockChanged.removeListener(_readLock);
     snapshot.dispose();
     image.dispose();
     icons.dispose();

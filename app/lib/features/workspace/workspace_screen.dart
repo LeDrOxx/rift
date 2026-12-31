@@ -63,20 +63,27 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     final c = ref.read(clientProvider);
     if (c == null || !c.connected) return;
     try {
-      final r = await c.call('projects.open', {'path': widget.project}) as Map;
+      final id = sessionId ?? widget.sessionId;
+      final (method, params) = fresh || resumeSdkId != null
+          ? ('session.start', {'project': widget.project, 'resumeSdkId': ?resumeSdkId})
+          : id != null
+              ? ('session.open', {'id': id})
+              : ('session.resumeLast', {'project': widget.project});
+      // Both at once: neither needs the other's answer.
+      final opening = ChatController.open(c, method, params, project: widget.project)..ignore(); // awaited below; its error waits until then
+      final Map r;
+      try {
+        r = await c.call('projects.open', {'path': widget.project}) as Map;
+      } catch (_) {
+        unawaited(opening.then((chat) => chat.dispose(), onError: (_) {}));
+        rethrow;
+      }
+      final chat = await opening;
+      if (!mounted) return chat.dispose();
       _info = ProjectInfo.fromJson(Map<String, dynamic>.from(r['project'] as Map));
       _branch = _info!.branch ?? _branch;
-      final Map s;
-      if (fresh || resumeSdkId != null) {
-        s = await c.call('session.start', {'project': _info!.path, 'resumeSdkId': ?resumeSdkId}) as Map;
-      } else if ((sessionId ?? widget.sessionId) != null) {
-        s = await c.call('session.open', {'id': sessionId ?? widget.sessionId}) as Map;
-      } else {
-        s = await c.call('session.resumeLast', {'project': _info!.path}) as Map;
-      }
       _chat?.dispose();
-      _chat = ChatController(c, s['id'] as String, project: _info!.path);
-      await _chat!.start();
+      _chat = chat;
       _nav?.cancel();
       _nav = c.events.where((e) => e.type == 'ui.navigate' && e.project == _info!.path).listen((e) {
         final tab = _tabs.indexOf(e.map['tab'] as String? ?? '');
@@ -88,7 +95,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       });
       setState(() => _error = null);
     } catch (e) {
-      setState(() => _error = friendlyError(e));
+      if (mounted) setState(() => _error = friendlyError(e));
     }
   }
 
@@ -158,7 +165,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   }
 
   Future<void> _newSession() async {
-    if (_chat?.busy == true && !await confirm(context, 'Start a new session?', 'Claude is still working in the current one. It keeps running on the ${Host.word}.')) return;
+    if (_chat?.busy == true && !await confirm(context, 'Start a new session?', 'Claude is still working in the current one. It keeps running on the ${Host.word}.', ok: 'New session')) return;
     await _open(fresh: true);
   }
 

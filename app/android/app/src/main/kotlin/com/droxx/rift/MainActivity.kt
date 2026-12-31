@@ -22,6 +22,7 @@ import android.os.Process
 import android.util.Rational
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -37,6 +38,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private var pip: MethodChannel? = null
     private var pipArmed = false
+    private var pipMinimal = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Android restores an app it closed in the background with the link that first opened it: an
@@ -47,6 +49,11 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/lock").setMethodCallHandler { call, result ->
+            // A biometric prompt made after the state is saved is dropped without an answer.
+            if (call.method == "ready") result.success(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !supportFragmentManager.isStateSaved)
+            else result.notImplemented()
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/share").setMethodCallHandler { call, result ->
             if (call.method != "message") return@setMethodCallHandler result.notImplemented()
             try {
@@ -65,8 +72,15 @@ class MainActivity : FlutterFragmentActivity() {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setPictureInPictureParams(pipParams())
                         result.success(null)
                     }
-                    // Flutter draws the window's content itself.
-                    "update" -> result.success(null)
+                    // Flutter draws the window's content itself; only its shape matters here.
+                    "update" -> {
+                        val minimal = call.argument<Boolean>("minimal") == true
+                        if (minimal != pipMinimal) {
+                            pipMinimal = minimal
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setPictureInPictureParams(pipParams())
+                        }
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -129,7 +143,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder().setAspectRatio(Rational(6, 5)).apply {
+    private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder().setAspectRatio(if (pipMinimal) Rational(2, 1) else Rational(6, 5)).apply {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             setAutoEnterEnabled(pipArmed)
             setSeamlessResizeEnabled(false)

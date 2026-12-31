@@ -243,6 +243,12 @@ class UsageWindow {
       );
 }
 
+/// The plan's display name. Claude Code says "pro" or "Claude Pro" depending on its version.
+String planName(String? plan) {
+  final p = (plan ?? '').trim().replaceFirst(RegExp(r'^claude\b\s*', caseSensitive: false), '');
+  return p.isEmpty ? 'Claude' : 'Claude ${p[0].toUpperCase()}${p.substring(1)}';
+}
+
 class UsageSnapshot {
   UsageSnapshot({required this.available, required this.windows, this.subscription, this.extraUsageEnabled, required this.fetchedAt, this.error, this.stale = false});
   final bool available;

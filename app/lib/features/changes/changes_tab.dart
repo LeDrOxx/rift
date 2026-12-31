@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/errors.dart';
+import '../../core/file_icons.dart';
 import '../../core/models.dart';
 import '../../core/providers.dart';
 import '../../core/rpc_client.dart';
@@ -334,12 +335,15 @@ class ChangesSummary extends StatelessWidget {
   }
 }
 
-/// One changed file: status badge, name over folder, +/− counts and an optional discard button.
+/// One changed file: its icon, name over folder, +/− counts, status letter (as in VS Code) and an
+/// optional discard button.
 class FileChangeRow extends StatelessWidget {
   const FileChangeRow({super.key, required this.file, required this.onTap, this.onDiscard});
   final ChangedFile file;
   final VoidCallback onTap;
   final VoidCallback? onDiscard;
+
+  static String _statusWord(String s) => switch (s) { 'A' => 'added', '?' => 'new, untracked', 'D' => 'deleted', 'R' => 'renamed', 'M' => 'modified', _ => s };
 
   @override
   Widget build(BuildContext context) {
@@ -347,30 +351,25 @@ class FileChangeRow extends StatelessWidget {
     final slash = f.path.lastIndexOf('/');
     final name = slash < 0 ? f.path : f.path.substring(slash + 1);
     final dir = slash < 0 ? null : f.path.substring(0, slash);
-    final color = statusColor(f.status);
     return InkWell(
       onTap: onTap,
       child: Padding(
         padding: EdgeInsets.fromLTRB(16, 8, onDiscard == null ? 16 : 4, 8),
         child: Row(
           children: [
-            Container(
-              width: 22,
-              height: 22,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(6)),
-              child: Text(
-                f.label,
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color, fontFamily: monoFont),
-              ),
-            ),
+            SizedBox(width: 22, child: Center(child: fileBadge(name, size: 20))),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 14, decoration: f.status == 'D' ? TextDecoration.lineThrough : null, decorationColor: RiftColors.textDim),
+                  ),
                   if (dir != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
@@ -400,6 +399,16 @@ class FileChangeRow extends StatelessWidget {
                     style: const TextStyle(color: RiftColors.removed, fontSize: 12, fontFamily: monoFont),
                   ),
               ],
+            ),
+            const SizedBox(width: 10),
+            SizedBox(
+              width: 14,
+              child: Text(
+                f.label,
+                semanticsLabel: _statusWord(f.status),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: statusColor(f.status), fontFamily: monoFont),
+              ),
             ),
             if (onDiscard != null)
               IconButton(
@@ -457,7 +466,13 @@ class _DiffScreenState extends ConsumerState<DiffScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(name, style: const TextStyle(fontSize: 16)),
+            Row(
+              children: [
+                fileBadge(name),
+                const SizedBox(width: 8),
+                Flexible(child: Text(name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16))),
+              ],
+            ),
             Text(widget.file.path, style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
           ],
         ),
@@ -523,7 +538,9 @@ class _FileBrowserState extends ConsumerState<FileBrowser> {
                 for (final e in _entries!)
                   ListTile(
                     dense: true,
-                    leading: AppIcon(e['dir'] == true ? AppIcons.folder : AppIcons.file, size: 20, color: e['dir'] == true ? RiftColors.modified : RiftColors.textDim),
+                    leading: e['dir'] == true
+                        ? FileIconView('${e['name']}', dir: true, size: 20, fallback: const AppIcon(AppIcons.folder, size: 20, color: RiftColors.modified))
+                        : fileBadge('${e['name']}', size: 20),
                     title: Text('${e['name']}'),
                     trailing: e['dir'] == true ? const AppIcon(AppIcons.chevronRight, color: RiftColors.textDim) : Text(_size(e['size']), style: const TextStyle(fontSize: 11, color: RiftColors.textDim)),
                     onTap: () => Navigator.of(context).push(

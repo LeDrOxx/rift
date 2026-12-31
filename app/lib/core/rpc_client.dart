@@ -65,9 +65,12 @@ class RiftClient extends ChangeNotifier {
   final _signals = StreamController<Map<String, dynamic>>.broadcast();
   final _notes = StreamController<({String method, Map<String, dynamic> params})>.broadcast();
   int _lastSeq = 0;
+
+  /// Chats open in the app: only what they missed is replayed after a reconnect. Any other chat is
+  /// read from its transcript when it opens, so its events would only delay the connection.
+  final _watched = <String>[];
   int _attempt = 0;
   Timer? _retry;
-  Timer? _seqSave;
   bool _disposed = false;
   bool _foreground = true;
 
@@ -82,9 +85,11 @@ class RiftClient extends ChangeNotifier {
   bool get connected => state == ConnState.connected;
 
   Future<void> start() async {
-    _lastSeq = await Prefs.lastSeq() ?? 0;
     await _connect();
   }
+
+  void watchSession(String id) => _watched.add(id);
+  void unwatchSession(String id) => _watched.remove(id);
 
   /// Opens the socket, or closes it if that takes too long: left alone it could still connect later
   /// and stay open unused, which the computer would see as one more phone.
@@ -106,8 +111,15 @@ class RiftClient extends ChangeNotifier {
       final ch = await _open(host, ip);
       _ch = ch;
       _sub = ch.stream.listen(_onMessage, onDone: _onClosed, onError: (_) => _onClosed());
-      final r = await call('hello', {'protocolVersion': protocolVersion, 'token': token, 'lastSeq': _lastSeq}, const Duration(seconds: 15));
+      final replay = _watched.isNotEmpty;
+      final r = await call('hello', {
+        'protocolVersion': protocolVersion,
+        'token': token,
+        if (replay) ...{'lastSeq': _lastSeq, 'replaySessions': _watched.toSet().toList()},
+      }, const Duration(seconds: 15));
       hello = Map<String, dynamic>.from(r as Map);
+      final seq = (hello['lastSeq'] as num?)?.toInt() ?? 0;
+      if (!replay) _lastSeq = max(_lastSeq, seq);
       Host.fromHello(hello);
       final newIp = hello['tailscaleIp'] as String?;
       if (newIp != null && newIp != ip) {
@@ -117,7 +129,10 @@ class RiftClient extends ChangeNotifier {
       _attempt = 0;
       lastError = null;
       _set(ConnState.connected);
-      unawaited(call('app.visibility', {'foreground': _foreground}).catchError((_) => null));
+      // This reply comes after the replayed events, so everything up to `seq` is handled by then.
+      unawaited(call('app.visibility', {'foreground': _foreground}).then((_) {
+        if (identical(_ch, ch)) _lastSeq = max(_lastSeq, seq);
+      }, onError: (_) {}));
     } on RpcException catch (e) {
       lastError = friendlyError(e);
       if (e.code == 'BAD_TOKEN') {
@@ -166,11 +181,7 @@ class RiftClient extends ChangeNotifier {
     switch (m['method']) {
       case 'event':
         final ev = RiftEvent.fromJson(Map<String, dynamic>.from(m['params'] as Map));
-        if (ev.seq > _lastSeq) {
-          _lastSeq = ev.seq;
-          _seqSave?.cancel();
-          _seqSave = Timer(const Duration(milliseconds: 500), () => Prefs.setLastSeq(_lastSeq));
-        }
+        if (ev.seq > _lastSeq) _lastSeq = ev.seq;
         _events.add(ev);
       case 'webrtc.signal':
         _signals.add(Map<String, dynamic>.from(m['params'] as Map));
@@ -215,7 +226,7 @@ class RiftClient extends ChangeNotifier {
       // After iOS suspends the app the socket can look open while it's dead: a quick round trip
       // proves it, and a timeout drops it so we reconnect and replay what was missed.
       final ch = _ch;
-      unawaited(call('app.visibility', {'foreground': true}, const Duration(seconds: 5)).then((_) => null, onError: (Object _) {
+      unawaited(call('app.visibility', {'foreground': true}, const Duration(seconds: 3)).then((_) => null, onError: (Object _) {
         if (identical(_ch, ch) && state == ConnState.connected) {
           unawaited(ch?.sink.close());
           _onClosed();
@@ -258,7 +269,6 @@ class RiftClient extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _retry?.cancel();
-    _seqSave?.cancel();
     _close();
     _events.close();
     _signals.close();

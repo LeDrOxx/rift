@@ -29,6 +29,8 @@ Monorepo: `agent/` (TypeScript, Node 22+, ESM) and `app/` (Flutter, iOS first). 
 - JetBrains plugin (`jetbrains/`) is chat-only like the VS Code extension; `./gradlew buildPlugin` → `build/distributions/*.zip`.
 
 ## Gotchas
+- App lock (`app/lib/core/app_lock.dart`): `local_auth` 3 throws on cancel and interruption, so never treat an exception as "no lock set up" (it let people in). Android silently drops a prompt made while the app isn't fully in front and never answers: check `rift/lock` `ready` first.
+- Phone app: anything that asks the user is a bottom sheet from `app/lib/core/sheets.dart` (`confirm`, `chooseAction`, `pickOption`, `askText`, or `showRiftSheet` + `SheetHeader` + `SheetButtons`), never a dialog. The button says what it does ("Delete", not "OK").
 - Icons: one IconMCP set (thin outline, MIT) in `app/assets/icons/*.svg`, used by the phone app (`AppIcon`/`AppIcons`, `app/lib/core/app_icons.dart`) and, via `node scripts/gen-icons.mjs` → `shared/icons.ts`, by Desktop and the chat webview. To add one, fetch it from IconMCP (`get_icon`, default style) into that folder, then add the Dart constant and regenerate.
 - scrcpy-server and our client must match exactly (v5.0.1, SHA-256 pinned in `stream/scrcpySource.ts` and `scripts/setup.sh`).
 - node-datachannel's ESM build has no default export, so use named imports. Keep JS references to tracks and channels or they get garbage-collected.

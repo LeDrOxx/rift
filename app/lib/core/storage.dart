@@ -31,8 +31,6 @@ class PairingStore {
 }
 
 class Prefs {
-  static Future<int?> lastSeq() async => (await SharedPreferences.getInstance()).getInt('lastSeq');
-  static Future<void> setLastSeq(int v) async => (await SharedPreferences.getInstance()).setInt('lastSeq', v);
   /// The app lock choice; null until the user has been asked (the lock is off until then).
   /// The clipboard image already pasted, and whether the paste button was dismissed.
   static Future<(int?, bool)> clipOffer() async {
@@ -82,6 +80,10 @@ class Prefs {
   /// Float the chat in a small window when leaving Rift while Claude works.
   static Future<bool> floatingChat() async => (await SharedPreferences.getInstance()).getBool('floatingChat') ?? true;
   static Future<void> setFloatingChat(bool v) async => (await SharedPreferences.getInstance()).setBool('floatingChat', v);
+
+  /// Only the status and Claude's messages in it.
+  static Future<bool> floatingChatMinimal() async => (await SharedPreferences.getInstance()).getBool('floatingChatMinimal') ?? false;
+  static Future<void> setFloatingChatMinimal(bool v) async => (await SharedPreferences.getInstance()).setBool('floatingChatMinimal', v);
 
   static Future<String> quality() async => (await SharedPreferences.getInstance()).getString('quality') ?? 'balanced';
   static Future<void> setQuality(String v) async => (await SharedPreferences.getInstance()).setString('quality', v);

@@ -879,12 +879,25 @@ export class SessionManager {
    * The conversation so far, read from Claude Code's transcript (so turns typed in VS Code or the
    * terminal show up too), flattened into chat items for the phone.
    */
-  async transcript(id: string, onAttachment?: (a: AttachmentData) => void): Promise<TranscriptItem[]> {
+  async transcript(id: string, onAttachment?: (a: AttachmentData) => void, before?: number): Promise<TranscriptItem[]> {
+    const items = await this.allItems(id, onAttachment);
+    // `before` is a position in the whole conversation; the limit still counts from its end.
+    return items.slice(Math.max(0, items.length - MAX_TRANSCRIPT_ITEMS), before === undefined ? undefined : Math.max(0, before));
+  }
+
+  /** The newest `count` items; `start` is the position of the first one (0 when nothing is older). */
+  async transcriptTail(id: string, count: number): Promise<TranscriptPage> {
+    const items = await this.allItems(id);
+    const start = Math.max(0, items.length - count);
+    return { items: items.slice(start), start };
+  }
+
+  private async allItems(id: string, onAttachment?: (a: AttachmentData) => void): Promise<TranscriptItem[]> {
     const row = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as any;
     const sdkId: string | undefined = id.startsWith('desk:') ? id.slice(5) : (row?.sdk_session_id ?? this.live.get(id)?.sdkSessionId);
     if (!sdkId) return [];
     const msgs = await getSessionMessages(sdkId, { dir: row?.project }).catch(() => []);
-    const items = transcriptItems(msgs as any[], onAttachment ?? ((a) => this.attachments.put(a)), row?.project);
+    const items = transcriptItems(msgs as any[], onAttachment ?? ((a) => this.attachments.put(a)), row?.project, Infinity);
     // Files Bash commands changed are Rift's own data (`tool.files`), not in Claude Code's transcript.
     const changed = this.db.prepare("SELECT data FROM events WHERE session_id = ? AND type = 'tool.files'").all(id) as Array<{ data: string }>;
     return withBashFiles(items, changed.map((r) => JSON.parse(r.data)));
@@ -941,6 +954,11 @@ export interface TranscriptItem {
   more?: number;
 }
 
+export interface TranscriptPage {
+  items: TranscriptItem[];
+  start: number;
+}
+
 /** Puts stored `tool.files` events back on their tool calls. */
 export function withBashFiles(items: TranscriptItem[], events: Array<{ id?: string; files?: FilePatch[]; more?: number }>): TranscriptItem[] {
   const byId = new Map(events.filter((e) => e.id && e.files?.length).map((e) => [e.id!, e]));
@@ -961,6 +979,7 @@ export function transcriptItems(
   msgs: Array<{ type: string; message: any; parent_tool_use_id: string | null }>,
   onAttachment?: (a: AttachmentData) => void,
   project?: string,
+  max = MAX_TRANSCRIPT_ITEMS,
 ): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   const tools = new Map<string, TranscriptItem>();
@@ -1023,7 +1042,7 @@ export function transcriptItems(
       }
     }
   }
-  return items.slice(-MAX_TRANSCRIPT_ITEMS);
+  return items.slice(-max);
 }
 
 /** Drops harness-injected content (system reminders, local command echoes) from user text. */
