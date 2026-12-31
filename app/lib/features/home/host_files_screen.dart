@@ -59,14 +59,6 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
     }
   }
 
-  /// `/Users/me/Workspace` → `~/Workspace`; Windows paths stay as they are.
-  String _label(String p) {
-    if (p.isEmpty) return 'This PC';
-    final home = Host.home;
-    if (home != null && p.startsWith(home)) return '~${p.substring(home.length)}';
-    return p;
-  }
-
   @override
   Widget build(BuildContext context) {
     final entries = ((_listing?['entries'] as List?) ?? const []).cast<Map>();
@@ -79,7 +71,7 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(_label(_path), style: const TextStyle(fontSize: 15), overflow: TextOverflow.ellipsis),
+          title: Text(hostPathLabel(_path), style: const TextStyle(fontSize: 15), overflow: TextOverflow.ellipsis),
           actions: [
             PopupMenuButton<String>(
               icon: const AppIcon(AppIcons.moreVertical),

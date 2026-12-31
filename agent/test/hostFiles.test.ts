@@ -1,11 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readRaw } from '../src/fileRaw.js';
 import { browseHost, readHostFile, assertHostPath, assertReadablePath, isNetworkPath } from '../src/hostFiles.js';
+import { openDb } from '../src/db.js';
 import { homeDir } from '../src/paths.js';
+import { Projects } from '../src/projects.js';
 
 it('tells network shares from local paths', () => {
   for (const p of ['\\\\server\\share\\x.png', '//server/share/x.png']) expect(isNetworkPath(p)).toBe(true);
@@ -32,6 +34,52 @@ describe.skipIf(process.platform === 'win32')('host file browser', () => {
       writeFileSync(join(dir, 'bin'), Buffer.from([1, 0, 2]));
       expect(readHostFile(join(dir, 'bin')).binary).toBe(true);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('for picking a folder: folders only, with their kind', () => {
+    const dir = mkdtempSync(join(homedir(), '.rift-hostfiles-test-'));
+    try {
+      mkdirSync(join(dir, 'app'));
+      mkdirSync(join(dir, 'notes'));
+      writeFileSync(join(dir, 'a.txt'), 'x');
+      const kindOf = (d: string) => (d.endsWith('app') ? 'flutter' : null);
+      expect(browseHost(dir, false, kindOf).entries.map((e) => [e.name, e.kind])).toEqual([['app', 'flutter'], ['notes', undefined]]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    // macOS would ask for permission.
+    const looked: string[] = [];
+    browseHost(undefined, false, (d) => (looked.push(d), null));
+    expect(looked).not.toContain(join(homeDir(), 'Documents'));
+  });
+
+  it('a picked folder becomes allowed; a clone allows only itself', async () => {
+    const dir = realpathSync(mkdtempSync(join(homedir(), '.rift-hostfiles-test-')));
+    try {
+      const src = join(dir, 'src.git');
+      execFileSync('git', ['init', '-q', '--bare', src]);
+      mkdirSync(join(dir, 'picked'));
+      mkdirSync(join(dir, 'into'));
+      const cfg: any = { allowedRoots: [] };
+      let saved = 0;
+      const p = new Projects(openDb(':memory:'), cfg, () => saved++);
+      expect(() => p.open(join(dir, 'picked'))).toThrow(/Outside allowed/);
+      expect(p.allow(join(dir, 'picked'))).toBe(join(dir, 'picked'));
+      p.allow(join(dir, 'picked'));
+      expect([p.open(join(dir, 'picked')).name, saved]).toEqual(['picked', 1]);
+      expect(() => p.allow(homedir())).toThrow(/not the top level/);
+      expect(() => p.allow('/etc')).toThrow(/home folder/);
+
+      vi.stubEnv('GIT_CONFIG_COUNT', '1');
+      vi.stubEnv('GIT_CONFIG_KEY_0', `url.${dir}/.insteadOf`);
+      vi.stubEnv('GIT_CONFIG_VALUE_0', 'https://example.test/');
+      expect((await p.clone(join(dir, 'into'), 'https://example.test/src.git')).path).toBe(join(dir, 'into', 'src'));
+      expect([p.isAllowed(join(dir, 'into', 'src')), p.isAllowed(join(dir, 'into'))]).toEqual([true, false]);
+      await expect(p.clone('/etc', 'https://example.test/src.git')).rejects.toThrow(/home folder/);
+    } finally {
+      vi.unstubAllEnvs();
       rmSync(dir, { recursive: true, force: true });
     }
   });

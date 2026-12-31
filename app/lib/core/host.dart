@@ -75,6 +75,14 @@ String baseName(String path) {
 /// Path segments for both separators.
 List<String> pathParts(String path) => path.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).toList();
 
+/// `/Users/me/Workspace` → `~/Workspace`; Windows paths stay as they are, '' is the list of drives.
+String hostPathLabel(String path) {
+  if (path.isEmpty) return 'This PC';
+  final home = Host.home;
+  if (home == null || (path != home && !path.startsWith('$home/'))) return path;
+  return path == home ? 'Home' : '~${path.substring(home.length)}';
+}
+
 /// The absolute path of a file named in a chat when it isn't in [project] (a temporary image,
 /// another repo), or null for a project file. [home] is the computer's home folder: `~/`
 /// paths always count as outside, and a free chat ([project] == [home]) has no project files at all.

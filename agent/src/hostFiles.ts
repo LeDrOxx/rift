@@ -6,7 +6,8 @@ import { RpcError } from './rpcError.js';
 
 /**
  * The phone's computer-wide file browser (read-only). macOS/Linux: everything under the home
- * folder. Windows: every drive. Opening a folder as a project still goes through the allowed roots.
+ * folder. Windows: every drive. Picking a folder there adds it to the allowed roots,
+ * which projects are checked against.
  */
 export interface HostEntry {
   name: string;
@@ -14,6 +15,8 @@ export interface HostEntry {
   dir: boolean;
   size?: number;
   hidden?: boolean;
+  /** What kind of project a folder is, when asked for. */
+  kind?: string;
 }
 
 export interface HostListing {
@@ -82,7 +85,11 @@ export function assertReadablePath(p: unknown): string {
   throw new RpcError('FORBIDDEN', 'Only files in your home folder or the temporary folder can be opened');
 }
 
-export function browseHost(path?: string, hidden = false): HostListing {
+/** Looking inside these makes macOS ask the user for permission, so they aren't until they're opened. */
+const PRIVATE = new Set(['Desktop', 'Documents', 'Downloads', 'Library', 'Movies', 'Music', 'Pictures']);
+
+/** With [kindOf], only folders, each with its kind of project (for picking a folder). */
+export function browseHost(path?: string, hidden = false, kindOf?: (dir: string) => string | null): HostListing {
   if (!path) {
     if (WIN) return { path: '', entries: drives() };
     path = homeDir();
@@ -108,7 +115,9 @@ export function browseHost(path?: string, hidden = false): HostListing {
       continue; // broken link or no permission
     }
     const dir = st.isDirectory();
-    entries.push({ name, path: full, dir, size: dir ? undefined : st.size, hidden: isHidden || undefined });
+    if (kindOf && !dir) continue;
+    const kind = kindOf && !(real === homeDir() && PRIVATE.has(name)) ? (kindOf(full) ?? undefined) : undefined;
+    entries.push({ name, path: full, dir, size: dir ? undefined : st.size, hidden: isHidden || undefined, kind });
   }
   entries.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) : a.dir ? -1 : 1));
   return { path: real, parent: parentOf(real), entries };

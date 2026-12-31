@@ -39,7 +39,8 @@ String friendlyError(Object e) {
     'SESSION_CLOSED' => 'This session has ended. Start a new one or pick one from history.',
     'RATE_LIMITED' => 'Too many attempts. Wait a minute and try again.',
     'NO_CHROME' => 'Web previews need Google Chrome on your ${Host.word}. Install it and try again.',
-    'FORBIDDEN' => "Rift isn't allowed to open that folder. Add it to the allowed folders in the Rift desktop app.",
+    // Not picked on this phone or the computer yet, or an older Rift on the computer. Other refusals explain themselves.
+    'FORBIDDEN' when e.message.startsWith('Outside allowed') => 'Rift hasn\'t opened this folder before. Pick it with "Open folder" on the home screen first.',
     'NO_METHOD' => 'Rift on your ${Host.word} is out of date for this. Update the Rift desktop app and try again.',
     'INTERNAL' =>'Something went wrong on your ${Host.word}. Try again; if it keeps happening, restart Rift from the desktop app.',
     _ => e.message,

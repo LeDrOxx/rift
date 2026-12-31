@@ -8,7 +8,7 @@ import '../../core/host.dart';
 import '../../core/providers.dart';
 import '../../core/sheets.dart';
 import '../../core/theme.dart';
-import '../home/start_actions.dart' show pickFolder;
+import '../home/start_actions.dart' show FolderUse, pickFolder;
 import 'action_form.dart';
 import 'actions_model.dart';
 import 'actions_row.dart';
@@ -405,7 +405,7 @@ class ActionOptions extends ConsumerWidget {
                 ? IconButton(tooltip: f.file != null ? "Use the script's folder" : 'Use the home folder', icon: const AppIcon(AppIcons.close, size: 18), onPressed: () => f.update(() => f.cwd = null))
                 : const Padding(padding: EdgeInsets.only(right: 8), child: AppIcon(AppIcons.chevronRight, size: 18, color: RiftColors.textDim)),
             onTap: () async {
-              final p = await pickFolder(context, ref, forParent: true);
+              final p = await pickFolder(context, ref, use: FolderUse.script);
               if (p != null && context.mounted) f.update(() => f.cwd = p);
             },
           ),

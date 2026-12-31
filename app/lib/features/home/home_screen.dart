@@ -207,7 +207,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         hint: 'A project on your ${Host.word}',
                         onTap: connected
                             ? () async {
-                                final p = await pickFolder(context, ref);
+                                final p = await pickFolder(context, ref, use: FolderUse.project);
                                 if (p != null) _open(p);
                               }
                             : null,
