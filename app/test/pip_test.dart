@@ -100,6 +100,37 @@ void main() {
     expect(pipSnapshot(chat(online: false)).status, 'Reconnecting');
   });
 
+  test('minimal: the status and what Claude says, nothing else', () {
+    final c = chat()..items.addAll([ChatItem(ItemKind.assistant, text: 'old'), ChatItem(ItemKind.user, text: 'Fix it'), edit(patch('lib/a.dart', 3, 1)), shot('a')]);
+    var s = pipSnapshot(c, minimal: true);
+    expect(rows(s), ['user|You|Fix it'], reason: 'nothing said yet');
+    c.items.addAll([ChatItem(ItemKind.assistant, text: 'Found **it**'), bash('npm test'), ChatItem(ItemKind.assistant, text: 'Now the test'), edit(patch('lib/main.dart', 3, 1))]);
+    s = pipSnapshot(c, minimal: true);
+    expect(rows(s), ['message||Found it', 'message||Now the test']);
+    expect((s.status, s.latest, s.hidden, s.changes, s.image, s.toJson()['minimal']), ('Editing main.dart', 1, 0, null, null, true));
+    expect(s == pipSnapshot(c), false);
+
+    c.state = 'waiting';
+    c.items.add(ChatItem(ItemKind.permission, id: 'p', text: 'Bash', data: {'input': {'command': 'git push'}}));
+    s = pipSnapshot(c, minimal: true);
+    expect((rows(s).last, s.latest), ('step||\$ git push', 1), reason: 'what it waits for still shows');
+  });
+
+  testWidgets('the style is kept, and an armed window changes at once', (t) async {
+    await pip.init();
+    pip.attach(chat());
+    await t.pump();
+    expect(updates().last['minimal'], false);
+    await pip.setMinimal(true);
+    await t.pump(const Duration(milliseconds: 260));
+    expect(updates().last['minimal'], true);
+    final next = PipService();
+    await next.init();
+    expect(next.minimal, true);
+    next.dispose();
+    await t.pump(const Duration(seconds: 1));
+  });
+
   test('the command being run, and what Claude asks for, in detail', () {
     final c = chat();
     PipRow last(ChatItem it) {
@@ -303,11 +334,11 @@ void main() {
     ];
     for (final size in const [Size(150, 125), Size(420, 350)]) {
       t.view.physicalSize = size;
-      for (final done in [false, true]) {
+      for (final (done, minimal) in [(false, false), (true, false), (false, true), (true, true)]) {
         await t.pumpWidget(MaterialApp(
           home: PipView(
             image: png,
-            snapshot: PipSnapshot(title: 'shop' * 30, status: 'Editing ' * 9, tone: PipTone.working, rows: all, latest: 1, message: done ? 1 : 2, fromStart: done, changes: (label: '9 files', files: 'a.dart\n' * 60, added: 1, removed: 2), image: 'a', moreImages: 3, since: DateTime.now()),
+            snapshot: PipSnapshot(title: 'shop' * 30, status: 'Editing ' * 9, tone: PipTone.working, rows: all, latest: 1, message: done ? 1 : 2, fromStart: done, changes: (label: '9 files', files: 'a.dart\n' * 60, added: 1, removed: 2), image: 'a', moreImages: 3, since: DateTime.now(), minimal: minimal),
           ),
         ));
         await t.pump(const Duration(milliseconds: 400));

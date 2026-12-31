@@ -7,10 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:rift/core/host.dart';
+import 'package:rift/core/pip.dart';
 import 'package:rift/core/providers.dart';
 import 'package:rift/core/rpc_client.dart';
 import 'package:rift/core/speech.dart';
 import 'package:rift/core/theme.dart';
+import 'package:rift/features/chat/pip_view.dart';
 import 'package:rift/features/settings/notifications_sheet.dart';
 import 'package:rift/features/settings/settings_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -183,6 +185,32 @@ void main() {
     await t.pump();
     await t.pump();
     expect(find.textContaining('Set up on this'), findsNothing);
+  });
+
+  testWidgets('the floating window style is picked from live previews', (t) async {
+    final pip = PipService.instance..supported = true;
+    addTearDown(() => pip
+      ..supported = false
+      ..minimal = false);
+    await show(t, size: const Size(393, 852));
+    await t.scrollUntilVisible(find.text('Window style'), 200, scrollable: find.byType(Scrollable).first);
+    await t.ensureVisible(find.text('Window style'));
+    await t.pump();
+    expect(find.text('Detailed'), findsOneWidget);
+    await t.tap(find.text('Window style'));
+    await t.pumpAndSettle();
+    final previews = t.widgetList<PipView>(find.byType(PipView)).map((p) => p.snapshot!.minimal);
+    expect(previews, [false, true]);
+    await shot(t, 'pip_style');
+    await t.tap(find.text('Minimal'));
+    await t.pumpAndSettle();
+    expect(pip.minimal, true);
+    expect(find.byType(PipView), findsNothing);
+    expect(find.text('Minimal'), findsOneWidget);
+    await pip.setEnabled(false);
+    await t.pump();
+    expect(find.text('Window style'), findsNothing);
+    await pip.setEnabled(true);
   });
 
   testWidgets('fits a small phone with large text', (t) async {

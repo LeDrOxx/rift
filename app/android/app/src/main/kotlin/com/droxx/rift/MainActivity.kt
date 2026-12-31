@@ -38,6 +38,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private var pip: MethodChannel? = null
     private var pipArmed = false
+    private var pipMinimal = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Android restores an app it closed in the background with the link that first opened it: an
@@ -71,8 +72,15 @@ class MainActivity : FlutterFragmentActivity() {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setPictureInPictureParams(pipParams())
                         result.success(null)
                     }
-                    // Flutter draws the window's content itself.
-                    "update" -> result.success(null)
+                    // Flutter draws the window's content itself; only its shape matters here.
+                    "update" -> {
+                        val minimal = call.argument<Boolean>("minimal") == true
+                        if (minimal != pipMinimal) {
+                            pipMinimal = minimal
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setPictureInPictureParams(pipParams())
+                        }
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -135,7 +143,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder().setAspectRatio(Rational(6, 5)).apply {
+    private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder().setAspectRatio(if (pipMinimal) Rational(2, 1) else Rational(6, 5)).apply {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             setAutoEnterEnabled(pipArmed)
             setSeamlessResizeEnabled(false)

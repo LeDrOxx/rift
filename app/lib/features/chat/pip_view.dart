@@ -73,7 +73,7 @@ class _PipViewState extends State<PipView> with SingleTickerProviderStateMixin {
     return ColoredBox(
       color: RiftColors.bg,
       // Laid out at one size and scaled, so it looks the same however large the window is.
-      child: s == null ? null : FittedBox(child: CustomPaint(size: PipPainter.size, painter: PipPainter(s, picture: _picture, icons: widget.icons, fade: _fade, now: DateTime.now()))),
+      child: s == null ? null : FittedBox(child: CustomPaint(size: PipPainter.sizeOf(s), painter: PipPainter(s, picture: _picture, icons: widget.icons, fade: _fade, now: DateTime.now()))),
     );
   }
 }
@@ -102,14 +102,15 @@ class PipPainter extends CustomPainter {
   final Animation<double> fade;
   final DateTime now;
 
-  static const size = Size(300, 250);
+  /// `MainActivity` gives Android the same shapes.
+  static Size sizeOf(PipSnapshot s) => Size(300, s.minimal ? 150 : 250);
   static const pad = 13.0, top = 37.0, line = 18.0, row = 17.0, code = 16.0, gap = 3.0, inset = 5.0;
   static const _icon = 13.0;
   static const _more = 'Open Rift to read more';
 
   static const _message = TextStyle(fontSize: 14, height: line / 14, color: RiftColors.text);
   static const _small = TextStyle(fontSize: 12.5, height: row / 12.5, color: RiftColors.textDim);
-  static const _mono = TextStyle(fontFamily: 'monospace', fontSize: 11.5, height: code / 11.5, color: RiftColors.text);
+  static const _mono = TextStyle(fontFamily: 'monospace', fontFamilyFallback: ['Menlo'], fontSize: 11.5, height: code / 11.5, color: RiftColors.text);
   static const _plainStep = TextStyle(fontSize: 13, height: code / 13, color: RiftColors.text);
 
   static TextPainter _text(String text, TextStyle style, double width, {int? lines, bool ellipsis = true}) => TextPainter(
@@ -204,7 +205,7 @@ class PipPainter extends CustomPainter {
   }
 
   @override
-  void paint(Canvas canvas, Size _) {
+  void paint(Canvas canvas, Size size) {
     /// Draws one line and returns its width; [right] aligns it to end at [x].
     double put(String text, TextStyle style, double x, double y, double width, {bool right = false}) {
       final p = _text(text, style, width, lines: 1);
@@ -217,7 +218,7 @@ class PipPainter extends CustomPainter {
     /// "+12 −3", ending at [x]; returns where it starts.
     double counts(int added, int removed, double x, double y) {
       for (final (n, sign, color) in [(removed, '−', RiftColors.removed), (added, '+', RiftColors.added)]) {
-        if (n > 0) x -= put('$sign$n', _small.copyWith(fontFamily: 'monospace', fontSize: 12, height: row / 12, color: color), x, y, 80, right: true) + 6;
+        if (n > 0) x -= put('$sign$n', _small.copyWith(fontFamily: 'monospace', fontFamilyFallback: const ['Menlo'], fontSize: 12, height: row / 12, color: color), x, y, 80, right: true) + 6;
       }
       return x;
     }

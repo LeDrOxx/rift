@@ -20,6 +20,7 @@ import '../chat/chat_controller.dart' show modeLabel, permissionModes;
 import '../chat/composer.dart' show modeDescription, modeIcon;
 import '../onboarding/role_screen.dart';
 import 'notifications_sheet.dart';
+import 'pip_style_sheet.dart';
 import 'plan_card.dart';
 import 'settings_widgets.dart';
 import 'voice_sheet.dart';
@@ -216,6 +217,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 subtitle: 'Follow Claude in a small window when you leave Rift while it works.${_faceId ? ' It shows the chat without unlocking; opening Rift still asks.' : ''}',
                 value: pip.enabled,
                 onChanged: pip.setEnabled,
+              ),
+            if (pip.supported && pip.enabled)
+              SettingsRow(
+                icon: AppIcons.sliders,
+                title: 'Window style',
+                value: pip.minimal ? 'Minimal' : 'Detailed',
+                onTap: () async {
+                  final v = await pickPipStyle(context, minimal: pip.minimal);
+                  if (v != null) await pip.setMinimal(v);
+                },
               ),
             SettingsSwitch(
               icon: AppIcons.volume,

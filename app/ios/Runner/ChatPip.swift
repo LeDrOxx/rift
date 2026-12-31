@@ -46,6 +46,7 @@ final class ChatPip: NSObject {
     /// Icon ids by file name.
     var icons: [String: String] = [:]
     var since: Date?
+    var minimal = false
 
     init() {}
     init(_ a: [String: Any]) {
@@ -61,6 +62,7 @@ final class ChatPip: NSObject {
       image = a["image"] as? String
       moreImages = a["moreImages"] as? Int ?? 0
       icons = a["icons"] as? [String: String] ?? [:]
+      minimal = a["minimal"] as? Bool ?? false
       since = (a["since"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
     }
   }
@@ -101,7 +103,9 @@ final class ChatPip: NSObject {
     case "update":
       let next = Content(call.arguments as? [String: Any] ?? [:])
       let newMessage = next.message != content.message && next.latest >= 0
+      let reshaped = next.minimal != content.minimal
       content = next
+      if reshaped { reshape() }
       if newMessage && active { fadeIn() } else { draw() }
       result(nil)
     case "icon":
@@ -130,7 +134,7 @@ final class ChatPip: NSObject {
       let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: { $0.rootViewController is FlutterViewController })
     else { return }
     // It has to be in the window for iOS to float it, but stays hidden behind Flutter's view.
-    let view = UIView(frame: CGRect(origin: CGPoint(x: 0, y: window.safeAreaInsets.top), size: ChatPipFrame.size))
+    let view = UIView(frame: CGRect(origin: CGPoint(x: 0, y: window.safeAreaInsets.top), size: ChatPipFrame.size(content)))
     view.isUserInteractionEnabled = false
     view.accessibilityElementsHidden = true
     let layer = AVSampleBufferDisplayLayer()
@@ -148,6 +152,16 @@ final class ChatPip: NSObject {
     self.layer = layer
     self.controller = pip
     draw()
+  }
+
+  /// The floating window takes its shape from the layer.
+  private func reshape() {
+    guard let source, let layer else { return }
+    source.frame.size = ChatPipFrame.size(content)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.frame = source.bounds
+    CATransaction.commit()
   }
 
   private func tearDown() {
@@ -270,7 +284,7 @@ extension ChatPip: AVPictureInPictureSampleBufferPlaybackDelegate {
 
 /// Draws one frame. Same layout as `pip_view.dart` (Android).
 enum ChatPipFrame {
-  static let size = CGSize(width: 300, height: 250)
+  static func size(_ c: ChatPip.Content) -> CGSize { CGSize(width: 300, height: c.minimal ? 150 : 250) }
   private static let scale: CGFloat = 3
   private static let pad: CGFloat = 13
   private static let top: CGFloat = 37
@@ -317,6 +331,7 @@ enum ChatPipFrame {
   }
 
   static func pixels(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil, icons: [String: UIImage] = [:]) -> CVPixelBuffer? {
+    let size = size(c)
     let w = Int(size.width * scale), h = Int(size.height * scale)
     var out: CVPixelBuffer?
     let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary
@@ -474,6 +489,7 @@ enum ChatPipFrame {
   }
 
   private static func paint(_ c: ChatPip.Content, _ ctx: CGContext, _ textAlpha: CGFloat, _ thumbnail: UIImage?, _ icons: [String: UIImage]) {
+    let size = size(c)
     rgb(0x16161A).setFill()
     ctx.fill(CGRect(origin: .zero, size: size))
     let width = size.width - pad * 2, right = size.width - pad
