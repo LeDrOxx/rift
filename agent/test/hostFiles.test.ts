@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, rmSyn
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readRaw } from '../src/fileRaw.js';
-import { browseHost, readHostFile, assertHostPath, assertReadablePath, isNetworkPath } from '../src/hostFiles.js';
+import { browseHost, makeFolder, readHostFile, assertHostPath, assertReadablePath, isNetworkPath } from '../src/hostFiles.js';
 import { openDb } from '../src/db.js';
 import { homeDir } from '../src/paths.js';
 import { Projects } from '../src/projects.js';
@@ -53,6 +53,20 @@ describe.skipIf(process.platform === 'win32')('host file browser', () => {
     const looked: string[] = [];
     browseHost(undefined, false, (d) => (looked.push(d), null));
     expect(looked).not.toContain(join(homeDir(), 'Documents'));
+  });
+
+  it('makes a folder, with a sensible name only', () => {
+    const dir = realpathSync(mkdtempSync(join(homedir(), '.rift-hostfiles-test-')));
+    try {
+      expect(makeFolder(dir, ' my shop ')).toBe(join(dir, 'my shop'));
+      expect(browseHost(dir).entries.map((e) => [e.name, e.dir])).toEqual([['my shop', true]]);
+      expect(() => makeFolder(dir, 'my shop')).toThrow(/already exists/);
+      for (const bad of ['', '  ', '.', '..', 'a/b', '../x', 'a\\b', 'a:b', 'a\0b', 'x.', 'x'.repeat(256), undefined, 5]) expect(() => makeFolder(dir, bad), String(bad)).toThrow();
+      expect(() => makeFolder(join(dir, 'gone'), 'x')).toThrow(/no longer exists/);
+      expect(browseHost(dir).entries).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('a picked folder becomes allowed; a clone allows only itself', async () => {

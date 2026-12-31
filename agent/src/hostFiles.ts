@@ -1,11 +1,11 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import { homeDir, isWithin } from './paths.js';
 import { RpcError } from './rpcError.js';
 
 /**
- * The phone's computer-wide file browser (read-only). macOS/Linux: everything under the home
+ * The phone's computer-wide file browser. It only reads, except for making new folders. macOS/Linux: everything under the home
  * folder. Windows: every drive. Picking a folder there adds it to the allowed roots,
  * which projects are checked against.
  */
@@ -121,6 +121,25 @@ export function browseHost(path?: string, hidden = false, kindOf?: (dir: string)
   }
   entries.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) : a.dir ? -1 : 1));
   return { path: real, parent: parentOf(real), entries };
+}
+
+/** Makes an empty folder in [parent], an already-checked real path, and returns its path. */
+export function makeFolder(parent: string, name: unknown): string {
+  const n = typeof name === 'string' ? name.trim() : '';
+  if (!n || n === '.' || n === '..' || Buffer.byteLength(n) > 255) throw new RpcError('BAD_NAME', 'Give the folder a name');
+  // The strict list everywhere: these names break on Windows, or when a project moves there.
+  if (/[/\\:*?"<>|\x00-\x1f]/.test(n)) throw new RpcError('BAD_NAME', 'A folder name can\'t contain / \\ : * ? " < > |');
+  if (n.endsWith('.') || (WIN && /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(n))) throw new RpcError('BAD_NAME', "That name can't be used for a folder");
+  const full = join(parent, n);
+  try {
+    mkdirSync(full);
+  } catch (e: any) {
+    if (e?.code === 'EEXIST') throw new RpcError('EXISTS', `"${n}" already exists here`);
+    if (e?.code === 'EACCES' || e?.code === 'EPERM' || e?.code === 'EROFS') throw new RpcError('FORBIDDEN', 'No permission to make a folder here');
+    if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') throw new RpcError('NOT_FOUND', 'That folder no longer exists');
+    throw e;
+  }
+  return full;
 }
 
 function parentOf(real: string): string | undefined {

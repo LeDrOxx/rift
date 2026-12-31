@@ -4,10 +4,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/errors.dart';
 import '../../core/host.dart';
 import '../../core/providers.dart';
+import '../../core/rpc_client.dart';
 import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../core/app_icons.dart';
+
+/// Asks for a name and makes that folder in [path] on the computer, or in [project] when given
+/// ([path] is then relative). Returns the new folder's path, null when cancelled.
+Future<String?> newFolder(BuildContext context, RiftClient client, String path, {String? project}) async {
+  final where = project == null ? hostPathLabel(path) : path.isEmpty ? baseName(project) : path;
+  final r = await askText(context, title: 'New folder', description: 'In $where', hint: 'Folder name', ok: 'Create folder');
+  if (r == null) return null;
+  final made = await client.call(project == null ? 'host.mkdir' : 'fs.mkdir', {'project': ?project, 'path': path, 'name': r.text});
+  return (made as Map)['path'] as String;
+}
 
 /// What a folder is picked for.
 enum FolderUse {
@@ -65,6 +76,15 @@ class _FolderBrowserState extends State<_FolderBrowser> {
     }
   }
 
+  Future<void> _newFolder() async {
+    try {
+      final path = await newFolder(context, widget.ref.read(clientProvider)!, _listing!['path'] as String);
+      if (path != null && mounted) await _go(path);
+    } catch (e) {
+      if (mounted) setState(() => _error = friendlyError(e));
+    }
+  }
+
   Future<void> _pick(String path) async {
     // Cloning asks for no more than the new folder, and scripts may always run in the home folder.
     if (widget.use == FolderUse.clone || (widget.use == FolderUse.script && _isHome(path))) return Navigator.pop(context, path);
@@ -107,9 +127,16 @@ class _FolderBrowserState extends State<_FolderBrowser> {
       Expanded(
         child: _loading
             ? const SkeletonList(rows: 12, leading: 24)
-            : entries.isEmpty && _listing != null
-            ? const Center(child: Text('No folders in here', style: TextStyle(color: RiftColors.textDim)))
             : ListView(key: ValueKey(path), children: [
+                // Not among the drives on Windows.
+                if (path.isNotEmpty)
+                  ListTile(
+                    leading: const AppIcon(AppIcons.plus, color: RiftColors.accentText),
+                    title: const Text('New folder', style: TextStyle(color: RiftColors.accentText)),
+                    onTap: _newFolder,
+                  ),
+                if (entries.isEmpty && _listing != null)
+                  const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No folders in here', style: TextStyle(color: RiftColors.textDim)))),
                 for (final e in entries)
                   ListTile(
                     leading: AppIcon(path.isEmpty ? AppIcons.desktopComputer : e['kind'] == 'flutter' ? AppIcons.mobileDev : e['kind'] == 'react-native' || e['kind'] == 'native' ? AppIcons.smartphone : e['kind'] != null ? AppIcons.folderCode : AppIcons.folder, color: RiftColors.textDim),

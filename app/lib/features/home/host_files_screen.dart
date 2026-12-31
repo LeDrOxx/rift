@@ -11,6 +11,7 @@ import '../../core/widgets.dart';
 import '../changes/changes_tab.dart' show FileScreen;
 import '../files/download.dart';
 import '../files/file_viewer.dart' show FileSource;
+import 'start_actions.dart' show newFolder;
 
 /// Browse the computer's files: the home folder on a Mac (or Linux), the drives on Windows.
 /// Read-only; any folder can be opened as a project. Pops with that project's path.
@@ -52,6 +53,15 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
     }
   }
 
+  Future<void> _newFolder() async {
+    try {
+      final path = await newFolder(context, ref.read(clientProvider)!, _path);
+      if (path != null && mounted) await _go(path);
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
   Future<void> _openAsProject(String path) async {
     try {
       final r = await ref.read(clientProvider)!.call('host.openFolder', {'path': path});
@@ -75,6 +85,7 @@ class _HostFilesScreenState extends ConsumerState<HostFilesScreen> {
         appBar: AppBar(
           title: Text(hostPathLabel(_path), style: const TextStyle(fontSize: 15), overflow: TextOverflow.ellipsis),
           actions: [
+            if (_path.isNotEmpty) IconButton(tooltip: 'New folder', icon: const AppIcon(AppIcons.plus), onPressed: _newFolder),
             PopupMenuButton<String>(
               icon: const AppIcon(AppIcons.moreVertical),
               onSelected: (v) {

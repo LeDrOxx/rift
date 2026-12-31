@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync, rmSync, chmodSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { DatabaseSync } from 'node:sqlite';
@@ -39,8 +39,8 @@ import { pairLink } from './pairing.js';
 import { claudeAvailable } from './claudeBin.js';
 import { ProjectWatcher } from './watcher.js';
 import { FileIconService } from './fileIcons.js';
-import { homeDir } from './paths.js';
-import { assertReadablePath, browseHost, readHostFile } from './hostFiles.js';
+import { homeDir, isWithin } from './paths.js';
+import { assertHostPath, assertReadablePath, browseHost, makeFolder, readHostFile } from './hostFiles.js';
 import { readChunk, readRaw } from './fileRaw.js';
 import { SystemStats } from './stats.js';
 import { loadPty, Terminals, type TerminalSink } from './terminal.js';
@@ -647,16 +647,26 @@ export class RiftServer {
       'projects.createFlutter': (p) => this.projects.createFlutter(String(p.root), String(p.name)),
       'projects.clone': (p) => this.projects.clone(String(p.root), String(p.url), p.name ? String(p.name) : undefined),
 
-      // the computer's files (read-only browser: home folder on macOS/Linux, every drive on Windows; reads also take temporary files)
+      // the computer's files (home folder on macOS/Linux, every drive on Windows; reads also take temporary files)
       'host.browse': (p) => browseHost(p.path ? String(p.path) : undefined, !!p.hidden, p.folders ? (d) => this.projects.kindOf(d) : undefined),
       'host.read': (p) => readHostFile(String(p.path ?? '')),
       'host.raw': (p) => readRaw(assertReadablePath(p.path)),
       'host.chunk': (p) => readChunk(assertReadablePath(p.path), p.offset, p.length),
+      'host.mkdir': (p) => ({ path: makeFolder(assertHostPath(p.path), p.name) }),
       /** Opens a browsed folder as a project, adding it to the allowed folders if needed. */
       'host.openFolder': (p) => ({ path: this.projects.allow(p.path) }),
 
       // files
       'fs.list': (p) => git.listDir(this.project(p), p.path ? String(p.path) : ''),
+      'fs.mkdir': (p) => {
+        const project = this.project(p);
+        const rel = p.path ? git.safeRel(project, String(p.path)) : '';
+        // A link inside the project may lead out of it.
+        const parent = this.projects.assertAllowed(join(project, rel));
+        if (!isWithin(project, parent)) throw new RpcError('FORBIDDEN', 'Path escapes the project');
+        const made = basename(makeFolder(parent, p.name));
+        return { path: rel ? `${rel}/${made}` : made };
+      },
       'fs.read': (p) => git.readText(this.project(p), String(p.path)),
       'fs.raw': (p) => {
         const rel = git.safeRel(this.project(p), String(p.path));
