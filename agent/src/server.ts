@@ -73,6 +73,9 @@ interface Conn {
 
 type Handler = (params: any, conn: Conn) => Promise<unknown> | unknown;
 
+/** How long a connection may stay open without signing in (pairing takes a few seconds). */
+const SIGN_IN_MS = 60_000;
+
 export class RiftServer {
   readonly bus: EventBus;
   readonly auth: Auth;
@@ -430,9 +433,15 @@ export class RiftServer {
     for (const c of this.conns.values()) if (c.deviceId && c.ws.readyState === c.ws.OPEN) c.ws.send(payload);
   }
 
+  /** Connections that said hello with a valid token (the others may be abandoned, or still pairing). */
+  private signedIn(): Conn[] {
+    return [...this.conns.values()].filter((c) => c.deviceId);
+  }
+
   private heartbeat(): void {
     for (const c of this.conns.values()) {
-      if (!c.alive) {
+      // Never signed in: a connection its client gave up on, or not a client of ours.
+      if (!c.alive || (!c.deviceId && Date.now() - c.connectedAt > SIGN_IN_MS)) {
         c.ws.terminate();
         continue;
       }
@@ -1035,6 +1044,11 @@ export class RiftServer {
           }
           case '/devices':
             return ok(this.auth.list());
+          case '/running-devices':
+            // Desktop's menu bar: simulators and emulators running now (`/devices` is the paired phones).
+            return ok(await this.devices.running());
+          case '/running-devices/shutdown':
+            return ok(await this.handlers['devices.shutdown'](p, undefined as unknown as Conn));
           case '/revoke':
             return ok({ revoked: this.auth.revoke(String(p.id)) });
           case '/quota':
@@ -1051,7 +1065,7 @@ export class RiftServer {
           case '/connections':
             // Live clients (desktop app's "phone connected" check). `viaTailnet`: it came through `tailscale serve`.
             return ok(
-              [...this.conns.values()].map((c) => ({
+              this.signedIn().map((c) => ({
                 id: c.id,
                 client: c.client,
                 deviceId: c.deviceId,
@@ -1093,7 +1107,7 @@ export class RiftServer {
               agentVersion: AGENT_VERSION,
               account: this.account,
               quota: this.quota.get(),
-              connections: this.conns.size,
+              connections: this.signedIn().length,
               sessions: this.sessions.liveSessions().length,
               running: this.sessions.liveSessions().filter((s) => s.state === 'running' || s.state === 'starting' || s.state === 'waiting').length,
               startedAt: this.startedAt,

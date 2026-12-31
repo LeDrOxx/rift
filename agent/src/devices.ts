@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { IS_MAC, run, runOk, TOOLS, toolEnv } from './proc.js';
@@ -101,6 +101,8 @@ async function runningEmulators(): Promise<Map<string, string>> {
   return res;
 }
 
+const emulatorDevice = (serial: string, avd: string): Device => ({ id: serial, serial, avd, platform: 'android', name: avd.replace(/_/g, ' '), state: 'booted' });
+
 export async function listAndroid(): Promise<Device[]> {
   const [avds, live] = await Promise.all([run(TOOLS.emulator, ['-list-avds']), runningEmulators()]);
   const names = avds.stdout.split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('INFO'));
@@ -108,7 +110,7 @@ export async function listAndroid(): Promise<Device[]> {
   const res: Device[] = names.map((avd) => {
     const r = bySerial.find(([, n]) => n === avd);
     return r
-      ? { id: r[0], serial: r[0], avd, platform: 'android' as const, name: avd.replace(/_/g, ' '), state: 'booted' as const }
+      ? emulatorDevice(r[0], avd)
       : { id: avd, avd, platform: 'android' as const, name: avd.replace(/_/g, ' '), state: 'shutdown' as const };
   });
   return res.sort(byRecency(new Map(res.map((d) => [d.id, androidLastUsed(d.avd!)]))));
@@ -123,6 +125,18 @@ export class Devices extends EventEmitter {
     const [ios, android] = await Promise.all([listIos().catch(() => []), listAndroid().catch(() => [])]);
     const res = [...ios, ...android].map((d) => (this.booting.has(d.id) && d.state !== 'booted' ? { ...d, state: 'booting' as const } : d));
     return opts.all ? res : pickerDevices(res);
+  }
+
+  /**
+   * Only what is running now, for Rift Desktop's menu bar. Polled in the background, so it skips the
+   * slow AVD listing and never calls a tool that isn't set up (xcrun would pop up an install dialog).
+   */
+  async running(): Promise<Device[]> {
+    const [ios, android] = await Promise.all([
+      existsSync(join(homedir(), 'Library/Developer/CoreSimulator/Devices')) ? listIos().catch(() => []) : [],
+      existsSync(TOOLS.adb) ? runningEmulators().catch(() => new Map<string, string>()) : new Map<string, string>(),
+    ]);
+    return [...ios.filter(running), ...[...android].map(([serial, avd]) => emulatorDevice(serial, avd))];
   }
 
   async find(id: string): Promise<Device> {

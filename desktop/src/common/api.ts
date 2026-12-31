@@ -15,6 +15,14 @@ export interface SetupStep {
 
 export type AgentState = 'running' | 'stopped' | 'not-installed' | 'starting' | 'stopping' | 'dev';
 
+export interface RunningDevice {
+  id: string;
+  name: string;
+  platform: 'ios' | 'android';
+  /** Asked to shut down, not gone yet (an emulator takes a while to save its state). */
+  closing?: boolean;
+}
+
 export interface AgentInfo {
   state: AgentState;
   version?: string;
@@ -31,6 +39,8 @@ export interface AgentInfo {
   };
   /** Phones connected right now (from the admin `/connections`), one per device. */
   phones?: { name: string; viaTailnet: boolean }[];
+  /** Simulators and emulators running now (from the admin `/running-devices`). */
+  devices?: RunningDevice[];
   error?: string;
 }
 
