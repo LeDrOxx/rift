@@ -198,7 +198,9 @@ void main() {
     await t.pump();
     expect(find.text('Detailed'), findsOneWidget);
     await t.tap(find.text('Window style'));
-    await t.pumpAndSettle();
+    // Never settles: the previews pulse.
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
     final previews = t.widgetList<PipView>(find.byType(PipView)).map((p) => p.snapshot!.minimal);
     expect(previews, [false, true]);
     await shot(t, 'pip_style');

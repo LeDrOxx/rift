@@ -322,6 +322,25 @@ void main() {
     expect(arms(), isEmpty);
   });
 
+  testWidgets('the dot pulses only while Claude works', (t) async {
+    Future<Set<double>> seen(PipTone tone) async {
+      await t.pumpWidget(MaterialApp(home: PipView(snapshot: PipSnapshot(title: 'shop', status: 'x', tone: tone))));
+      final out = <double>{};
+      for (var i = 0; i < 12; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+        out.add(t.widget<FadeTransition>(find.descendant(of: find.byType(PipView), matching: find.byType(FadeTransition))).opacity.value);
+      }
+      return out;
+    }
+
+    expect((await seen(PipTone.working)).reduce((a, b) => a < b ? a : b), lessThan(0.3));
+    for (final tone in [PipTone.waiting, PipTone.done, PipTone.error, PipTone.offline]) {
+      expect(await seen(tone), {1.0}, reason: tone.name);
+    }
+    expect((await seen(PipTone.working)).length, greaterThan(4), reason: 'starts again');
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('paints every kind of row at any size', (t) async {
     addTearDown(t.view.reset);
     t.view.devicePixelRatio = 1;

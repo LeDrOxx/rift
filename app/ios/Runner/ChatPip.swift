@@ -76,6 +76,9 @@ final class ChatPip: NSObject {
   private var clock: Timer?
   private var fade: Timer?
   private var textAlpha: CGFloat = 1
+  /// The last frame without its dot, and the time it shows.
+  private var base: CVPixelBuffer?
+  private var baseTime = ""
   private var thumbnail: (ref: String, image: UIImage)?
   /// File icons by id. Flutter makes each one once, while it can.
   private var icons: [String: UIImage] = [:]
@@ -173,6 +176,7 @@ final class ChatPip: NSObject {
     controller?.delegate = nil
     controller = nil
     layer = nil
+    base = nil
     source?.removeFromSuperview()
     source = nil
     restoreAudio()
@@ -229,7 +233,21 @@ final class ChatPip: NSObject {
   }
 
   private func draw() {
-    guard let layer, let frame = ChatPipFrame.sample(content, textAlpha: textAlpha, thumbnail: thumbnail?.ref == content.image ? thumbnail?.image : nil, icons: icons) else { return }
+    guard layer != nil else { return }
+    base = ChatPipFrame.pixels(content, textAlpha: textAlpha, thumbnail: thumbnail?.ref == content.image ? thumbnail?.image : nil, icons: icons)
+    baseTime = content.since.map { ChatPipFrame.elapsed($0) } ?? ""
+    show()
+  }
+
+  /// The dot pulses while Claude works, so a long step doesn't look stuck. The rest is drawn again
+  /// only when it changes.
+  private func tick() {
+    guard content.tone == "working" else { return }
+    if let since = content.since, ChatPipFrame.elapsed(since) != baseTime { draw() } else { show() }
+  }
+
+  private func show() {
+    guard let layer, let base, let frame = ChatPipFrame.sample(base, content, dot: active && content.tone == "working" ? ChatPipFrame.pulse() : 1) else { return }
     if #available(iOS 17.0, *) {
       let renderer = layer.sampleBufferRenderer
       if renderer.status == .failed || renderer.requiresFlushToResumeDecoding { renderer.flush() }
@@ -246,9 +264,7 @@ extension ChatPip: AVPictureInPictureControllerDelegate {
     channel.invokeMethod("changed", arguments: true)
     draw()
     clock?.invalidate()
-    clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-      if self?.content.since != nil { self?.draw() }
-    }
+    clock = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
   }
 
   func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
@@ -330,8 +346,13 @@ enum ChatPipFrame {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
   }
 
-  static func pixels(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil, icons: [String: UIImage] = [:]) -> CVPixelBuffer? {
-    let size = size(c)
+  /// How visible the dot is now: down and up again every 1.2 seconds.
+  static func pulse(_ now: Date = Date()) -> CGFloat {
+    0.575 + 0.425 * CGFloat(cos(now.timeIntervalSinceReferenceDate / 1.2 * 2 * .pi))
+  }
+
+  /// A new frame to draw in, scaled to points from the top left.
+  private static func canvas(_ size: CGSize, _ body: (CGContext, CVPixelBuffer) -> Void) -> CVPixelBuffer? {
     let w = Int(size.width * scale), h = Int(size.height * scale)
     var out: CVPixelBuffer?
     let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary
@@ -347,8 +368,25 @@ enum ChatPipFrame {
     ctx.scaleBy(x: scale, y: -scale)
     UIGraphicsPushContext(ctx)
     defer { UIGraphicsPopContext() }
-    paint(c, ctx, textAlpha, thumbnail, icons)
+    body(ctx, buffer)
     return buffer
+  }
+
+  /// `base` with the status dot on it. The frame before may still be on screen, so it's a copy.
+  static func dotted(_ base: CVPixelBuffer, _ c: ChatPip.Content, dot: CGFloat) -> CVPixelBuffer? {
+    canvas(size(c)) { ctx, buffer in
+      CVPixelBufferLockBaseAddress(base, .readOnly)
+      defer { CVPixelBufferUnlockBaseAddress(base, .readOnly) }
+      guard let from = CVPixelBufferGetBaseAddress(base), let to = CVPixelBufferGetBaseAddress(buffer), CVPixelBufferGetDataSize(base) == CVPixelBufferGetDataSize(buffer) else { return }
+      memcpy(to, from, CVPixelBufferGetBytesPerRow(base) * CVPixelBufferGetHeight(base))
+      tint(c.tone).withAlphaComponent(dot).setFill()
+      ctx.fillEllipse(in: CGRect(x: pad, y: 15.5, width: 8, height: 8))
+    }
+  }
+
+  /// Everything but the dot.
+  static func pixels(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil, icons: [String: UIImage] = [:]) -> CVPixelBuffer? {
+    canvas(size(c)) { ctx, _ in paint(c, ctx, textAlpha, thumbnail, icons) }
   }
 
   // MARK: Layout
@@ -502,8 +540,6 @@ enum ChatPipFrame {
     let status = put(c.status, statusFont, tint(c.tone), pad + 15, 9, end - pad - 15, 21)
     let room = end - pad - 15 - status - 10
     if room >= 40 { put(c.title, small, dim, end, 11, room, right: true) }
-    tint(c.tone).setFill()
-    ctx.fillEllipse(in: CGRect(x: pad, y: 15.5, width: 8, height: 8))
 
     var bottom = size.height - 11
     if let changes = c.changes {
@@ -585,8 +621,8 @@ enum ChatPipFrame {
     }
   }
 
-  static func sample(_ c: ChatPip.Content, textAlpha: CGFloat = 1, thumbnail: UIImage? = nil, icons: [String: UIImage] = [:]) -> CMSampleBuffer? {
-    guard let buffer = pixels(c, textAlpha: textAlpha, thumbnail: thumbnail, icons: icons) else { return nil }
+  static func sample(_ base: CVPixelBuffer, _ c: ChatPip.Content, dot: CGFloat) -> CMSampleBuffer? {
+    guard let buffer = dotted(base, c, dot: dot) else { return nil }
     var format: CMVideoFormatDescription?
     CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer, formatDescriptionOut: &format)
     guard let format else { return nil }
