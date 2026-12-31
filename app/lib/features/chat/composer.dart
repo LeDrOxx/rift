@@ -553,6 +553,13 @@ AppIconData modeIcon(String m) => switch (m) {
   _ => AppIcons.handStop,
 };
 
+String modeDescription(String m) => switch (m) {
+  'acceptEdits' => 'Claude edits files without asking. Commands still need approval.',
+  'auto' => 'Claude runs actions a safety check approves and pauses for your OK on anything risky.',
+  'plan' => 'Claude explores and proposes a plan without changing anything.',
+  _ => 'Claude asks before editing files or running commands.',
+};
+
 class _ModeChip extends StatelessWidget {
   const _ModeChip({required this.mode, required this.onTap, this.onLongPress});
   final String mode;
@@ -975,19 +982,13 @@ class _SheetTitle extends StatelessWidget {
 class _ModeSheet extends StatelessWidget {
   const _ModeSheet({required this.current});
   final String current;
-  static const _desc = {
-    'default': 'Claude asks before editing files or running commands.',
-    'acceptEdits': 'Claude edits files without asking. Commands still need approval.',
-    'auto': 'Claude runs actions a safety check approves and pauses for your OK on anything risky.',
-    'plan': 'Claude explores and proposes a plan without changing anything.',
-  };
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const _SheetTitle('MODE'),
-      for (final m in permissionModes) _OptionTile(icon: modeIcon(m), title: modeLabel(m), subtitle: _desc[m]!, selected: m == current, onTap: () => Navigator.pop(context, m)),
+      for (final m in permissionModes) _OptionTile(icon: modeIcon(m), title: modeLabel(m), subtitle: modeDescription(m), selected: m == current, onTap: () => Navigator.pop(context, m)),
       const SizedBox(height: 12),
     ],
   );
