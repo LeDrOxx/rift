@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../features/chat/chat_tab.dart';
 import 'app_icons.dart';
 import 'file_icons.dart';
 import 'theme.dart';
