@@ -8,6 +8,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/errors.dart';
 import '../../core/file_icons.dart';
+import '../../core/pinch_zoom.dart';
 import '../../core/providers.dart';
 import '../../core/skeleton.dart';
 import '../../core/theme.dart';
@@ -111,7 +112,9 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
               Positioned.fill(
                 // One selection area for the whole conversation, so a drag can run across
                 // paragraphs, replies split by tool calls, and messages.
-                child: MessageSelectionArea(
+                child: PinchZoom(
+                  controller: _scroll,
+                  child: MessageSelectionArea(
                     message: _touchedMessage,
                     child: ListView.builder(
                       controller: _scroll,
@@ -140,6 +143,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with AutomaticKeepAliveClient
                       },
                     ),
                   ),
+                ),
               ),
               // Fades away when the first message is sent.
               Positioned.fill(
