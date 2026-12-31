@@ -9,6 +9,7 @@ import '../../core/rpc_client.dart';
 import '../../core/skeleton.dart';
 import '../../core/theme.dart';
 import '../../core/app_icons.dart';
+import 'running_devices.dart';
 
 /// A `system.stats` reply.
 class HostStats {
@@ -49,7 +50,7 @@ enum TempTone { normal, warm, hot }
 }
 
 /// The computer at the top of the home screen: name, connection and live stats (battery, network,
-/// CPU, temperature). Polls `system.stats` every 2 s while shown and connected.
+/// CPU, temperature), then the devices running on it. Polls `system.stats` every 2 s while shown and connected.
 class HostCard extends ConsumerStatefulWidget {
   const HostCard({super.key});
   @override
@@ -148,6 +149,7 @@ class _HostCardState extends ConsumerState<HostCard> with WidgetsBindingObserver
           _StatsRow(stats: _stats)
         else
           Text('Update Rift on your ${Host.word} to see battery and network here.', style: const TextStyle(fontSize: 12.5, color: RiftColors.textDim)),
+        const RunningDevicesRow(),
       ]),
     );
   }
