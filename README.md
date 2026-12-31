@@ -28,21 +28,27 @@
 
 <p align="center">
   <img src="docs/images/phone-chat-approve.jpg" width="32%" alt="Chat: Claude asks for approval before running a command">
-  <img src="docs/images/phone-chat-edits.jpg" width="32%" alt="Chat: Claude's file edits shown as inline diffs">
+  <img src="docs/images/phone-floating-chat.jpg" width="32%" alt="Rift's floating window over walking directions on a map, showing Claude's edits and the test command it is running">
   <img src="docs/images/phone-device.jpg" width="32%" alt="Device tab streaming a live Android emulator">
 </p>
 <p align="center">
   <img src="docs/images/phone-graph.jpg" width="32%" alt="Git graph with branches, a merge and a tag">
   <img src="docs/images/phone-terminal.jpg" width="32%" alt="Terminal running git status and tests on the computer">
-  <img src="docs/images/phone-browser.jpg" width="32%" alt="Web preview of a local dev server at laptop size">
+  <img src="docs/images/phone-action-run.jpg" width="32%" alt="A deploy script running on the computer, waiting for an answer from the phone">
 </p>
 
 <details>
 <summary>More screens</summary>
 <br>
 <p align="center">
-  <img src="docs/images/phone-home.jpg" width="32%" alt="Home: the computer's battery, network, CPU and temperature, shortcuts and recent chats">
+  <img src="docs/images/phone-home.jpg" width="32%" alt="Home: the computer's stats, running devices, shortcuts and one-tap actions">
+  <img src="docs/images/phone-chat-edits.jpg" width="32%" alt="Chat: Claude's file edits shown as inline diffs">
   <img src="docs/images/phone-diff.jpg" width="32%" alt="Full-file diff with word-level highlights">
+</p>
+<p align="center">
+  <img src="docs/images/phone-branches.jpg" width="32%" alt="Branch list: switch to a local or remote branch, or start a new one">
+  <img src="docs/images/phone-browser.jpg" width="32%" alt="Web preview of a local dev server at laptop size">
+  <img src="docs/images/phone-files.jpg" width="32%" alt="Downloading a zip file from the computer to the phone, with its progress">
 </p>
 </details>
 
@@ -59,15 +65,19 @@
   <img src="docs/images/desktop-overview.jpg" width="49%" alt="Rift Desktop overview: the agent is running, with two clients connected">
   <img src="docs/images/desktop-setup.jpg" width="49%" alt="Rift Desktop setup: each step checks itself, from the agent to the phone connection">
 </p>
+<p>
+  <img src="docs/images/desktop-actions.jpg" width="100%" alt="Rift Desktop actions: computer controls and your own scripts">
+</p>
 
 ## What you can do
 
 - **Chat with Claude Code.** Approve tools, answer questions, attach photos and files, and pick the model, effort and permission mode.
-- **Use simulators and emulators.** Watch and touch an iOS Simulator or Android emulator live. Run and hot reload Flutter, React Native and native apps.
+- **Use simulators and emulators.** Watch and touch an iOS Simulator or Android emulator live. Run and hot reload Flutter, React Native and native apps. See which devices are running from the home screen, and close them there.
 - **Preview web projects.** Start your dev servers and see the page at phone, tablet, laptop or desktop size.
-- **Do real git work.** Review diffs, commit, push, branch, merge, rebase and stash from a live graph.
+- **Do real git work.** Review diffs, commit, push, merge, rebase and stash from a live graph. Tap the branch name to switch branches or start a new one.
 - **Open a terminal.** It's your own shell, and it keeps running when you close the app.
-- **Run actions with one tap.** Lock your computer, change the volume, open an app, or run your own scripts, from Rift or a home screen widget. Claude can write a script for you; it runs only after you approve it.
+- **Run actions with one tap.** Lock your computer, change the volume, open an app, or run your own scripts, from Rift or a home screen widget. Follow a script live and answer when it asks something. Claude can write a script for you; it runs only after you approve it.
+- **Browse your computer.** Open any folder as a project, or download files to your phone. A dropped download picks up where it stopped.
 - **Keep an eye on Claude in other apps.** Leave Rift while it's working and the chat floats in a small window with the live reply.
 - **Switch screens mid-chat.** VS Code, JetBrains IDEs and Rift Desktop share the same live session as your phone.
 
@@ -127,7 +137,7 @@ It applies to new chats, on your phone and in your editor.
 
 - **Local only.** The agent listens on `127.0.0.1`. Your phone reaches it through `tailscale serve` inside your tailnet, never Funnel.
 - **Revocable devices.** Each phone gets a random 256-bit token. Only its hash is stored.
-- **Limited folders.** Projects open only inside folders you allow, and symlink escapes are blocked.
+- **Limited folders.** Projects open only in folders you've allowed or picked yourself, and symlink escapes are blocked. The file browser on your phone can also read the rest of your home folder (every drive on Windows). The only change it can make there is a new folder.
 - **You choose what Claude can do.** Ask before each edit, accept edits, plan first, or auto, where Claude Code approves safe actions and asks about the rest. New installs start in auto.
 - **No API keys.** Rift runs the Claude Code you signed in to yourself, and refuses to run if an API key would be used.
 - **Quota guard.** Prompting stops when you reach your plan limit or would start using paid extra usage.
