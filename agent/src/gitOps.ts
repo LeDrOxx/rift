@@ -131,24 +131,65 @@ async function conflictAware(cwd: string, args: string[]): Promise<OpResult> {
 
 // ---- branches & tags ----------------------------------------------------------------------------
 
+export interface BranchInfo {
+  name: string;
+  kind: 'branch' | 'remote';
+  current: boolean;
+  /** Last commit: time (ms since epoch) and subject. */
+  ts: number;
+  subject: string;
+}
+
+const MAX_BRANCHES = 500;
+
+/** Local branches, then remote ones without a local branch of the same name, latest commit first. */
+export async function branches(cwd: string): Promise<{ current: string | null; branches: BranchInfo[] }> {
+  const format = '--format=%(refname)%1f%(symref)%1f%(committerdate:unix)%1f%(contents:subject)';
+  const [head, refs] = await Promise.all([
+    git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD']),
+    ok(cwd, ['for-each-ref', '--sort=-committerdate', format, 'refs/heads', 'refs/remotes']),
+  ]);
+  const current = head.code === 0 ? head.stdout.trim() : null;
+  const local: BranchInfo[] = [];
+  const remote: BranchInfo[] = [];
+  for (const line of refs.split(/\r?\n/)) {
+    const [ref, symref, ts, subject] = line.split('\x1f');
+    if (!ref || symref) continue; // origin/HEAD only points at another branch
+    const isLocal = ref.startsWith('refs/heads/');
+    const name = ref.slice(isLocal ? 'refs/heads/'.length : 'refs/remotes/'.length);
+    (isLocal ? local : remote).push({ name, kind: isLocal ? 'branch' : 'remote', current: isLocal && name === current, ts: Number(ts) * 1000, subject: subject ?? '' });
+  }
+  const names = new Set(local.map((b) => b.name));
+  const remoteOnly = remote.filter((b) => !names.has(b.name.split('/').slice(1).join('/')));
+  return { current, branches: [...local, ...remoteOnly].slice(0, MAX_BRANCHES) };
+}
+
+/** `git switch`; `DIRTY` when uncommitted changes are in the way (git then changes nothing). */
+async function switchTo(cwd: string, args: string[]): Promise<void> {
+  const r = await git(cwd, ['switch', ...args], { env: { ...toolEnv(), LC_ALL: 'C' } }); // the check below reads English
+  if (r.code === 0) return;
+  const message = (r.stderr || r.stdout).trim() || 'git switch failed';
+  throw new RpcError(/would be overwritten by checkout/.test(message) ? 'DIRTY' : 'GIT_FAILED', message);
+}
+
 /** Checks out a local branch, a remote branch (as a tracking local branch) or a commit (detached). */
 export async function checkout(cwd: string, ref: string, kind: 'branch' | 'remote' | 'commit'): Promise<{ branch: string | null }> {
   await assertIdle(cwd);
   if (kind === 'commit') {
-    await ok(cwd, ['switch', '--detach', await resolveCommit(cwd, ref)]);
+    await switchTo(cwd, ['--detach', await resolveCommit(cwd, ref)]);
     return { branch: null };
   }
   const name = await assertRefName(cwd, ref);
   if (kind === 'remote') {
     const local = name.split('/').slice(1).join('/');
     if (local && (await localBranchExists(cwd, local))) {
-      await ok(cwd, ['switch', local]);
+      await switchTo(cwd, [local]);
       return { branch: local };
     }
-    await ok(cwd, ['switch', '--track', name]);
+    await switchTo(cwd, ['--track', name]);
     return { branch: local };
   }
-  await ok(cwd, ['switch', name]);
+  await switchTo(cwd, [name]);
   return { branch: name };
 }
 
@@ -157,7 +198,7 @@ export async function createBranch(cwd: string, name: string, at: string, checko
   const sha = await resolveCommit(cwd, at);
   if (checkoutIt) {
     await assertIdle(cwd);
-    await ok(cwd, ['switch', '-c', n, sha]);
+    await switchTo(cwd, ['-c', n, sha]);
   } else {
     await ok(cwd, ['branch', n, sha]);
   }

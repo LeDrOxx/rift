@@ -62,6 +62,41 @@ describe('git graph operations', () => {
     expect(sh(d, 'tag')).toBe('v1.1');
   });
 
+  it('lists branches, hiding remote ones that have a local branch', async () => {
+    const d = repo();
+    const remote = tmp();
+    sh(remote, 'init', '-q', '--bare');
+    sh(d, 'remote', 'add', 'origin', remote);
+    sh(d, 'branch', 'feat/away');
+    sh(d, 'push', '-q', 'origin', 'main', 'feat/away');
+    sh(d, 'remote', 'set-head', 'origin', 'main');
+    sh(d, 'branch', '-D', 'feat/away');
+    sh(d, 'branch', 'side');
+    const r = await ops.branches(d);
+    expect(r.current).toBe('main');
+    expect(r.branches.map((b) => [b.name, b.kind, b.current]).sort()).toEqual([['main', 'branch', true], ['origin/feat/away', 'remote', false], ['side', 'branch', false]]);
+    expect(r.branches[0]).toMatchObject({ subject: 'three' });
+    expect(r.branches[0].ts).toBeGreaterThan(0);
+
+    expect(await ops.checkout(d, 'origin/feat/away', 'remote')).toEqual({ branch: 'feat/away' });
+    expect((await ops.branches(d)).branches.some((b) => b.kind === 'remote')).toBe(false);
+
+    const empty = tmp();
+    sh(empty, 'init', '-q', '-b', 'main');
+    expect(await ops.branches(empty)).toEqual({ current: 'main', branches: [] });
+  });
+
+  it('says when uncommitted changes block a checkout, and keeps them', async () => {
+    const d = repo();
+    sh(d, 'branch', 'old', 'HEAD~1'); // without c.txt
+    writeFileSync(join(d, 'c.txt'), 'edited\n');
+    await expect(ops.checkout(d, 'old', 'branch')).rejects.toMatchObject({ code: 'DIRTY' });
+    expect(readFileSync(join(d, 'c.txt'), 'utf8')).toBe('edited\n');
+    await ops.createBranch(d, 'fresh', 'HEAD', true); // from here they come along
+    expect((await ops.state(d)).branch).toBe('fresh');
+    expect(readFileSync(join(d, 'c.txt'), 'utf8')).toBe('edited\n');
+  });
+
   it('renames an older commit without touching the tree, and guards pushed commits', async () => {
     const d = repo();
     writeFileSync(join(d, 'dirty.txt'), 'uncommitted\n');

@@ -793,6 +793,7 @@ export class RiftServer {
 
       // git graph: branches, tags and history operations
       'git.state': (p) => gitOps.state(this.project(p)),
+      'git.branches': (p) => gitOps.branches(this.project(p)),
       'git.checkout': (p) => gitOps.checkout(this.project(p), String(p.ref ?? ''), p.kind === 'remote' || p.kind === 'commit' ? p.kind : 'branch'),
       'git.branchCreate': async (p) => {
         await gitOps.createBranch(this.project(p), String(p.name ?? ''), String(p.at ?? ''), p.checkout === true);
