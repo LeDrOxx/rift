@@ -153,7 +153,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
               decoration: BoxDecoration(color: RiftColors.accentSoft, borderRadius: BorderRadius.circular(20)),
-              child: Text('Claude ${account['subscriptionType']}', style: const TextStyle(fontSize: 11, color: RiftColors.accentText, fontWeight: FontWeight.w600)),
+              child: Text(planName('${account['subscriptionType']}'), style: const TextStyle(fontSize: 11, color: RiftColors.accentText, fontWeight: FontWeight.w600)),
             ),
           ],
         ]),

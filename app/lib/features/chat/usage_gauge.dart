@@ -143,7 +143,7 @@ class _UsageSheetState extends ConsumerState<UsageSheet> {
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Text('Plan usage${u?.subscription != null ? ' · Claude ${_cap(u!.subscription!)}' : ''}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+            Text('Plan usage${u?.subscription != null ? ' · ${planName(u!.subscription)}' : ''}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
             const Spacer(),
             _refreshing
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
@@ -194,7 +194,6 @@ class _UsageSheetState extends ConsumerState<UsageSheet> {
     );
   }
 
-  String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 }
 
 class _WindowRow extends StatelessWidget {

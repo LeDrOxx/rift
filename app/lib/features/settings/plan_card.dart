@@ -78,7 +78,7 @@ class _PlanCardState extends ConsumerState<PlanCard> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(plan == null || plan.isEmpty ? 'Claude' : 'Claude ${capitalize(plan)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                      Text(planName(plan), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 1),
                       Text(
                         ok
