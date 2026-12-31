@@ -186,8 +186,12 @@ class _StatsRow extends StatelessWidget {
     if (s?.cpu != null) tiles.add(_Stat(icon: AppIcons.cpu, color: RiftColors.secondary, value: '${s!.cpu!.round()}%', label: 'CPU'));
     if (s?.tempC != null || s?.thermal != null) {
       final (word, tone) = tempLevel(s!.tempC, s.thermal);
-      final color = switch (tone) { TempTone.normal => RiftColors.textDim, TempTone.warm => RiftColors.warning, TempTone.hot => RiftColors.error };
-      tiles.add(_Stat(icon: AppIcons.thermometer, color: color, value: s.tempC != null ? '${s.tempC!.round()}°C' : word, label: s.tempC != null ? 'Temp · $word' : 'Thermal'));
+      final color = switch (tone) { TempTone.normal => RiftColors.added, TempTone.warm => RiftColors.warning, TempTone.hot => RiftColors.error };
+      // Warm and Hot color their word too; Normal stays quiet.
+      final wordColor = tone == TempTone.normal ? null : color;
+      tiles.add(s.tempC != null
+          ? _Stat(icon: AppIcons.thermometer, color: color, value: '${s.tempC!.round()}°C', label: 'Temp · $word', labelColor: wordColor)
+          : _Stat(icon: AppIcons.thermometer, color: color, value: word, label: 'Thermal', valueColor: wordColor));
     }
     if (tiles.isEmpty) {
       return const Skeleton(
@@ -199,9 +203,11 @@ class _StatsRow extends StatelessWidget {
 }
 
 class _Stat extends StatelessWidget {
-  const _Stat({required this.icon, required this.color, required this.value, required this.label});
+  const _Stat({required this.icon, required this.color, required this.value, required this.label, this.valueColor, this.labelColor});
   final AppIconData icon;
   final Color color;
+  final Color? valueColor;
+  final Color? labelColor;
   final String value;
   final String label;
   @override
@@ -212,8 +218,8 @@ class _Stat extends StatelessWidget {
           AppIcon(icon, size: 16, color: color),
           const SizedBox(width: 6),
           Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
-            Text(label, style: const TextStyle(fontSize: 10.5, color: RiftColors.textDim)),
+            Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: valueColor, fontFeatures: const [FontFeature.tabularFigures()])),
+            Text(label, style: TextStyle(fontSize: 10.5, color: labelColor ?? RiftColors.textDim)),
           ]),
         ]),
       );
