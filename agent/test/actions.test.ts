@@ -8,7 +8,7 @@ import WebSocket from 'ws';
 // Isolate ~/.rift before importing anything that reads it.
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'rift-actions-')));
 process.env.RIFT_HOME = home;
-const { Actions, normalizeAction, scriptCommand } = await import('../src/actions.js');
+const { Actions, asksSomething, inputWarning, normalizeAction, permissionWarning, scriptCommand } = await import('../src/actions.js');
 const { ALWAYS_CONFIRM, CONTROLS, controlCommand, normalizeControlArg, parseStartApps } = await import('../src/controls.js');
 const { ControlWatch, parseControlState } = await import('../src/controlState.js');
 const { fileCommand } = await import('../src/scriptFile.js');
@@ -20,15 +20,19 @@ const { RiftServer } = await import('../src/server.js');
 const paths = { helper: '/h/rift-control', script: 'C:\\r\\rift-control.ps1', systemRoot: 'C:\\Windows' };
 const posix = process.platform !== 'win32';
 
+/** These tests must not open windows on the screen: scripts here say `window: false`. */
+const noWindow = async () => {
+  throw new Error('A test tried to open a window');
+};
 function setup(dir = mkdtempSync(join(tmpdir(), 'rift-act-'))) {
   const db = openDb(':memory:');
   const bus = new EventBus(db);
   const notifier = new NullNotifier();
   const events: any[] = [];
   bus.on('event', (e) => events.push(e));
-  return { actions: new Actions({ db, bus, notifier, resolveCwd: (c) => c, dir }), notifier, events, dir, db };
+  return { actions: new Actions({ db, bus, notifier, resolveCwd: (c) => c, dir, openWindow: noWindow }), notifier, events, dir, db };
 }
-const script = (s: string, extra: object = {}) => ({ name: 'Job', kind: 'script', script: s, ...extra });
+const script = (s: string, extra: object = {}) => ({ name: 'Job', kind: 'script', script: s, window: false, ...extra });
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -137,6 +141,11 @@ describe('normalizeAction', () => {
     expect(fileCommand('win32', 'C:\\a.py', '')).toEqual({ file: 'python', args: ['C:\\a.py'] });
     expect(() => fileCommand('win32', 'C:\\a.txt', '')).toThrow();
   });
+  it('runs scripts in a terminal window unless told not to', () => {
+    for (const window of [undefined, null, true]) expect(normalizeAction({ name: 'x', kind: 'script', script: 'x', window }, same).window).toBe(true);
+    expect(normalizeAction(script('x'), same).window).toBe(false);
+    expect(normalizeAction({ name: 'x', kind: 'control', control: 'lock' }, same)).not.toHaveProperty('window');
+  });
   it('has a time limit only when asked for one', () => {
     expect(normalizeAction(script('x'), same)).not.toHaveProperty('timeoutSec');
     expect(normalizeAction(script('x', { timeoutSec: 1800 }), same).timeoutSec).toBe(1800);
@@ -169,6 +178,41 @@ describe.runIf(posix)('Actions', () => {
     expect(await actions.settled(a.id, 10_000)).toMatchObject({ state: 'failed', exitCode: 3, error: 'secret-thing' });
     expect(notifier.sent).toHaveLength(1);
     expect(JSON.stringify(notifier.sent)).not.toMatch(/secret|Private/);
+  });
+
+  it('recognises what macOS says when a permission is missing', () => {
+    expect(permissionWarning('36:47: execution error: System Events got an error: osascript is not allowed to send keystrokes. (1002)')).toContain('> Accessibility');
+    expect(permissionWarning('0:9: execution error: System Events got an error: osascript is not allowed assistive access. (-1719)')).toContain('> Accessibility');
+    expect(permissionWarning('0:9: execution error: Not authorized to send Apple events to Finder. (-1743)')).toContain('> Automation');
+    expect(permissionWarning('not allowed to send keystrokes. (1002)', 'Terminal')).toMatch(/Turn on Terminal .*If Terminal is already on, quit System Events/);
+    for (const l of ['', 'Copied 1002 files', 'port (1002) is open', "Can't get window 1. Invalid index. (-1719)"]) expect(permissionWarning(l)).toBeUndefined();
+  });
+
+  it('tells a question from other output', () => {
+    for (const p of ['Name? ', 'Password: ', 'Continue [y/N] ', '> ']) expect(asksSomething(p, false), p).toBe(true);
+    for (const p of ['', 'Building...', ' 40%', 'Loading…']) expect(asksSomething(p, false), p).toBe(false);
+    expect(asksSomething('', true)).toBe(true);
+    for (const l of ['What is your name?', 'Overwrite (yes/no):']) expect(asksSomething('', false, l), l).toBe(true);
+    for (const l of ['Press Ctrl+C to stop.', 'Done', 'Listening on:']) expect(asksSomething('', false, l), l).toBe(false);
+  });
+
+  it('recognises a script that wanted someone to type', () => {
+    for (const l of ['EOFError: EOF when reading a line', 'sudo: a terminal is required to read the password; either use the -S option', 'stty: stdin isn\'t a terminal', 'the input device is not a TTY']) expect(inputWarning(l), l).toContain('Where it runs');
+    for (const l of ['', 'Opened a terminal', 'Done']) expect(inputWarning(l)).toBeUndefined();
+  });
+
+  it.runIf(process.platform === 'darwin')('warns while a script that ignores the refusal goes on, once', async () => {
+    const { actions, events } = setup();
+    const a = actions.save(script("for i in 1 2; do echo 'osascript is not allowed to send keystrokes. (1002)' >&2; done; sleep 60"));
+    actions.run(a.id);
+    await expect.poll(() => actions.output(a.id).lines.length, { timeout: 10_000 }).toBe(2);
+    expect(actions.get(a.id).run).toMatchObject({ state: 'running', warning: expect.stringContaining('Accessibility') });
+    expect(events.filter((e) => e.type === 'action.state').map((e) => !!e.data.run.warning)).toEqual([false, true]);
+    await actions.stop(a.id);
+    // The next run starts clean.
+    actions.save({ id: a.id, script: 'echo ok' });
+    actions.run(a.id);
+    expect((await actions.settled(a.id, 10_000))!.warning).toBeUndefined();
   });
 
   it('a second tap joins the run; Stop ends its children too', async () => {
@@ -248,7 +292,7 @@ describe.runIf(posix)('Actions', () => {
     const file = join(dir, 'my job.py');
     // Not executable: linking it is enough.
     writeFileSync(file, '#!/bin/sh\necho "one $0"; pwd\n', { mode: 0o600 });
-    const a = actions.save({ name: 'Mine', kind: 'script', file, script: 'echo ignored' });
+    const a = actions.save({ name: 'Mine', kind: 'script', file, script: 'echo ignored', window: false });
     expect(a).toMatchObject({ file });
     expect(a.script).toBeUndefined();
     const run = async () => {

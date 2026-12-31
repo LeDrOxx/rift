@@ -112,6 +112,12 @@ const addon = existsSync(ndc) ? readdirSync(ndc) : [];
 // Names carry an ABI suffix: win32-x64-msvc, linux-x64-gnu, darwin-arm64.
 const mine = (d) => d === `${os}-${cpu}` || d.startsWith(`${os}-${cpu}-`);
 if (!addon.some(mine)) throw new Error(`node-datachannel has no prebuilt package for ${os}-${cpu} (found: ${addon.join(', ') || 'none'})`);
+// What runs scripts in a Terminal window.
+if (os === 'darwin') {
+  mkdirSync(join(out, 'agent', 'native'), { recursive: true });
+  for (const f of ['window-host.mjs', 'tty-wait.mjs']) cpSync(join(agentSrc, 'native', f), join(out, 'agent', 'native', f));
+}
+
 // node-pty (the phone's Terminal) ships prebuilds for macOS and Windows inside its package. Linux
 // has none (it would need node-gyp), so the agent just leaves the terminal capability out there.
 if (os !== 'linux') {

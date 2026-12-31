@@ -133,8 +133,8 @@ class ActionTileView extends StatelessWidget {
       );
 }
 
-/// A green dot while an action runs, a check mark for a moment once it worked, and a red dot that
-/// stays when it failed.
+/// A green dot while an action runs (yellow when it waits for an answer), a check mark for a moment once it worked, and a red dot that
+/// stays when it failed or lacks a permission.
 class RunMark extends StatefulWidget {
   const RunMark({super.key, required this.run, this.celebrate = true});
   final ActionRun? run;
@@ -189,6 +189,8 @@ class _RunMarkState extends State<RunMark> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) => switch (widget.run?.state) {
+        'running' when widget.run!.waiting => _dot(RiftColors.warning),
+        'running' || 'done' when widget.run!.warning != null => _dot(RiftColors.error),
         'running' => FadeTransition(opacity: _pulse.drive(Tween(begin: 0.3, end: 1)), child: _dot(RiftColors.added)),
         'failed' => _dot(RiftColors.error),
         _ when _done != null => const AppIcon(AppIcons.check, size: 16, color: RiftColors.added),

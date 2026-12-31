@@ -41,7 +41,7 @@ const GROUP_DIRS = ['apps', 'packages', 'services'];
 const LOG_LINES = 2000;
 const KILL_GRACE_MS = 5000;
 
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g;
+const ANSI = /\x1b\[[0-9;?<=>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78]/g;
 const LOCAL_URL = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):\d{2,5}(?:\/[^\s'"`)\]]*)?/i;
 
 // Servers that print a port but no URL (Spring's Tomcat, Go's `Listening on :8080`…).

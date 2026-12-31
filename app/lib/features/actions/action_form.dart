@@ -56,8 +56,8 @@ class ActionForm extends ChangeNotifier {
   /// Seconds; null for no limit.
   int? timeoutSec;
 
-  /// Run a script in a terminal window on the computer.
-  bool window = false;
+  /// Run a script in a terminal window on the computer, where it can be answered.
+  bool window = true;
   bool confirm = false;
   bool pinned = true;
   bool widget = false;

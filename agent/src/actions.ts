@@ -36,7 +36,7 @@ export interface ActionDef {
   cwd?: string;
   /** Ends a script that runs longer. None unless the user sets one: long jobs are fine, and there's Stop. */
   timeoutSec?: number;
-  /** Run the script in a terminal window on the computer's screen, where someone can watch and type. */
+  /** Run the script in a terminal window on the computer's screen, where someone can watch and type. Always set for scripts: they do unless it is false. */
   window?: boolean;
   /** Ask before every run. Enforced here, not only in the apps. */
   confirm: boolean;
@@ -53,8 +53,16 @@ export interface ActionRun {
   endedAt?: number;
   exitCode?: number | null;
   error?: string;
+  /** Something the script needs and may go on without: a macOS permission, or someone to type. What to do about it. */
+  warning?: string;
   /** What a control left behind, in a word or two ("Muted"), for the widget. */
   result?: string;
+  /** It runs in a terminal window. */
+  window?: boolean;
+  /** While it runs: `actions.input` can type into it. */
+  input?: boolean;
+  /** It waits for someone to type. */
+  waiting?: boolean;
 }
 
 export type ActionInfo = ActionDef & { run?: ActionRun };
@@ -64,6 +72,7 @@ const MAX_SCRIPT = 64 * 1024;
 const LOG_LINES = 500;
 /** Controls are over in a moment; one that hangs mustn't block its tile. */
 const CONTROL_TIMEOUT_SEC = 60;
+const MAX_INPUT = 4096;
 /** Output goes to clients at most this often, so a chatty script can't flood the phone. */
 const FLUSH_MS = 100;
 const KILL_GRACE_MS = 3000;
@@ -88,6 +97,38 @@ const limitText = (sec: number) => (sec < 60 ? `${sec} seconds` : sec < 120 ? '1
 /** The last line of output, without the wrapping osascript puts around a message. */
 const errorLine = (lines: string[]) => lines.findLast((l) => l.trim())?.replace(/^\d+:\d+: execution error: (.*) \(-?\d+\)$/, '$1').slice(0, 200);
 
+/**
+ * What to allow when a line of output says macOS blocked it. Permissions belong to the app that runs
+ * the script: Rift Agent here, but Terminal in a window, so a script can work there and not here.
+ * System Events keeps refusing everyone once it has refused one app, until it is started again: a run in
+ * the background can make the same script fail in Terminal, which is allowed.
+ * Goes by the error codes where there are any: the text around them is in the user's language.
+ */
+export function permissionWarning(line: string, app = 'Rift Agent'): string | undefined {
+  const allow = (what: string, pane: string, also = '') => `macOS blocked this script from ${what}. Turn on ${app} in System Settings > Privacy & Security > ${pane}, then run it again.${also}`;
+  if (/\((?:1002|-25211)\)\s*$|not allowed assistive access/.test(line)) return allow('controlling the keyboard, mouse or other apps', 'Accessibility', ` If ${app} is already on, quit System Events in Activity Monitor first.`);
+  if (/\(-1743\)\s*$/.test(line)) return allow('controlling another app', 'Automation');
+  return undefined;
+}
+
+/**
+ * Whether what a script printed last is a question, for when macOS can't tell whether it waits (sudo,
+ * menus, programs that wait for several things at once). It left the cursor on
+ * the line (but not after "Building..." or "40%"), hides what is typed, or the line reads like one.
+ */
+export function asksSomething(partial: string, hidden: boolean, lastLine = ''): boolean {
+  if (hidden) return true;
+  const open = partial.trim();
+  if (open) return !/(?:\.|…|%)$/.test(open);
+  return /(?:\?|[[(]y(?:es)?\/n(?:o)?[\])])\s*:?\s*$/i.test(lastLine);
+}
+
+/** What to do when a line of output says a script in the background wanted someone to type. */
+export function inputWarning(line: string): string | undefined {
+  const asks = /EOF when reading a line|a terminal is required|no tty present|(?:not a|isn't a) (?:tty|terminal)|inappropriate ioctl for device|\/dev\/tty: /i;
+  return asks.test(line) ? 'This script seems to need someone to type. Edit it, set “Where it runs” to the terminal window, then run it again.' : undefined;
+}
+
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
 /** Validates and completes an action; unknown fields are dropped. */
@@ -108,7 +149,8 @@ export function normalizeAction(p: any, resolveCwd: (cwd: string) => string): Ac
       const opts = {
         ...(str(p.cwd).trim() ? { cwd: resolveCwd(p.cwd.trim()) } : {}),
         ...(Number.isInteger(p.timeoutSec) && p.timeoutSec > 0 ? { timeoutSec: Math.min(86_400, Math.max(5, p.timeoutSec)) } : {}),
-        ...(p.window === true ? { window: true } : {}),
+        // In the background nobody can answer what a script asks, so that has to be chosen.
+        window: p.window !== false,
       };
       if (str(p.file)) return { ...base, kind: 'script', file: normalizeScriptPath(p.file), ...opts };
       const script = str(p.script).replace(/\r\n/g, '\n');
@@ -145,6 +187,9 @@ interface Live {
   run: ActionRun;
   lines: string[];
   pending: string[];
+  /** The line a script in a window hasn't finished (often a question), and whether the answer is hidden. */
+  partial?: string;
+  hidden?: boolean;
   flush?: NodeJS.Timeout;
   proc?: ChildProcess;
   /** The terminal window it runs in, instead of `proc`. */
@@ -251,6 +296,11 @@ export class Actions {
     return { actions: this.all(), controls, state: await this.controlState.current(), shell: scriptShell(), shortcuts: IS_MAC, window: canOpenWindow() };
   }
 
+  private inWindowNow(a: ActionDef): boolean {
+    // Without a terminal Rift can open (Linux), scripts run in the background.
+    return a.kind === 'script' && a.window !== false && (canOpenWindow() || !!this.o.openWindow);
+  }
+
   /** Creates an action, or changes the given fields of one. A draft stays one until `draft: false`. */
   save(p: any): ActionInfo {
     const old = this.items.find((x) => x.id === p?.id);
@@ -343,7 +393,7 @@ export class Actions {
       if (stepped) current.steps = Math.min(100 / VOLUME_STEP, (current.steps ?? 0) + 1);
       return this.info(a);
     }
-    const live: Live = { run: { state: 'running', startedAt: Date.now() }, lines: [], pending: [], on: o.on, ...(stepped ? { steps: 1 } : {}), ended: undefined as never };
+    const live: Live = { run: { state: 'running', startedAt: Date.now(), ...(this.inWindowNow(a) ? { window: true } : {}) }, lines: [], pending: [], on: o.on, ...(stepped ? { steps: 1 } : {}), ended: undefined as never };
     live.ended = this.execute(a, live);
     this.live.set(a.id, live);
     this.emitState(a.id, live.run);
@@ -361,7 +411,7 @@ export class Actions {
         cmd = await this.command(a, live.on, steps);
         // Stopped while the command was being prepared.
         if (live.stopReason) return this.finish(a, live, null);
-        if (a.window) {
+        if (live.run.window) {
           if (a.timeoutSec) timer = setTimeout(() => void this.end(live, 'timeout'), a.timeoutSec * 1000);
           return this.finish(a, live, await this.inWindow(a, live, cmd));
         }
@@ -395,14 +445,28 @@ export class Actions {
     }
   }
 
-  /** Runs a script in a terminal window. Its output is there, not in Rift. */
+  /** Runs a script in a terminal window. On Windows its output is only there. */
   private async inWindow(a: ActionDef, live: Live, cmd: Awaited<ReturnType<Actions['command']>>): Promise<number | null> {
-    if (!canOpenWindow() && !this.o.openWindow) throw new RpcError('UNSUPPORTED', "Rift can't open a terminal window on this computer");
     // Someone is looking: keep the terminal's own colours.
     const { NO_COLOR: _, TERM: _term, RIFT_SCRIPT, ...env } = cmd.env;
     // The window's own PowerShell starts a .ps1; the hidden one's wrapper isn't needed.
     const argv = IS_WIN && RIFT_SCRIPT ? [RIFT_SCRIPT] : [cmd.file, ...cmd.args];
-    live.window = new WindowRun({ root: this.scripts, title: a.name, cwd: cmd.cwd, argv, env, open: this.o.openWindow });
+    live.window = new WindowRun({ root: this.scripts, title: a.name, cwd: cmd.cwd, argv, env, open: this.o.openWindow, 
+      onLine: (l) => this.log(a.id, live, l),
+      onPrompt: (partial, hidden) => {
+        if (partial === (live.partial ?? '') && hidden === (live.hidden ?? false)) return;
+        // Hiding what is typed is asking for it.
+        if (hidden && !live.hidden) this.setWaiting(a.id, live, true);
+        live.partial = partial.slice(0, 2000);
+        live.hidden = hidden;
+        live.flush ??= setTimeout(() => this.flush(a.id, live, true), FLUSH_MS);
+      },
+      onWaiting: (w) => this.setWaiting(a.id, live, w ?? asksSomething(live.partial ?? '', live.hidden ?? false, live.lines.at(-1))),
+      onReady: () => {
+        live.run.input = true;
+        this.emitState(a.id, live.run);
+      },
+    });
     const code = await live.window.ended;
     // Ctrl-C in the window, or the window closed: someone at the computer stopped it.
     if (code === null || code === 130) live.stopReason ??= 'user';
@@ -412,6 +476,10 @@ export class Actions {
   private finish(a: ActionDef, live: Live, code: number | null, error?: string): ActionRun {
     const r = live.run;
     r.endedAt = Date.now();
+    delete r.input;
+    delete r.waiting;
+    live.partial = undefined;
+    live.hidden = undefined;
     r.exitCode = code;
     r.state = live.stopReason === 'user' ? 'stopped' : code === 0 && !live.stopReason ? 'done' : 'failed';
     if (live.stopReason === 'timeout') r.error = `Stopped after ${limitText(a.timeoutSec ?? CONTROL_TIMEOUT_SEC)} (its time limit)`;
@@ -454,11 +522,11 @@ export class Actions {
     return { ...live.run };
   }
 
-  private async end(live: Live, reason: 'user' | 'timeout'): Promise<void> {
+  private async end(live: Live, reason: 'user' | 'timeout', close = false): Promise<void> {
     if (live.run.state !== 'running') return;
     live.stopReason ??= reason;
     if (live.window) {
-      live.window.stop();
+      live.window.stop(close);
       await live.ended;
       return;
     }
@@ -472,23 +540,39 @@ export class Actions {
     if (!IS_WIN) killGroup(pid, 'SIGKILL');
   }
 
-  async stop(id: unknown): Promise<ActionInfo> {
+  /** `close`: also the terminal window it runs in, if it has one. */
+  async stop(id: unknown, close = false): Promise<ActionInfo> {
     const a = this.find(id);
     const live = this.live.get(a.id);
     if (live) {
-      await this.end(live, 'user');
+      await this.end(live, 'user', close);
       await live.ended;
     }
     return this.info(a);
   }
 
+  private setWaiting(id: string, live: Live, waiting: boolean): void {
+    if (live.run.state !== 'running' || !!live.run.waiting === waiting) return;
+    if (waiting) live.run.waiting = true;
+    else delete live.run.waiting;
+    this.emitState(id, live.run);
+  }
+
+  /** Types into a script that runs in a terminal window: `\r` is Enter, `\x03` Ctrl-C. Never logged here. */
+  input(id: unknown, text: unknown): void {
+    const a = this.find(id);
+    if (typeof text !== 'string' || !text || text.length > MAX_INPUT) throw new RpcError('BAD_INPUT', `Type up to ${MAX_INPUT} characters`);
+    const live = this.live.get(a.id);
+    if (live?.run.state !== 'running' || !live.window?.type(text)) throw new RpcError('NO_INPUT', "This action can't take an answer right now");
+  }
+
   /** Output of the current or last run since the agent started. */
-  output(id: unknown): { lines: string[]; run?: ActionRun } {
+  output(id: unknown): { lines: string[]; partial?: string; hidden?: boolean; run?: ActionRun } {
     const a = this.find(id);
     const live = this.live.get(a.id);
     // Sent before this reply, so a client that starts from it never sees a line twice.
     if (live) this.flush(a.id, live);
-    return { lines: [...(live?.lines ?? [])], run: this.info(a).run };
+    return { lines: [...(live?.lines ?? [])], ...(live?.partial ? { partial: live.partial } : {}), ...(live?.hidden ? { hidden: true } : {}), run: this.info(a).run };
   }
 
   stopAll(): void {
@@ -507,17 +591,25 @@ export class Actions {
   private log(id: string, live: Live, raw: string): void {
     const line = stripAnsi(raw).trimEnd().slice(0, 2000);
     live.lines.push(line);
+    const warning = live.run.warning
+      ? undefined
+      : ((IS_MAC ? permissionWarning(line, live.run.window ? 'Terminal' : undefined) : undefined) ?? (!live.run.window && canOpenWindow() ? inputWarning(line) : undefined));
+    if (warning) {
+      live.run.warning = warning;
+      // Now, not at the end: a script that ignores the error may run for hours.
+      if (live.run.state === 'running') this.emitState(id, live.run);
+    }
     if (live.lines.length > LOG_LINES) live.lines.splice(0, live.lines.length - LOG_LINES);
     live.pending.push(line);
     if (live.pending.length > LOG_LINES) live.pending.splice(0, live.pending.length - LOG_LINES);
     live.flush ??= setTimeout(() => this.flush(id, live), FLUSH_MS);
   }
 
-  private flush(id: string, live: Live): void {
+  private flush(id: string, live: Live, prompt = false): void {
     clearTimeout(live.flush);
     live.flush = undefined;
-    if (!live.pending.length) return;
-    this.o.bus.publish('action.log', { id, lines: live.pending });
+    if (!live.pending.length && !prompt) return;
+    this.o.bus.publish('action.log', { id, lines: live.pending, ...(live.run.window ? { partial: live.partial ?? '', hidden: live.hidden ?? false } : {}) });
     live.pending = [];
   }
 

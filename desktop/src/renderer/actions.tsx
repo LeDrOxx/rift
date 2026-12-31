@@ -56,7 +56,7 @@ function liveText(a: Action, s: ControlState = {}): string | undefined {
 
 function runText(a: Action, s?: ControlState): string {
   const r = a.run;
-  if (r?.state === 'running') return 'Running…';
+  if (r?.state === 'running') return r.waiting ? 'Waiting for your answer' : 'Running…';
   // A control shows the state it controls, not that it once worked.
   if (!r || (a.kind === 'control' && r.state !== 'failed')) return liveText(a, s) ?? actionSummary(a);
   const what = r.state === 'done' ? 'Done' : r.state === 'failed' ? 'Failed' : 'Stopped';
@@ -70,6 +70,7 @@ export function ActionsView({ app }: { app: AppInfo }) {
   const [editing, setEditing] = useState<Partial<Action>>();
   const [open, setOpen] = useState<string>();
   const [lines, setLines] = useState<string[]>([]);
+  const [hidden, setHidden] = useState(false);
   const load = useCallback(
     () =>
       rift.actions().then(
@@ -89,9 +90,24 @@ export function ActionsView({ app }: { app: AppInfo }) {
     return () => clearInterval(t);
   }, [running]);
   const shown = list?.actions.find((a) => a.id === open);
+  const readLog = useCallback(() => {
+    if (!open) return;
+    rift.actionLog(open).then(
+      (r) => {
+        setLines(r.partial ? [...r.lines, r.partial] : r.lines);
+        setHidden(!!r.hidden);
+      },
+      () => setLines([]),
+    );
+  }, [open]);
+  useEffect(readLog, [readLog, list]);
+  // Someone may be answering its questions: keep up.
+  const takesInput = !!shown?.run?.input;
   useEffect(() => {
-    if (open) rift.actionLog(open).then((r) => setLines(r.lines), () => setLines([]));
-  }, [open, list]);
+    if (!takesInput) return;
+    const t = setInterval(readLog, 300);
+    return () => clearInterval(t);
+  }, [takesInput, readLog]);
   const act = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
@@ -119,10 +135,11 @@ export function ActionsView({ app }: { app: AppInfo }) {
         <Icon i={ACTION_ICONS[a.icon] ?? I.bolt} size={18} />
         <div class="chat-main">
           <div class="chat-title">{a.name}</div>
-          <div class={a.run?.state === 'failed' ? 'error small' : 'muted small'}>
-            {a.draft || (a.run?.state !== 'running' && a.run?.state !== 'failed') ? null : <span class={`run-dot ${a.run.state}`} />}
+          <div class={a.run?.state === 'failed' ? 'error small' : a.run?.waiting ? 'waiting small' : 'muted small'}>
+            {a.draft || (a.run?.state !== 'running' && a.run?.state !== 'failed') ? null : <span class={`run-dot ${a.run.waiting ? 'waiting' : a.run.state}`} />}
             {a.draft ? 'Written by Claude. Read it before it can run.' : runText(a, list?.state)}
           </div>
+          {!a.draft && a.run?.warning ? <div class="error small">{a.run.warning}</div> : null}
         </div>
         {a.draft ? (
           <Btn kind="primary" onClick={() => setEditing(a)}>
@@ -143,7 +160,7 @@ export function ActionsView({ app }: { app: AppInfo }) {
                 kind="primary"
                 onClick={() =>
                   act(async () => {
-                    if (await rift.runAction(a.id, a.control === 'mute' && list?.state?.muted !== undefined ? !list.state.muted : undefined)) setOpen(a.kind === 'control' || a.window ? undefined : a.id);
+                    if (await rift.runAction(a.id, a.control === 'mute' && list?.state?.muted !== undefined ? !list.state.muted : undefined)) setOpen(a.kind === 'control' ? undefined : a.id);
                   })
                 }
               >
@@ -153,7 +170,8 @@ export function ActionsView({ app }: { app: AppInfo }) {
           </>
         )}
       </div>
-      {shown?.id === a.id ? <pre class="action-log">{lines.join('\n') || (a.run?.error ?? (a.window ? `Its output is in the ${terminalWord(list)} window.` : 'No output'))}</pre> : null}
+      {shown?.id === a.id ? <pre class="action-log">{lines.join('\n') || (a.run?.error ?? (a.run?.window && list?.shell === 'powershell' ? 'Its output is in the PowerShell window.' : a.run?.state === 'running' ? 'No output yet' : 'No output'))}</pre> : null}
+      {shown?.id === a.id && a.run?.input ? <Reply hidden={hidden} send={(t) => act(() => rift.actionInput(a.id, t))} /> : null}
     </div>
   );
   const drafts = list?.actions.filter((a) => a.draft) ?? [];
@@ -190,6 +208,25 @@ export function ActionsView({ app }: { app: AppInfo }) {
         <section class="card"><p class="muted">{list ? 'No actions yet.' : 'Loading…'}</p></section>
       )}
     </div>
+  );
+}
+
+/** Types into a running script. */
+function Reply({ hidden, send }: { hidden: boolean; send: (text: string) => void }) {
+  const [value, setValue] = useState('');
+  return (
+    <form
+      class="reply-line"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send(`${value}\r`);
+        setValue('');
+      }}
+    >
+      <input type={(hidden ? 'password' : 'text') as 'text'} autocomplete="off" spellcheck={false} maxLength={4000} aria-label="Answer the script" placeholder={hidden ? 'Hidden answer, such as a password' : 'Answer the script'} value={value} onInput={(e) => setValue(text(e))} />
+      <button type="submit" class="btn btn-primary">Send</button>
+      <button type="button" class="btn btn-secondary" onClick={() => send('\x03')}>Ctrl-C</button>
+    </form>
   );
 }
 
@@ -328,7 +365,7 @@ const hostOf = (s?: string) => {
 
 /** The answers so far, kept while going back and forth between steps. */
 function useForm(action: Partial<Action>) {
-  const [a, setA] = useState<Partial<Action>>(() => ({ pinned: true, ...action, ...(action.draft ? { pinned: true } : {}) }));
+  const [a, setA] = useState<Partial<Action>>(() => ({ pinned: true, ...(action.id ? {} : { window: true }), ...action, ...(action.draft ? { pinned: true } : {}) }));
   const [goal, setGoal] = useState(goalOf(action));
   const [lists, setLists] = useState<{ apps?: Item[] | null; shortcuts?: Item[] | null }>({});
   const [error, setError] = useState<string>();
@@ -624,9 +661,27 @@ function Options({ app, list, form }: { app: AppInfo; list: ActionList; form: Fo
         {row('Ask before running', asks ? `Always on: your phone loses this ${app.computer} after this` : "Good for anything you can't undo", asks || !!a.confirm, (confirm) => set({ confirm }), asks)}
         {form.goal === 'script' ? (
           <>
-            {a.window || list.window
-              ? row(`Open a ${terminal} window`, a.window ? 'Watch it and type there' : 'Off: runs in the background, output in Rift', !!a.window, (window) => set({ window }))
-              : null}
+            {a.window || list.window ? (
+              <label class="opt-row">
+                <span class="opt-text">
+                  <span>Where it runs</span>
+                  <span class="muted small">{a.window ? `Watch it and type in the ${terminal} window` : "It can't ask you anything"}</span>
+                </span>
+                <select
+                  value={a.window ? 'window' : 'background'}
+                  onChange={async (e) => {
+                    const el = e.target as HTMLSelectElement;
+                    if (el.value === 'window') return set({ window: true });
+                    // Shows what is set until the user has confirmed.
+                    el.value = 'window';
+                    if (await rift.confirmBackground()) set({ window: false });
+                  }}
+                >
+                  <option value="window">{terminal} window</option>
+                  <option value="background">Background</option>
+                </select>
+              </label>
+            ) : null}
             <div class="opt-row">
               <span class="opt-text">
                 <span>Folder</span>

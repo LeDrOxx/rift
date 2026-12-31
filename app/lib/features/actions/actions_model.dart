@@ -11,14 +11,26 @@ import '../../core/rpc_client.dart';
 
 /// The current or last run of an action.
 class ActionRun {
-  const ActionRun({required this.state, required this.startedAt, this.endedAt, this.error});
+  const ActionRun({required this.state, required this.startedAt, this.endedAt, this.error, this.warning, this.window = false, this.input = false, this.waiting = false});
   final String state; // running | done | failed | stopped
   final int startedAt;
   final int? endedAt;
   final String? error;
 
+  /// What the script turned out to need, also while it still runs.
+  final String? warning;
+
+  /// It runs in a terminal window.
+  final bool window;
+
+  /// It can be typed into from here.
+  final bool input;
+
+  /// It seems to have asked something and to wait for the answer.
+  final bool waiting;
+
   static ActionRun? fromJson(Object? j) => j is Map
-      ? ActionRun(state: j['state'] as String? ?? 'done', startedAt: (j['startedAt'] as num?)?.toInt() ?? 0, endedAt: (j['endedAt'] as num?)?.toInt(), error: j['error'] as String?)
+      ? ActionRun(state: j['state'] as String? ?? 'done', startedAt: (j['startedAt'] as num?)?.toInt() ?? 0, endedAt: (j['endedAt'] as num?)?.toInt(), error: j['error'] as String?, warning: j['warning'] as String?, window: j['window'] == true, input: j['input'] == true, waiting: j['waiting'] == true)
       : null;
 }
 
@@ -61,7 +73,7 @@ class RiftAction {
   /// Scripts only; null for no limit.
   final int? timeoutSec;
 
-  /// Scripts only: runs in a terminal window on the computer's screen, and its output is there.
+  /// Scripts only: runs in a terminal window on the computer's screen.
   final bool window;
   final bool confirm;
   final bool pinned;
@@ -292,7 +304,11 @@ class ActionsNotifier extends Notifier<ActionsState> {
     if (ref.mounted && (next.run?.startedAt ?? 0) > known) _put(next);
   }
 
-  Future<void> stop(String id) => _c.call('actions.stop', {'id': id}, const Duration(seconds: 15));
+  /// [close]: also the terminal window it runs in.
+  Future<void> stop(String id, {bool close = false}) => _c.call('actions.stop', {'id': id, if (close) 'close': true}, const Duration(seconds: 15));
+
+  /// Types into a script in a terminal window.
+  Future<void> type(String id, String text) => _c.call('actions.input', {'id': id, 'text': text});
 
   Future<RiftAction> save(Map<String, dynamic> fields) async {
     final r = await _c.call('actions.save', fields);

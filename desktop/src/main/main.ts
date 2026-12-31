@@ -427,6 +427,10 @@ function registerIpc(): void {
   });
   handle('actions', () => adminRequest<ActionList>('/actions/list'));
   handle('actions:save', (a: Partial<Action>) => adminRequest('/actions/save', a));
+  handle('actions:confirm-background', async () => {
+    const r = await dialog.showMessageBox(win!, { type: 'question', message: 'Run it in the background?', detail: "If the script needs your input, such as a name, a yes or no, or a password, it won't work: there is nowhere to type the answer.", buttons: [`Keep ${process.platform === 'win32' ? 'PowerShell' : 'Terminal'} window`, 'Run in background'], defaultId: 0, cancelId: 0 });
+    return r.response === 1;
+  });
   const action = async (id: unknown) => (await adminRequest<ActionList>('/actions/list')).actions.find((a) => a.id === id);
   handle('actions:delete', async (id: unknown) => {
     const a = await action(id);
@@ -445,7 +449,18 @@ function registerIpc(): void {
     await adminRequest('/actions/run', { id: String(id), confirmed: !!a?.confirm, ...(typeof on === 'boolean' ? { on } : {}) });
     return true;
   });
-  handle('actions:stop', (id: unknown) => adminRequest('/actions/stop', { id: String(id) }));
+  handle('actions:stop', async (id: unknown) => {
+    const a = await action(id);
+    let close = false;
+    // On Windows the window goes with the script.
+    if (process.platform === 'darwin' && a?.run?.state === 'running' && a.run.window) {
+      const r = await dialog.showMessageBox(win!, { type: 'question', message: `Stop "${a.name}"?`, detail: 'It runs in a Terminal window. Close that window too?', buttons: ['Stop and close window', 'Stop, keep window', 'Cancel'], defaultId: 0, cancelId: 2 });
+      if (r.response === 2) return;
+      close = r.response === 0;
+    }
+    await adminRequest('/actions/stop', { id: String(id), close });
+  });
+  handle('actions:input', (id: unknown, text: unknown) => adminRequest('/actions/input', { id: String(id), text: String(text) }));
   handle('actions:log', (id: unknown) => adminRequest('/actions/log', { id: String(id) }));
   handle('actions:apps', () => adminRequest('/actions/apps'));
   handle('actions:shortcuts', () => adminRequest('/actions/shortcuts'));
