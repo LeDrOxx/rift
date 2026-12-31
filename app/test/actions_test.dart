@@ -39,7 +39,7 @@ class _Client extends RiftClient {
       'actions.list' => {'actions': actions, 'state': ?state0, 'controls': ['lock', 'sleep', 'volume', 'volumeUp', 'openApp', 'openUrl'], 'shell': 'zsh', 'shortcuts': true, 'window': window},
       'actions.file' => {'path': '/Users/me/clean.sh', 'content': 'docker prune', 'truncated': false},
       'actions.apps' => [{'id': 'Music', 'name': 'Music'}, {'id': 'Safari', 'name': 'Safari'}],
-      'actions.log' => {'lines': ['hello from the Mac']},
+      'actions.log' => {'lines': ['hello from the Mac'], 'run': ?actions.where((a) => a['id'] == params['id']).firstOrNull?['run']},
       'actions.run' => {...actions.firstWhere((a) => a['id'] == params['id']), 'run': {'state': 'running', 'startedAt': 5}},
       'actions.save' => {'id': 'new', ...params},
       'actions.widgetToken' => {'token': 'widget-token'},
@@ -361,11 +361,76 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('How should it look?'), findsOneWidget);
       await tap(t, find.text('Continue'));
-      await tap(t, find.text('Open a Terminal window'));
-      expect(find.text('Watch it and type on your Mac'), findsOneWidget);
+      // A Terminal window unless told otherwise, and the background only after a question.
+      expect(find.text('You can watch it and answer it'), findsOneWidget);
+      Future<void> pickBackground() async {
+        await tap(t, find.text('Terminal window').last);
+        await tap(t, find.text('Background').last);
+        expect(find.text('Run it in the background?'), findsOneWidget);
+      }
+
+      await pickBackground();
+      await tap(t, find.text('Run in background'));
+      expect(find.text("It can't ask you anything"), findsOneWidget);
+      await tap(t, find.text('Background').last);
+      await tap(t, find.text('Terminal window').last);
+      await pickBackground();
+      await tap(t, find.text('Keep Terminal window'));
+      expect(find.text('You can watch it and answer it'), findsOneWidget);
       await tap(t, find.text('Add action'));
       expect(client.sent('actions.save').single, allOf(containsPair('window', true), containsPair('kind', 'script'), containsPair('script', 'echo hi'), containsPair('name', 'Say hi'), containsPair('timeoutSec', null)));
     });
+  });
+
+  testWidgets('a script that waits is yellow and can be answered; Stop asks about its window', (t) async {
+    Map<String, dynamic> run({bool waiting = false}) => {'state': 'running', 'startedAt': 5, 'window': true, 'input': true, if (waiting) 'waiting': true};
+    client.actions = [_action('a', name: 'Setup')..['run'] = run(waiting: true)];
+    await show(t);
+    Future<void> settle() async {
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pump(const Duration(milliseconds: 400));
+    }
+
+    void event(String type, Map<String, dynamic> data) => client.feed.add(RiftEvent(seq: 0, ts: 0, type: type, data: {'id': 'a', ...data}));
+    Color? label(String text) => t.widget<Text>(find.text(text).last).style?.color;
+    expect(label('Waiting for your answer'), RiftColors.warning);
+
+    await t.tap(find.text('Setup'));
+    await settle();
+    event('action.log', {'lines': <String>[], 'partial': 'Password: ', 'hidden': true});
+    await settle();
+    expect(find.text('Password: '), findsOneWidget);
+    expect(t.widget<TextField>(find.byType(TextField)).obscureText, isTrue);
+    await t.enterText(find.byType(TextField), 'hunter2');
+    await t.tap(find.byTooltip('Send'));
+    await settle();
+    expect(client.sent('actions.input').single, {'id': 'a', 'text': 'hunter2\r'});
+    expect(find.text('hunter2'), findsNothing);
+    event('action.state', {'run': run()});
+    event('action.log', {'lines': ['Password: '], 'partial': '', 'hidden': false});
+    await settle();
+    // The same run goes on: what it printed before is still there.
+    expect(find.text('hello from the Mac'), findsOneWidget);
+    expect(find.text('Waiting for your answer'), findsNothing);
+    expect(t.widget<TextField>(find.byType(TextField)).obscureText, isFalse);
+    await t.tap(find.text('Ctrl-C'));
+    await settle();
+    expect(client.sent('actions.input').last, {'id': 'a', 'text': '\x03'});
+
+    Future<void> stop(String answer) async {
+      await t.tap(find.text('Stop'));
+      await settle();
+      expect(find.textContaining('Close that window too?'), findsOneWidget);
+      await t.tap(find.text(answer));
+      await settle();
+    }
+
+    await stop('Cancel');
+    expect(client.sent('actions.stop'), isEmpty);
+    await stop('Stop, keep window');
+    await stop('Stop and close window');
+    expect(client.sent('actions.stop'), [{'id': 'a'}, {'id': 'a', 'close': true}]);
   });
 
   testWidgets('dragging across "Not on Home" adds to Home or takes off it', (t) async {
