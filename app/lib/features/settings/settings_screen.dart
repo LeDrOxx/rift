@@ -59,7 +59,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  Future<void> _pick<T extends Object>(String key, {required String title, String? description, required T? current, required List<SettingsOption<T>> options}) async {
+  Future<void> _pick<T extends Object>(String key, {required String title, String? description, required T? current, required List<SheetOption<T>> options}) async {
     final v = await pickOption<T>(context, title: title, description: description, current: current, options: options);
     if (v != null && v != current && mounted) await _set(key, v);
   }

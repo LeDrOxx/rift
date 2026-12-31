@@ -150,43 +150,8 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
 
   Future<void> _customSize() async {
     final cur = _page?.viewport ?? PageSize.presets['laptop']!;
-    final w = TextEditingController(text: '${cur.width}');
-    final h = TextEditingController(text: '${cur.height}');
-    var mobile = cur.mobile;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          title: const Text('Custom size'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            Row(children: [
-              Expanded(child: TextField(controller: w, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Width'))),
-              const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('×')),
-              Expanded(child: TextField(controller: h, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Height'))),
-            ]),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Mobile'),
-              subtitle: const Text('Mobile user agent and meta viewport', style: TextStyle(fontSize: 12)),
-              value: mobile,
-              onChanged: (v) => set(() => mobile = v),
-            ),
-            const Text('240 to 2560 CSS pixels', style: TextStyle(fontSize: 12, color: RiftColors.textDim)),
-          ]),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Apply')),
-          ],
-        ),
-      ),
-    );
-    final width = int.tryParse(w.text.trim());
-    final height = int.tryParse(h.text.trim());
-    w.dispose();
-    h.dispose();
-    if (ok != true || width == null || height == null) return;
-    await _setViewport(PageSize(width, height, dpr: mobile ? 2 : 1, mobile: mobile));
+    final size = await showRiftSheet<PageSize>(context, builder: (_) => _SizeSheet(current: cur));
+    if (size != null && mounted) await _setViewport(size);
   }
 
   void _rotate() {
@@ -408,4 +373,64 @@ class _BrowserTabState extends ConsumerState<BrowserTab> with AutomaticKeepAlive
       ),
     ]);
   }
+}
+
+/// Width, height and mobile mode for the previewed page.
+class _SizeSheet extends StatefulWidget {
+  const _SizeSheet({required this.current});
+  final PageSize current;
+  @override
+  State<_SizeSheet> createState() => _SizeSheetState();
+}
+
+class _SizeSheetState extends State<_SizeSheet> {
+  late final _w = TextEditingController(text: '${widget.current.width}');
+  late final _h = TextEditingController(text: '${widget.current.height}');
+  late bool _mobile = widget.current.mobile;
+
+  @override
+  void dispose() {
+    _w.dispose();
+    _h.dispose();
+    super.dispose();
+  }
+
+  static int? _side(TextEditingController c) {
+    final v = int.tryParse(c.text.trim());
+    return v != null && v >= 240 && v <= 2560 ? v : null;
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const SheetHeader(title: 'Custom size', description: '240 to 2560 CSS pixels'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(children: [
+            Expanded(child: TextField(controller: _w, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Width'))),
+            const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('×')),
+            Expanded(child: TextField(controller: _h, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Height'))),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          title: const Text('Mobile'),
+          subtitle: const Text('Mobile user agent and meta viewport', style: TextStyle(fontSize: 12.5, color: RiftColors.textDim)),
+          value: _mobile,
+          onChanged: (v) => setState(() => _mobile = v),
+        ),
+        ListenableBuilder(
+          listenable: Listenable.merge([_w, _h]),
+          builder: (context, _) {
+            final w = _side(_w), h = _side(_h);
+            return SheetButtons([
+              (
+                label: 'Apply',
+                onPressed: w == null || h == null ? null : () => Navigator.pop(context, PageSize(w, h, dpr: _mobile ? 2 : 1, mobile: _mobile)),
+                style: SheetActionStyle.primary,
+              ),
+            ]);
+          },
+        ),
+      ]);
 }

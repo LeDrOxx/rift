@@ -6,6 +6,7 @@ import '../../core/app_icons.dart';
 import '../../core/errors.dart';
 import '../../core/host.dart';
 import '../../core/providers.dart';
+import '../../core/sheets.dart';
 import '../../core/theme.dart';
 import '../home/start_actions.dart' show pickFolder;
 import 'action_form.dart';
@@ -426,27 +427,15 @@ class ActionOptions extends ConsumerWidget {
   }
 
   static Future<bool> _confirmBackground(BuildContext context) async =>
-      await showModalBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        builder: (c) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Text('Run it in the background?', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 8),
-              const Text(
-                "If the script needs your input, such as a name, a yes or no, or a password, it won't work: there is nowhere to type the answer.",
-                style: TextStyle(fontSize: 14.5, height: 1.4, color: RiftColors.textDim),
-              ),
-              const SizedBox(height: 20),
-              FilledButton(onPressed: () => Navigator.pop(c, false), child: Text('Keep $terminalWord window')),
-              const SizedBox(height: 4),
-              TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Run in background')),
-            ]),
-          ),
-        ),
+      await chooseAction<bool>(
+        context,
+        title: 'Run it in the background?',
+        body: "If the script needs your input, such as a name, a yes or no, or a password, it won't work: there is nowhere to type the answer.",
+        actions: [
+          (label: 'Keep $terminalWord window', value: false, style: SheetActionStyle.primary),
+          (label: 'Run in background', value: true, style: SheetActionStyle.secondary),
+        ],
+        cancel: false,
       ) ??
       false;
 

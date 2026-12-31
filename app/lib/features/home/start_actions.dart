@@ -78,24 +78,20 @@ class _FolderBrowserState extends State<_FolderBrowser> {
 }
 
 Future<String?> cloneRepo(BuildContext context, WidgetRef ref) async {
-  final url = TextEditingController();
   final root = await pickFolder(context, ref, forParent: true);
   if (root == null || !context.mounted) return null;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      title: const Text('Clone repository'),
-      content: TextField(controller: url, autofocus: true, decoration: const InputDecoration(hintText: 'https://github.com/you/repo.git'), keyboardType: TextInputType.url, autocorrect: false),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Clone')),
-      ],
-    ),
+  final r = await askText(
+    context,
+    title: 'Clone a repository',
+    description: 'Into $root',
+    hint: 'https://github.com/you/repo.git',
+    keyboardType: TextInputType.url,
+    ok: 'Clone',
   );
-  if (ok != true || !context.mounted) return null;
+  if (r == null || !context.mounted) return null;
   return _busy(context, () async {
-    final r = await ref.read(clientProvider)!.call('projects.clone', {'root': root, 'url': url.text.trim()}, const Duration(minutes: 10));
-    return (r as Map)['path'] as String;
+    final done = await ref.read(clientProvider)!.call('projects.clone', {'root': root, 'url': r.text}, const Duration(minutes: 10));
+    return (done as Map)['path'] as String;
   });
 }
 

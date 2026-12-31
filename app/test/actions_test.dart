@@ -97,7 +97,9 @@ void main() {
     expect(client.sent('actions.run'), [{'id': 'a'}]);
 
     await t.tap(find.byTooltip('Run Sleep'));
-    await t.pump(const Duration(milliseconds: 300));
+    // The sheet slides up; Backup's spinner keeps going behind it, so nothing ever settles.
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
     expect(find.textContaining("can't reach your Mac again"), findsOneWidget);
     expect(client.sent('actions.run'), hasLength(1));
     await t.tap(find.text('Run'));

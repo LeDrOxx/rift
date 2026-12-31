@@ -148,7 +148,7 @@ class _GeneralChatScreenState extends ConsumerState<GeneralChatScreen> {
             onPressed: chat == null
                 ? null
                 : () async {
-                    if (chat.busy && !await confirm(context, 'Start a new chat?', 'Claude is still working in this one. It keeps running on your ${Host.word}.')) return;
+                    if (chat.busy && !await confirm(context, 'Start a new chat?', 'Claude is still working in this one. It keeps running on your ${Host.word}.', ok: 'New chat')) return;
                     await _open(fresh: true);
                   },
           ),

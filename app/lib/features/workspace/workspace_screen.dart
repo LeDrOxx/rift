@@ -165,7 +165,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   }
 
   Future<void> _newSession() async {
-    if (_chat?.busy == true && !await confirm(context, 'Start a new session?', 'Claude is still working in the current one. It keeps running on the ${Host.word}.')) return;
+    if (_chat?.busy == true && !await confirm(context, 'Start a new session?', 'Claude is still working in the current one. It keeps running on the ${Host.word}.', ok: 'New session')) return;
     await _open(fresh: true);
   }
 

@@ -271,13 +271,13 @@ class _GraphViewState extends ConsumerState<GraphView> {
   );
 
   Future<void> _newBranch(Commit c) async {
-    final r = await _ask(title: 'New branch at ${c.shortSha}', hint: 'Branch name', check: 'Check it out');
+    final r = await askText(context, ok: 'Create branch', title: 'New branch at ${c.shortSha}', hint: 'Branch name', check: 'Check it out');
     if (r == null) return;
-    await _try('git.branchCreate', {'name': r.text, 'at': c.sha, 'checkout': r.flag}, done: r.flag ? 'On ${r.text}' : 'Created ${r.text}');
+    await _try('git.branchCreate', {'name': r.text, 'at': c.sha, 'checkout': r.checked}, done: r.checked ? 'On ${r.text}' : 'Created ${r.text}');
   }
 
   Future<void> _newTag(Commit c) async {
-    final r = await _ask(title: 'New tag at ${c.shortSha}', hint: 'Tag name, e.g. v1.2.0');
+    final r = await askText(context, ok: 'Create tag', title: 'New tag at ${c.shortSha}', hint: 'Tag name, e.g. v1.2.0');
     if (r == null) return;
     await _try('git.tagCreate', {'name': r.text, 'at': c.sha}, done: 'Tagged ${r.text}');
   }
@@ -287,7 +287,8 @@ class _GraphViewState extends ConsumerState<GraphView> {
     try {
       message = ((await _c.call('changes.show', {'project': _p, 'sha': c.sha}) as Map)['message'] as String?) ?? c.subject;
     } catch (_) {}
-    final r = await _ask(title: 'Edit commit message', initial: message, maxLines: 6);
+    if (!mounted) return;
+    final r = await askText(context, ok: 'Save message', title: 'Edit commit message', initial: message, maxLines: 6);
     if (r == null || r.text == message.trim()) return;
     try {
       await _run('git.reword', {'sha': c.sha, 'message': r.text}, done: 'Message changed');
@@ -317,31 +318,16 @@ class _GraphViewState extends ConsumerState<GraphView> {
   }
 
   Future<void> _reset(Commit c, String cur) async {
-    final mode = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: Text('Reset $cur to ${c.shortSha}'),
-        children: [
-          for (final (m, title, body) in const [
-            ('soft', 'Soft', 'Keep the changes of the removed commits, staged'),
-            ('mixed', 'Mixed', 'Keep the changes of the removed commits, unstaged'),
-            ('hard', 'Hard', 'Drop them. Uncommitted changes are saved as a stash first'),
-          ])
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, m),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(fontWeight: FontWeight.w600, color: m == 'hard' ? RiftColors.error : null),
-                  ),
-                  Text(body, style: const TextStyle(fontSize: 12, color: RiftColors.textDim)),
-                ],
-              ),
-            ),
-        ],
-      ),
+    final mode = await pickOption<String>(
+      context,
+      title: 'Reset $cur to ${c.shortSha}?',
+      current: null,
+      destructive: 'hard',
+      options: const [
+        (value: 'soft', icon: null, title: 'Soft', subtitle: 'Keep the changes of the removed commits, staged'),
+        (value: 'mixed', icon: null, title: 'Mixed', subtitle: 'Keep the changes of the removed commits, unstaged'),
+        (value: 'hard', icon: null, title: 'Hard', subtitle: 'Drop them. Uncommitted changes are saved as a stash first'),
+      ],
     );
     if (mode == null) return;
     final r = await _try('git.reset', {'sha': c.sha, 'mode': mode});
@@ -357,7 +343,7 @@ class _GraphViewState extends ConsumerState<GraphView> {
   }
 
   Future<void> _renameBranch(String from) async {
-    final r = await _ask(title: 'Rename branch', initial: from, hint: 'New name');
+    final r = await askText(context, ok: 'Rename', title: 'Rename branch', initial: from, hint: 'New name');
     if (r == null || r.text == from) return;
     await _try('git.branchRename', {'from': from, 'to': r.text}, done: 'Renamed to ${r.text}');
   }
@@ -383,7 +369,7 @@ class _GraphViewState extends ConsumerState<GraphView> {
   }
 
   Future<void> _stash() async {
-    final r = await _ask(title: 'Stash uncommitted changes', hint: 'Description (optional)', allowEmpty: true);
+    final r = await askText(context, ok: 'Stash', title: 'Stash uncommitted changes', hint: 'Description (optional)', allowEmpty: true);
     if (r == null) return;
     await _try('git.stash', {'message': r.text}, done: 'Stashed');
   }
@@ -397,42 +383,6 @@ class _GraphViewState extends ConsumerState<GraphView> {
       case 'drop':
         if (await confirm(context, 'Drop stash?', s.message, ok: 'Drop', destructive: true)) await _try('git.stashDrop', {'index': s.index}, done: 'Dropped');
     }
-  }
-
-  /// Text input dialog, optionally with a checkbox.
-  Future<({String text, bool flag})?> _ask({required String title, String initial = '', String? hint, int maxLines = 1, String? check, bool allowEmpty = false}) async {
-    final ctl = TextEditingController(text: initial);
-    var flag = true;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => AlertDialog(
-          title: Text(title),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: ctl,
-                autofocus: true,
-                autocorrect: maxLines > 1,
-                maxLines: maxLines,
-                minLines: 1,
-                decoration: InputDecoration(hintText: hint),
-                onSubmitted: maxLines == 1 ? (_) => Navigator.pop(ctx, true) : null,
-              ),
-              if (check != null) CheckboxListTile(contentPadding: EdgeInsets.zero, value: flag, title: Text(check), onChanged: (v) => set(() => flag = v ?? false)),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('OK')),
-          ],
-        ),
-      ),
-    );
-    final text = ctl.text.trim();
-    if (ok != true || (text.isEmpty && !allowEmpty)) return null;
-    return (text: text, flag: flag);
   }
 
   // ---- build ------------------------------------------------------------------------------------
