@@ -22,6 +22,7 @@ import android.os.Process
 import android.util.Rational
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -47,6 +48,11 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/lock").setMethodCallHandler { call, result ->
+            // A biometric prompt made after the state is saved is dropped without an answer.
+            if (call.method == "ready") result.success(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !supportFragmentManager.isStateSaved)
+            else result.notImplemented()
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rift/share").setMethodCallHandler { call, result ->
             if (call.method != "message") return@setMethodCallHandler result.notImplemented()
             try {
